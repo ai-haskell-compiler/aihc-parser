@@ -15,8 +15,8 @@ known compatibility bugs; if you find one, please report it.
 
 | Metric | Progress |
 | --- | ---: |
-| Parser tests | <!-- AUTO-GENERATED: START parser-progress --> `2409/2409` (`100.00%`) ●●●●● <!-- AUTO-GENERATED: END parser-progress --> |
-| Lexer tests | <!-- AUTO-GENERATED: START lexer-progress --> `107/107` (`100.00%`) ●●●●● <!-- AUTO-GENERATED: END lexer-progress --> |
+| Parser tests | <!-- AUTO-GENERATED: START parser-progress --> `2412/2412` (`100.00%`) ●●●●● <!-- AUTO-GENERATED: END parser-progress --> |
+| Lexer tests | <!-- AUTO-GENERATED: START lexer-progress --> `111/111` (`100.00%`) ●●●●● <!-- AUTO-GENERATED: END lexer-progress --> |
 | Stackage packages parsed | <!-- AUTO-GENERATED: START stackage-progress --> `3327/3327` (`100.00%`) ●●●●● <!-- AUTO-GENERATED: END stackage-progress --> |
 
 A weekly workflow updates these numbers. Stackage coverage shows how many

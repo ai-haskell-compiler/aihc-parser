@@ -2,8 +2,8 @@
 
 ## Summary
 
-- Total Extensions: 85
-- Supported: 85
+- Total Extensions: 86
+- Supported: 86
 - In Progress: 0
 
 ## Extension Status
@@ -81,6 +81,7 @@
 | StandaloneDeriving        |   🟢    | 18/18         |
 | StandaloneKindSignatures  |   🟢    | 12/12         |
 | StarIsType                |   🟢    | 4/4           |
+| StaticPointers            |   🟢    | 1/1           |
 | TemplateHaskell           |   🟢    | 69/69         |
 | TemplateHaskellQuotes     |   🟢    | 14/14         |
 | TransformListComp         |   🟢    | 20/20         |
