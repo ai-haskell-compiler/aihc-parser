@@ -1,0 +1,8 @@
+extensions: []
+input: "C.intToDigit.fromEnum"
+tokens:
+  - 'TkQVarId "C" "intToDigit"'
+  - 'TkVarSym "."'
+  - 'TkVarId "fromEnum"'
+  - 'TkEOF'
+status: pass

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The lexer adds a segment to a qualifier only after a segment that starts
+  with an upper-case letter, as GHC does. Before, it only examined the first
+  segment. Thus, `C.intToDigit.fromEnum` was one qualified name with the
+  qualifier `C.intToDigit`. Now it is `C.intToDigit`, then `.`, and then
+  `fromEnum`. Also, `M.f.+` is now `M.f` and then `.+`.
+
 ## [7.1.0.0] - 2026-11-27
 
 ### Fixed

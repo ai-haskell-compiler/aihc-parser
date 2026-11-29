@@ -1,0 +1,7 @@
+extensions: []
+input: "M.f.+"
+tokens:
+  - 'TkQVarId "M" "f"'
+  - 'TkVarSym ".+"'
+  - 'TkEOF'
+status: pass
