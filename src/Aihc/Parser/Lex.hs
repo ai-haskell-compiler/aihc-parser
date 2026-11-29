@@ -300,11 +300,11 @@ lexIdentifier env st =
               !firstChunkLen = utf8CharWidth c + identTailBytes hasMagicHash rest
               firstChunk = TU.takeWord8 firstChunkLen (lexerInput st)
               rest0 = TU.dropWord8 firstChunkLen (lexerInput st)
-           in case gatherQualified hasMagicHash False firstChunk rest0 of
-                (consumed, rest1, isQualified) ->
+           in case gatherQualified hasMagicHash False (isConIdStart c) firstChunk rest0 of
+                (consumed, rest1, isQualified, lastIsConId) ->
                   case rest1 of
                     '.' :< dotRest@(opChar :< _)
-                      | isQualified || isConIdStart c,
+                      | lastIsConId,
                         isSymbolicOpChar opChar ->
                           let opChars = T.takeWhile isSymbolicOpChar dotRest
                               fullOp = consumed <> "." <> opChars
@@ -321,19 +321,23 @@ lexIdentifier env st =
                        in Just (mkToken st st' consumed kind, st')
     _ -> Nothing
   where
-    -- The Bool accumulator records whether a qualifier segment was added.
-    gatherQualified :: Bool -> Bool -> Text -> Text -> (Text, Text, Bool)
-    gatherQualified hasMH qualified acc chars =
+    -- The first Bool accumulator records whether a qualifier segment was
+    -- added. The second Bool accumulator records whether the last segment
+    -- starts with an upper-case letter. Only a conid segment can be part of
+    -- a qualifier. Thus, @C.f.g@ is the qualified name @C.f@, then @.@, and
+    -- then @g@.
+    gatherQualified :: Bool -> Bool -> Bool -> Text -> Text -> (Text, Text, Bool, Bool)
+    gatherQualified hasMH qualified lastIsConId acc chars =
       case chars of
         '.' :< dotRest@(c' :< more)
           | isIdentStart c',
             not (T.isSuffixOf "#" acc),
-            isConIdStart (T.head acc) ->
+            lastIsConId ->
               case consumeIdentTail hasMH more of
                 (seg, rest) ->
                   let segWithHead = TU.takeWord8 (utf8CharWidth c' + TU.lengthWord8 seg) dotRest
-                   in gatherQualified hasMH True (acc <> "." <> segWithHead) rest
-        _ -> (acc, chars, qualified)
+                   in gatherQualified hasMH True (isConIdStart c') (acc <> "." <> segWithHead) rest
+        _ -> (acc, chars, qualified, lastIsConId)
 
     classifyIdentifier firstChar isQualified ident
       | isQualified =
