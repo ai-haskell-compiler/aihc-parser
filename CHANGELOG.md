@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The parser accepts a newtype family instance with GADT syntax, such as
+  `newtype instance F Int where MkF :: Int -> F Int`. This also applies to a
+  newtype instance in a class instance body. Before, the parser gave an
+  error at `where`.
+
 ## [7.1.0.1] - 2026-11-29
 
 ### Fixed
