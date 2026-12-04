@@ -555,7 +555,7 @@ dataFamilyInstParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
           dataFamilyInstDeriving = derivingClauses
         }
 
--- | Parse @newtype instance [forall binders.] HeadType = Constructor@
+-- | Parse @newtype instance [forall binders.] HeadType = Constructor@ (also GADT style)
 newtypeFamilyInstParser :: TokParser Decl
 newtypeFamilyInstParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
   expectedTok TkKeywordNewtype
@@ -563,9 +563,7 @@ newtypeFamilyInstParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
   forallBinders <- MP.option [] explicitForallParser
   (_, head') <- typeFamilyLhsParser
   kind <- familyResultKindParser
-  expectedTok TkReservedEquals
-  constructor <- dataConDeclParser
-  derivingClauses <- MP.many derivingClauseParser
+  (constructor, derivingClauses) <- newtypeFamilyInstBodyParser
   pure $
     DeclDataFamilyInst
       DataFamilyInst
@@ -576,6 +574,26 @@ newtypeFamilyInstParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
           dataFamilyInstConstructors = [constructor],
           dataFamilyInstDeriving = derivingClauses
         }
+
+-- | Parse the body of a newtype family instance: either
+-- @= Constructor [deriving]@ or the GADT form
+-- @where { Con :: Type } [deriving]@.
+newtypeFamilyInstBodyParser :: TokParser (DataConDecl, [DerivingClause])
+newtypeFamilyInstBodyParser = gadtStyle <|> traditionalStyle
+  where
+    traditionalStyle = do
+      expectedTok TkReservedEquals
+      constructor <- dataConDeclParser
+      derivingClauses <- MP.many derivingClauseParser
+      pure (constructor, derivingClauses)
+
+    gadtStyle = do
+      constructors <- gadtWhereClauseParser
+      case constructors of
+        [constructor] -> do
+          derivingClauses <- MP.many derivingClauseParser
+          pure (constructor, derivingClauses)
+        _ -> fail "newtype instance must have exactly one constructor"
 
 -- ---------------------------------------------------------------------------
 -- TypeFamilies: class body items (associated type/data families + defaults)
@@ -675,7 +693,7 @@ instanceDataFamilyInstParser = withSpanAnn (InstanceItemAnn . mkSpanAnnotation) 
           dataFamilyInstDeriving = derivingClauses
         }
 
--- | Parse @newtype [instance] HeadType = Constructor@ inside an instance body.
+-- | Parse @newtype [instance] HeadType = Constructor@ (or GADT style) inside an instance body.
 -- The @instance@ keyword is accepted but optional.
 instanceNewtypeFamilyInstParser :: TokParser InstanceDeclItem
 instanceNewtypeFamilyInstParser = withSpanAnn (InstanceItemAnn . mkSpanAnnotation) $ do
@@ -684,9 +702,7 @@ instanceNewtypeFamilyInstParser = withSpanAnn (InstanceItemAnn . mkSpanAnnotatio
   when hasInstance discardLastToken
   (_, head') <- typeFamilyLhsParser
   kind <- familyResultKindParser
-  expectedTok TkReservedEquals
-  constructor <- dataConDeclParser
-  derivingClauses <- MP.many derivingClauseParser
+  (constructor, derivingClauses) <- newtypeFamilyInstBodyParser
   pure $
     InstanceItemDataFamilyInst
       DataFamilyInst
