@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `newtype instance F Int where MkF :: Int -> F Int`. This also applies to a
   newtype instance in a class instance body. Before, the parser gave an
   error at `where`.
+- `addExprParens` no longer adds parentheses around a qualified variable
+  before a record dot. Before, it printed `(A.a).a`. Now it prints `A.a.a`,
+  because the lexer reads `A.a.a` as `A.a`, then `.a`, as GHC does. A
+  qualified constructor still gets parentheses, as in `(A.B).c`.
 
 ## [7.1.0.1] - 2026-11-29
 
