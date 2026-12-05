@@ -17,7 +17,7 @@ import Aihc.Parser.Lex.Types
     advanceN,
     mkToken,
   )
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Data.Char (isDigit, isSpace)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text, pattern Empty, pattern (:<))

@@ -33,6 +33,7 @@ import Aihc.Parser
     parseModule,
     parsePattern,
   )
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Shorthand (Shorthand (..))
 import Aihc.Parser.Syntax
   ( Decl,

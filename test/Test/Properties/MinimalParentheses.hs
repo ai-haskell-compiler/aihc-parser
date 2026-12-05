@@ -9,6 +9,7 @@ module Test.Properties.MinimalParentheses
 where
 
 import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, parseExpr, parsePattern, parseSignatureType, parseType)
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addExprParens, addPatternParens, addSignatureTypeParens, addTypeParens)
 import Aihc.Parser.Pretty (prettyExpr, prettyPattern, prettyType)
 import Aihc.Parser.Shorthand (Shorthand (shorthand))

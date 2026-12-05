@@ -32,6 +32,7 @@
           ./CHANGELOG.md
           ./aihc-parser.cabal
           ./src
+          ./src-instances
           ./test
           ./common
           ./docs

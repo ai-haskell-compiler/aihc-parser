@@ -7,6 +7,7 @@ module Test.Properties.ModuleRoundTrip
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addModuleParens)
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax

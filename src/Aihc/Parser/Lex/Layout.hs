@@ -9,7 +9,7 @@ module Aihc.Parser.Lex.Layout
 where
 
 import Aihc.Parser.Lex.Types
-import Aihc.Parser.Syntax (Extension, SourceSpan)
+import Aihc.Parser.Syntax.Core (Extension, SourceSpan)
 import Data.Maybe (fromMaybe)
 
 ordinaryLayout :: ImplicitLayoutSpec

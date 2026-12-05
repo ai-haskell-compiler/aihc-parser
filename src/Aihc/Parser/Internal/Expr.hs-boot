@@ -9,7 +9,7 @@
 module Aihc.Parser.Internal.Expr where
 
 import Aihc.Parser.Internal.Common (TokParser)
-import Aihc.Parser.Syntax (Decl, Expr, Rhs)
+import Aihc.Parser.Syntax.Core (Decl, Expr, Rhs)
 
 -- | Parse a full expression
 exprParser :: TokParser Expr

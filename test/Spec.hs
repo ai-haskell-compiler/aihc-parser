@@ -6,6 +6,8 @@ module Main (main) where
 
 import Aihc.Cpp (resultOutput)
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions)
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)

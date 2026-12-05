@@ -48,6 +48,7 @@ import Aihc.Parser.Bench.Benchmark
   )
 import Aihc.Parser.Bench.CLI (AihcBaseOptions (..))
 import Aihc.Parser.Bench.Parsers (prepareSourceAndExtensionsWithCpp)
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Syntax
   ( Module (..),
     SourceSpan,

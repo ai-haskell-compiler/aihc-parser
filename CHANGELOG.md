@@ -34,6 +34,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Add `noSourceSpan`, the span of syntax that does not come from a source
   file. `mkName`, `mkUnqualifiedName`, and the `IsString` instances of `Name`
   and `UnqualifiedName` use it.
+- **Breaking:** The main library no longer has `Data`, `Generic`, and
+  `NFData` instances, and it no longer depends on `deepseq`. The instances
+  are in three new public sublibraries:
+  - `aihc-parser:data` (module `Aihc.Parser.Instances.Data`) has the `Data`
+    instances of the AST and of `LexTokenKind`.
+  - `aihc-parser:generic` (module `Aihc.Parser.Instances.Generic`) has the
+    `Generic` instances of the AST, the lexer tokens, and the parser types.
+  - `aihc-parser:nfdata` (module `Aihc.Parser.Instances.NFData`) has the
+    `NFData` instances of the AST, the lexer tokens, `ParseResult`, and the
+    other parser types.
+
+  To get the instances, add the sublibrary to `build-depends`, for example
+  `aihc-parser:{aihc-parser, nfdata}`, and import its module, for example
+  `import Aihc.Parser.Instances.NFData ()`.
+- Add `Aihc.Parser.Internal.Types`. It exports the constructors that the
+  instance sublibraries use. It is not part of the stable API.
 
 ### Fixed
 
