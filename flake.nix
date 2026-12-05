@@ -12,9 +12,20 @@
     flake = false;
   };
 
+  # The Nix scripts of the aihc repository that compile aihc-parser with
+  # AIHC in the Nix sandbox: aihc-release.nix gives the precompiled aihc
+  # of a release, and aihc-lock.nix builds the packages of an aihc.lock
+  # file. This input is separate from `aihc`, so that a change to the
+  # scripts does not change the `bench-aihc-base` corpus.
+  inputs.aihc-nix = {
+    url = "github:ai-haskell-compiler/aihc/2c7475ada3fe43a5000c937e8d0c175fe95fad18";
+    flake = false;
+  };
+
   outputs = {
     nixpkgs,
     aihc,
+    aihc-nix,
     ...
   }: let
     systems = [
@@ -24,41 +35,45 @@
       "aarch64-darwin"
     ];
     forAllSystems = nixpkgs.lib.genAttrs systems;
-    # The precompiled aihc executable of a GitHub release. The benchmark
-    # report uses it to compile aihc-parser with AIHC. The release has
-    # executables for two systems only. For each other system, the value is
-    # null, and the report has no AIHC-compiled row. The hashes come from the
-    # SHA256SUMS file of the release.
-    aihcRelease = pkgs: let
-      version = "0.3.3";
-      assets = {
-        aarch64-darwin = {
-          target = "apple-arm64";
-          hash = "sha256-42uwwJgBDBNqh07tV3mOOKLJfhOGLNiOghtzYrjgKNw=";
-        };
-        x86_64-linux = {
-          target = "linux-amd64";
-          hash = "sha256-hc8/+/YUQn+a9r4QGO1PZVmZF6yb30YLkodiOuHZD7w=";
-        };
+    # aihc-parser-bench-aihc, compiled by the precompiled aihc of a
+    # release. The release has executables for two systems only. For each
+    # other system, the value is null, and the benchmark report has no
+    # AIHC-compiled row.
+    #
+    # The core and Hackage packages come from aihc.lock, which gives the
+    # hash of each archive. Thus the build runs in the Nix sandbox. After a
+    # change to the dependencies, write the lock again with an aihc that
+    # adds the hashes, for each platform:
+    #
+    #   aihc plan aihc-parser-bench-aihc --update
+    #   aihc plan aihc-parser-bench-aihc --update --target linux-amd64
+    aihcCompiledBench = pkgs: let
+      release = import "${aihc-nix}/scripts/nix/aihc-release.nix" pkgs;
+      lockPackages = import "${aihc-nix}/scripts/nix/aihc-lock.nix" {
+        inherit pkgs;
+        aihc = release;
+        buildFlags = ["-O2"];
       };
-      asset = assets.${pkgs.stdenv.hostPlatform.system} or null;
     in
-      if asset == null
+      if release == null
       then null
       else
-        pkgs.stdenvNoCC.mkDerivation {
-          pname = "aihc-release";
-          inherit version;
-          src = pkgs.fetchurl {
-            url = "https://github.com/ai-haskell-compiler/aihc/releases/download/v${version}/aihc-${version}-${asset.target}.tar.gz";
-            inherit (asset) hash;
+        (lockPackages.buildPackage {
+          name = "aihc-parser-bench-aihc";
+          # aihc finds the local packages of the lock in cabal.project.
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              (pkgs.lib.fileset.fromSource (projectSource pkgs))
+              ./cabal.project
+            ];
           };
-          dontConfigure = true;
-          dontBuild = true;
-          dontFixup = true;
-          installPhase = ''
-            install -Dm755 aihc "$out/bin/aihc"
-          '';
+          input = "aihc-parser-bench-aihc";
+          lockFile = ./tooling/aihc-parser-bench-aihc/aihc.lock;
+          executables = ["aihc-parser-bench-aihc"];
+        })
+        // {
+          aihcVersion = release.version;
         };
     projectSource = pkgs:
       pkgs.lib.fileset.toSource {
@@ -169,43 +184,30 @@
     packages = forAllSystems (system: let
       pkgs = import nixpkgs {inherit system;};
       hsPkgs = mkHsPkgs pkgs;
-    in {
-      default = hsPkgs.aihc-parser;
-      aihc-parser = hsPkgs.aihc-parser;
-      aihc-parser-bench = hsPkgs.aihc-parser-bench;
-      parser-progress = hsPkgs.aihc-parser-tooling-common;
-    });
+    in
+      {
+        default = hsPkgs.aihc-parser;
+        aihc-parser = hsPkgs.aihc-parser;
+        aihc-parser-bench = hsPkgs.aihc-parser-bench;
+        parser-progress = hsPkgs.aihc-parser-tooling-common;
+      }
+      // pkgs.lib.optionalAttrs (aihcCompiledBench pkgs != null) {
+        aihc-parser-bench-aihc = aihcCompiledBench pkgs;
+      });
 
     apps = forAllSystems (system: let
       pkgs = import nixpkgs {inherit system;};
       hsPkgs = mkHsPkgs pkgs;
       benchExe = pkgs.lib.getExe' hsPkgs.aihc-parser-bench "aihc-parser-bench";
-      aihc = aihcRelease pkgs;
-      # Compile aihc-parser-bench-aihc with AIHC and give it to the report.
-      # AIHC gets the dependencies from Hackage, thus this step runs when the
-      # app runs, not in the Nix sandbox. AIHC writes aihc.lock into the
-      # package directory, thus the step uses a writable copy of the source.
+      aihcBench = aihcCompiledBench pkgs;
       aihcCompiledReportArgs =
-        if aihc == null
+        if aihcBench == null
         then ''
           echo "No AIHC release for this system. The report has no AIHC-compiled row." >&2
           aihc_args=()
         ''
         else ''
-          aihc_work=$(mktemp -d)
-          trap 'rm -rf "$aihc_work"' EXIT
-          mkdir -p "$aihc_work/workspace"
-          cp -R ${projectSource pkgs} "$aihc_work/workspace/aihc-parser"
-          chmod -R u+w "$aihc_work/workspace"
-          echo "Compiling aihc-parser-bench-aihc with AIHC ${aihc.version}..." >&2
-          TERM=dumb ${pkgs.lib.getExe' aihc "aihc"} build \
-            "$aihc_work/workspace/aihc-parser/tooling/aihc-parser-bench-aihc" \
-            --ignore-project \
-            --workspace "$aihc_work/workspace" \
-            --build-root "$aihc_work/build" \
-            -O2 \
-            --output "$aihc_work/bin" >&2
-          aihc_args=(--aihc-compiled-exe "$aihc_work/bin/aihc-parser-bench-aihc" --aihc-version ${aihc.version})
+          aihc_args=(--aihc-compiled-exe ${pkgs.lib.getExe' aihcBench "aihc-parser-bench-aihc"} --aihc-version ${aihcBench.aihcVersion})
         '';
       toolingExe = name: pkgs.lib.getExe' hsPkgs.aihc-parser-tooling-common name;
       mkProgressApp = name: description: {
@@ -305,42 +307,47 @@
           ${command}
           touch "$out"
         '';
-    in {
-      parser-tests = hsPkgs.aihc-parser;
-      parser-compat-tests = hsPkgs.aihc-parser-compat;
-      hackage-tests = hsPkgs.aihc-hackage;
-      parser-bench-tests = hsPkgs.aihc-parser-bench;
-      doctest = sourceCheck "aihc-parser-doctest" [ghcEnv] ''
-        packageDb=$(ghc --print-global-package-db)
-        doctest -XGHC2021 -package-db="$packageDb" -isrc \
-          src/Aihc/Parser/Parens.hs \
-          src/Aihc/Parser/Pretty.hs \
-          src/Aihc/Parser/Shorthand.hs \
-          src/Aihc/Parser.hs
-      '';
-      parser-progress-strict = sourceCheck "aihc-parser-progress-strict" [] ''
-        ${parserProgress} --strict
-      '';
-      lexer-progress-strict = sourceCheck "aihc-lexer-progress-strict" [] ''
-        ${lexerProgress} --strict
-      '';
-      extension-progress-strict = sourceCheck "aihc-parser-extension-progress-strict" [] ''
-        ${extensionProgress} --strict
-      '';
-      haskell-format = sourceCheck "aihc-parser-haskell-format" [pkgs.ormolu pkgs.findutils] ''
-        find src test common app tooling -name '*.hs' -not -path '*/Test/Fixtures/*' -print0 | xargs -0 -r ormolu --mode check
-      '';
-      haskell-lint = sourceCheck "aihc-parser-haskell-lint" [pkgs.hlint pkgs.findutils] ''
-        find src test common app tooling -name '*.hs' -not -path '*/Test/Fixtures/*' -print0 | xargs -0 -r hlint
-      '';
-      cabal-format = sourceCheck "aihc-parser-cabal-format" [pkgs.haskellPackages.cabal-gild pkgs.findutils] ''
-        failed=0
-        while IFS= read -r -d "" file; do
-          cabal-gild --mode check --input "$file" || failed=1
-        done < <(find . -name '*.cabal' -print0)
-        test "$failed" -eq 0
-      '';
-    });
+    in
+      {
+        parser-tests = hsPkgs.aihc-parser;
+        parser-compat-tests = hsPkgs.aihc-parser-compat;
+        hackage-tests = hsPkgs.aihc-hackage;
+        parser-bench-tests = hsPkgs.aihc-parser-bench;
+        doctest = sourceCheck "aihc-parser-doctest" [ghcEnv] ''
+          packageDb=$(ghc --print-global-package-db)
+          doctest -XGHC2021 -package-db="$packageDb" -isrc \
+            src/Aihc/Parser/Parens.hs \
+            src/Aihc/Parser/Pretty.hs \
+            src/Aihc/Parser/Shorthand.hs \
+            src/Aihc/Parser.hs
+        '';
+        parser-progress-strict = sourceCheck "aihc-parser-progress-strict" [] ''
+          ${parserProgress} --strict
+        '';
+        lexer-progress-strict = sourceCheck "aihc-lexer-progress-strict" [] ''
+          ${lexerProgress} --strict
+        '';
+        extension-progress-strict = sourceCheck "aihc-parser-extension-progress-strict" [] ''
+          ${extensionProgress} --strict
+        '';
+        haskell-format = sourceCheck "aihc-parser-haskell-format" [pkgs.ormolu pkgs.findutils] ''
+          find src test common app tooling -name '*.hs' -not -path '*/Test/Fixtures/*' -print0 | xargs -0 -r ormolu --mode check
+        '';
+        haskell-lint = sourceCheck "aihc-parser-haskell-lint" [pkgs.hlint pkgs.findutils] ''
+          find src test common app tooling -name '*.hs' -not -path '*/Test/Fixtures/*' -print0 | xargs -0 -r hlint
+        '';
+        cabal-format = sourceCheck "aihc-parser-cabal-format" [pkgs.haskellPackages.cabal-gild pkgs.findutils] ''
+          failed=0
+          while IFS= read -r -d "" file; do
+            cabal-gild --mode check --input "$file" || failed=1
+          done < <(find . -name '*.cabal' -print0)
+          test "$failed" -eq 0
+        '';
+      }
+      // pkgs.lib.optionalAttrs (aihcCompiledBench pkgs != null) {
+        # A change to the parser must still compile with AIHC.
+        aihc-parser-bench-aihc = aihcCompiledBench pkgs;
+      });
 
     devShells = forAllSystems (system: let
       pkgs = import nixpkgs {inherit system;};

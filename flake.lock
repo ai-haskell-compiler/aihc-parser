@@ -17,6 +17,23 @@
         "type": "github"
       }
     },
+    "aihc-nix": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796475118,
+        "narHash": "sha256-dU9WJqtQdBhpbda9XMQKaKBwMBYmMW1NfJFK4DsH0vc=",
+        "owner": "ai-haskell-compiler",
+        "repo": "aihc",
+        "rev": "2c7475ada3fe43a5000c937e8d0c175fe95fad18",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ai-haskell-compiler",
+        "repo": "aihc",
+        "rev": "2c7475ada3fe43a5000c937e8d0c175fe95fad18",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1789370336,
@@ -36,6 +53,7 @@
     "root": {
       "inputs": {
         "aihc": "aihc",
+        "aihc-nix": "aihc-nix",
         "nixpkgs": "nixpkgs"
       }
     }
