@@ -9,6 +9,7 @@ import Aihc.Parser
 import Aihc.Parser.Parens (addTypeParens)
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
+import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Utils (requiredExtensions)
@@ -24,14 +25,14 @@ typeConfig =
 prop_typePrettyRoundTrip :: Type -> Property
 prop_typePrettyRoundTrip ty =
   let source = renderStrict (layoutPretty defaultLayoutOptions (pretty ty))
-      expected = stripAnnotations (addTypeParens ty)
+      expected = stripSourceSpans (addTypeParens ty)
    in checkCoverage $
         withMaxShrinks 100 $
-          assertCtorCoverage ["TAnn"] ty $
+          assertCtorCoverage ["TSourceSpan"] ty $
             counterexample (T.unpack source) $
               case parseType typeConfig source of
                 ParseErr err ->
                   counterexample (formatParseErrors (parserSourceName typeConfig) (Just source) err) False
                 ParseOk parsed ->
-                  let actual = stripAnnotations parsed
+                  let actual = stripSourceSpans parsed
                    in counterexample ("expected: " <> show expected <> "\nactual: " <> show actual) (expected == actual)

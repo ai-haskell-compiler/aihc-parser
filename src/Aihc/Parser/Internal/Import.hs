@@ -54,7 +54,7 @@ exportSpecListParser :: TokParser [ExportSpec]
 exportSpecListParser = parens $ exportSpecParser `sepEndByDiscard` expectedTok TkSpecialComma
 
 exportSpecParser :: TokParser ExportSpec
-exportSpecParser = withSpanAnn ExportAnn $ do
+exportSpecParser = withSpanAnn ExportSourceSpan $ do
   mWarning <- MP.optional warningPragmaParser
   exportModuleParser mWarning <|> exportNameParser mWarning
 
@@ -205,7 +205,7 @@ importSpecParser = withSpan $ do
       }
 
 importItemParser :: TokParser ImportItem
-importItemParser = withSpanAnn ImportAnn $ do
+importItemParser = withSpanAnn ImportSourceSpan $ do
   namespace <- MP.optional exportImportNamespaceParser
   itemName <- identifierUnqualifiedNameParser <|> parens importOperatorParser
   -- When there's no explicit namespace, we still need to try parsing members

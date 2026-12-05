@@ -142,7 +142,7 @@ patternBindMayFollowVarId kind =
 -- detects that case early (after parsing the pattern) and fails, letting
 -- 'valueDeclParser' handle it instead.
 nonBareVarPatternBindDeclParser :: TokParser Decl
-nonBareVarPatternBindDeclParser = MP.try $ withSpanAnn DeclAnn $ do
+nonBareVarPatternBindDeclParser = MP.try $ withSpanAnn DeclSourceSpan $ do
   pat <- region "while parsing pattern binding" patternParser
   case pat of
     PVar {} -> fail "bare variable bindings are parsed as function declarations"
@@ -157,14 +157,14 @@ nonBareVarPatternBindDeclParser = MP.try $ withSpanAnn DeclAnn $ do
 startsWithNPlusK :: Pattern -> Bool
 startsWithNPlusK pat =
   case pat of
-    PAnn _ sub -> startsWithNPlusK sub
+    PSourceSpan _ sub -> startsWithNPlusK sub
     PNPlusK {} -> True
     PInfix lhs _ _ -> startsWithNPlusK lhs
     _ -> False
 
 -- | Parse a pragma declaration (e.g. {-# INLINE f #-}, {-# SPECIALIZE ... #-})
 pragmaDeclParser :: TokParser Decl
-pragmaDeclParser = withSpanAnn DeclAnn $ DeclPragma <$> anyPragmaParser "pragma declaration"
+pragmaDeclParser = withSpanAnn DeclSourceSpan $ DeclPragma <$> anyPragmaParser "pragma declaration"
 
 -- | Parse a @RULES@ pragma:
 --
@@ -175,7 +175,7 @@ pragmaDeclParser = withSpanAnn DeclAnn $ DeclPragma <$> anyPragmaParser "pragma 
 -- rules are separated by semicolons, which the layout rule supplies for a
 -- rule that starts in the column of the enclosing declarations.
 rulesDeclParser :: TokParser Decl
-rulesDeclParser = withSpanAnn DeclAnn $ do
+rulesDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok (TkPragmaOpen "RULES")
   rules <- region "while parsing RULES pragma" (plainSemiSep ruleDeclParser)
   expectedTok TkPragmaClose
@@ -296,7 +296,7 @@ exprDeclEnabled = do
 -- constructs (e.g. @$expr@, @$(expr)@ via TH, @[qq|...|]@ via QuasiQuotes),
 -- so no special dispatch is needed here.
 exprDeclParser :: TokParser Decl
-exprDeclParser = withSpanAnn DeclAnn $ DeclSplice <$> exprParser
+exprDeclParser = withSpanAnn DeclSourceSpan $ DeclSplice <$> exprParser
 
 -- | Parse a @type@ declaration after the @type@ keyword has been consumed.
 -- Uses 'typeDeclHeadParser' to handle both prefix and infix type heads,
@@ -306,7 +306,7 @@ exprDeclParser = withSpanAnn DeclAnn $ DeclSplice <$> exprParser
 --
 -- > topdecl -> 'type' simpletype '=' type
 typeDeclarationParser :: TokParser Decl
-typeDeclarationParser = withSpanAnn DeclAnn $ do
+typeDeclarationParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   typeHead <- typeDeclHeadParser
   nextTok <- anySingle
@@ -335,7 +335,7 @@ typeDeclarationParser = withSpanAnn DeclAnn $ do
           }
 
 roleAnnotationDeclParser :: TokParser Decl
-roleAnnotationDeclParser = withSpanAnn DeclAnn $ do
+roleAnnotationDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   expectedTok TkVarRole
   typeName <- constructorUnqualifiedNameParser <|> parens constructorOperatorUnqualifiedNameParser
@@ -474,7 +474,7 @@ typeFamilyInjectivityParser = withSpan $ do
 -- | Parse @type family Name params [:: Kind] [where { equations }]@
 typeFamilyDeclParser :: TokParser Decl
 typeFamilyDeclParser =
-  withSpanAnn DeclAnn $
+  withSpanAnn DeclSourceSpan $
     DeclTypeFamilyDecl <$> typeFamilyDeclBodyParser FamilyKeywordRequired
 
 -- | Parse the @where { eq; ... }@ block of a closed type family.
@@ -502,7 +502,7 @@ typeFamilyEqParser = withSpan $ do
 
 -- | Parse @data family Name params [:: Kind]@
 dataFamilyDeclParser :: TokParser Decl
-dataFamilyDeclParser = withSpanAnn DeclAnn $ do
+dataFamilyDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordData
   varIdTok "family"
   head' <- typeDeclHeadParser
@@ -519,7 +519,7 @@ dataFamilyDeclParser = withSpanAnn DeclAnn $ do
 
 -- | Parse @type instance [forall binders.] LhsType = RhsType@
 typeFamilyInstParser :: TokParser Decl
-typeFamilyInstParser = withSpanAnn DeclAnn $ do
+typeFamilyInstParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   expectedTok TkKeywordInstance
   forallBinders <- MP.option [] explicitForallParser
@@ -537,7 +537,7 @@ typeFamilyInstParser = withSpanAnn DeclAnn $ do
 
 -- | Parse @data instance [forall binders.] HeadType = Cons | ...@ (also GADT style)
 dataFamilyInstParser :: TokParser Decl
-dataFamilyInstParser = withSpanAnn DeclAnn $ do
+dataFamilyInstParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordData
   expectedTok TkKeywordInstance
   forallBinders <- MP.option [] explicitForallParser
@@ -557,7 +557,7 @@ dataFamilyInstParser = withSpanAnn DeclAnn $ do
 
 -- | Parse @newtype instance [forall binders.] HeadType = Constructor@ (also GADT style)
 newtypeFamilyInstParser :: TokParser Decl
-newtypeFamilyInstParser = withSpanAnn DeclAnn $ do
+newtypeFamilyInstParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordNewtype
   expectedTok TkKeywordInstance
   forallBinders <- MP.option [] explicitForallParser
@@ -603,12 +603,12 @@ newtypeFamilyInstBodyParser = gadtStyle <|> traditionalStyle
 -- (which is handled by 'classDefaultTypeInstParser' via token dispatch).
 classTypeFamilyDeclParser :: TokParser ClassDeclItem
 classTypeFamilyDeclParser =
-  withSpanAnn ClassItemAnn $
+  withSpanAnn ClassItemSourceSpan $
     ClassItemTypeFamilyDecl <$> typeFamilyDeclBodyParser FamilyKeywordOptional
 
 -- | Parse @data Name params [:: Kind]@ as an associated data family in a class.
 classDataFamilyDeclParser :: TokParser ClassDeclItem
-classDataFamilyDeclParser = withSpanAnn ClassItemAnn $ do
+classDataFamilyDeclParser = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkKeywordData
   head' <- typeDeclHeadParser
   kind <- familyResultKindParser
@@ -630,7 +630,7 @@ classDefaultTypeInstShorthandParser :: TokParser ClassDeclItem
 classDefaultTypeInstShorthandParser = classDefaultTypeInstParser' False
 
 classDefaultTypeInstParser' :: Bool -> TokParser ClassDeclItem
-classDefaultTypeInstParser' requireInstance = withSpanAnn ClassItemAnn $ do
+classDefaultTypeInstParser' requireInstance = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkKeywordType
   -- The AST does not keep the @instance@ keyword of a default instance.
   when requireInstance (discardTok TkKeywordInstance)
@@ -655,7 +655,7 @@ classDefaultTypeInstParser' requireInstance = withSpanAnn ClassItemAnn $ do
 -- The @instance@ keyword is accepted but optional (GHC normalizes both forms
 -- to the same AST, so we treat them identically).
 instanceTypeFamilyInstParser :: TokParser InstanceDeclItem
-instanceTypeFamilyInstParser = withSpanAnn InstanceItemAnn $ do
+instanceTypeFamilyInstParser = withSpanAnn InstanceItemSourceSpan $ do
   expectedTok TkKeywordType
   hasInstance <- optionalTok TkKeywordInstance
   when hasInstance discardLastToken
@@ -675,7 +675,7 @@ instanceTypeFamilyInstParser = withSpanAnn InstanceItemAnn $ do
 -- | Parse @data [instance] HeadType = Cons | ...@ (or GADT style) inside an instance body.
 -- The @instance@ keyword is accepted but optional.
 instanceDataFamilyInstParser :: TokParser InstanceDeclItem
-instanceDataFamilyInstParser = withSpanAnn InstanceItemAnn $ do
+instanceDataFamilyInstParser = withSpanAnn InstanceItemSourceSpan $ do
   expectedTok TkKeywordData
   hasInstance <- optionalTok TkKeywordInstance
   when hasInstance discardLastToken
@@ -696,7 +696,7 @@ instanceDataFamilyInstParser = withSpanAnn InstanceItemAnn $ do
 -- | Parse @newtype [instance] HeadType = Constructor@ (or GADT style) inside an instance body.
 -- The @instance@ keyword is accepted but optional.
 instanceNewtypeFamilyInstParser :: TokParser InstanceDeclItem
-instanceNewtypeFamilyInstParser = withSpanAnn InstanceItemAnn $ do
+instanceNewtypeFamilyInstParser = withSpanAnn InstanceItemSourceSpan $ do
   expectedTok TkKeywordNewtype
   hasInstance <- optionalTok TkKeywordInstance
   when hasInstance discardLastToken
@@ -721,7 +721,7 @@ instanceNewtypeFamilyInstParser = withSpanAnn InstanceItemAnn $ do
 -- > gendecl -> vars '::' [context '=>'] type
 typeSigDeclParser :: TokParser Decl
 typeSigDeclParser =
-  withSpanAnn DeclAnn $
+  withSpanAnn DeclSourceSpan $
     uncurry DeclTypeSig <$> typedSignaturePrefixParser typeSignatureParser
 
 -- | Parse a type signature or a pattern-typed equation.
@@ -738,7 +738,7 @@ typeSigDeclParser =
 -- is returned.
 typeSigOrPatternTypeSigDeclParser :: TokParser Decl
 typeSigOrPatternTypeSigDeclParser =
-  withSpanAnn DeclAnn $
+  withSpanAnn DeclSourceSpan $
     typedBindingOrSignatureParser
       typeSignatureParser
       DeclTypeSig
@@ -750,7 +750,7 @@ typeSigOrPatternTypeSigDeclParser =
       "typed pattern bindings with '=' require exactly one binder"
 
 defaultDeclParser :: TokParser Decl
-defaultDeclParser = withSpanAnn DeclAnn $ do
+defaultDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordDefault
   DeclDefault <$> parens (typeParser `sepEndByDiscard` expectedTok TkSpecialComma)
 
@@ -758,7 +758,7 @@ defaultDeclParser = withSpanAnn DeclAnn $ do
 --
 -- > gendecl -> fixity [integer] ops
 fixityDeclParser :: TokParser Decl
-fixityDeclParser = withSpanAnn DeclAnn $ do
+fixityDeclParser = withSpanAnn DeclSourceSpan $ do
   (parsedAssoc, prec, mNamespace, ops) <- fixityDeclPartsParser
   pure (DeclFixity parsedAssoc mNamespace prec ops)
 
@@ -811,7 +811,7 @@ fixityOperatorParser =
 --
 -- > topdecl -> 'class' [scontext '=>'] tycls tyvar ['where' cdecls]
 classDeclParser :: TokParser Decl
-classDeclParser = withSpanAnn DeclAnn $ do
+classDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordClass
   (context, classHead) <- declHeadWithOptionalContext classHeadParser
   classFundeps <- MP.option [] (MP.try classFundepsParser)
@@ -879,30 +879,30 @@ classDeclItemParser =
 
 classPragmaItemParser :: TokParser ClassDeclItem
 classPragmaItemParser =
-  withSpanAnn ClassItemAnn $
+  withSpanAnn ClassItemSourceSpan $
     ClassItemPragma <$> anyPragmaParser "pragma declaration"
 
 classTypeSigItemParser :: TokParser ClassDeclItem
-classTypeSigItemParser = typeSigItemParser ClassItemAnn ClassItemTypeSig
+classTypeSigItemParser = typeSigItemParser ClassItemSourceSpan ClassItemTypeSig
 
 classDefaultSigItemParser :: TokParser ClassDeclItem
-classDefaultSigItemParser = withSpanAnn ClassItemAnn $ do
+classDefaultSigItemParser = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkKeywordDefault
   name <- binderNameParser
   expectedTok TkReservedDoubleColon
   ClassItemDefaultSig name <$> typeSignatureParser
 
 classFixityItemParser :: TokParser ClassDeclItem
-classFixityItemParser = fixityItemParser ClassItemAnn ClassItemFixity
+classFixityItemParser = fixityItemParser ClassItemSourceSpan ClassItemFixity
 
 classDefaultItemParser :: TokParser ClassDeclItem
-classDefaultItemParser = valueItemParser ClassItemAnn ClassItemDefault
+classDefaultItemParser = valueItemParser ClassItemSourceSpan ClassItemDefault
 
 -- | Report core:
 --
 -- > topdecl -> 'instance' [scontext '=>'] qtycls inst ['where' idecls]
 instanceDeclParser :: TokParser Decl
-instanceDeclParser = withSpanAnn DeclAnn $ do
+instanceDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordInstance
   overlapPragmas <- MP.option [] (fmap (: []) instanceOverlapPragmaParser)
   warningText <- MP.optional warningPragmaParser
@@ -921,7 +921,7 @@ instanceDeclParser = withSpanAnn DeclAnn $ do
         }
 
 standaloneDerivingDeclParser :: TokParser Decl
-standaloneDerivingDeclParser = withSpanAnn DeclAnn $ do
+standaloneDerivingDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordDeriving
   strategy <- MP.optional derivingStrategyParser
   expectedTok TkKeywordInstance
@@ -968,18 +968,18 @@ instanceDeclItemParser =
         _ -> (if typeSigPrefix then instanceTypeSigItemParser else instanceValueItemParser)
 
 instancePragmaItemParser :: TokParser InstanceDeclItem
-instancePragmaItemParser = withSpanAnn InstanceItemAnn $ do
+instancePragmaItemParser = withSpanAnn InstanceItemSourceSpan $ do
   pragma <- anyPragmaParser "pragma declaration"
   pure (InstanceItemPragma pragma)
 
 instanceTypeSigItemParser :: TokParser InstanceDeclItem
-instanceTypeSigItemParser = typeSigItemParser InstanceItemAnn InstanceItemTypeSig
+instanceTypeSigItemParser = typeSigItemParser InstanceItemSourceSpan InstanceItemTypeSig
 
 instanceFixityItemParser :: TokParser InstanceDeclItem
-instanceFixityItemParser = fixityItemParser InstanceItemAnn InstanceItemFixity
+instanceFixityItemParser = fixityItemParser InstanceItemSourceSpan InstanceItemFixity
 
 instanceValueItemParser :: TokParser InstanceDeclItem
-instanceValueItemParser = valueItemParser InstanceItemAnn InstanceItemBind
+instanceValueItemParser = valueItemParser InstanceItemSourceSpan InstanceItemBind
 
 -- ---------------------------------------------------------------------------
 -- Shared class/instance item helpers
@@ -998,7 +998,7 @@ valueItemParser ann ctor = withSpan $ do
   (\rhs span' -> ann span' (ctor (functionBindValue span' headForm name pats rhs))) <$> equationRhsParser
 
 foreignDeclParser :: TokParser Decl
-foreignDeclParser = withSpanAnn DeclAnn $ do
+foreignDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordForeign
   direction <- foreignDirectionParser
   callConv <- callConvParser
@@ -1069,7 +1069,7 @@ gadtDataDeclParser = do
 --
 -- > topdecl -> 'data' [context '=>'] simpletype ['=' constrs] [deriving]
 dataDeclParser :: TokParser Decl
-dataDeclParser = withSpanAnn DeclAnn $ do
+dataDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordData
   ctypePragma <- optionalHiddenPragma Just
   (context, typeHead, inlineKind) <- declHeadPreferringInlineKind typeDeclHeadParser
@@ -1093,7 +1093,7 @@ dataDeclParser = withSpanAnn DeclAnn $ do
 --   - No strictness annotations in constructors
 --   - No deriving clause
 typeDataDeclParser :: TokParser Decl
-typeDataDeclParser = withSpanAnn DeclAnn $ do
+typeDataDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   expectedTok TkKeywordData
   -- type data may not have a datatype context
@@ -1122,7 +1122,7 @@ typeDataDeclParser = withSpanAnn DeclAnn $ do
 -- | Parse constructors for type data (traditional style, after `=`)
 -- No labelled fields, no strictness annotations
 typeDataConDeclParser :: TokParser DataConDecl
-typeDataConDeclParser = withSpanAnn DataConAnn $ do
+typeDataConDeclParser = withSpanAnn DataConSourceSpan $ do
   (_forallVars, context) <- dataConQualifiersParser
   MP.try (typeDataConPrefixParser context) <|> typeDataConInfixParser context
 
@@ -1164,7 +1164,7 @@ gadtTypeDataWhereClauseParser = whereClauseItemsParser gadtTypeDataConDeclParser
 -- | Parse a GADT constructor for type data
 -- Only equality constraints permitted, no strictness, no records
 gadtTypeDataConDeclParser :: TokParser DataConDecl
-gadtTypeDataConDeclParser = withSpanAnn DataConAnn $ do
+gadtTypeDataConDeclParser = withSpanAnn DataConSourceSpan $ do
   -- Parse constructor names (can be multiple separated by commas)
   names <- gadtConNameParser `MP.sepBy1` expectedTok TkSpecialComma
   expectedTok TkReservedDoubleColon
@@ -1195,7 +1195,7 @@ gadtTypeDataBodyParser = do
     spannedTypeAppParser = withSpanAnn (,) typeAppParser
 
 dataConDeclParser :: TokParser DataConDecl
-dataConDeclParser = withSpanAnn DataConAnn $ do
+dataConDeclParser = withSpanAnn DataConSourceSpan $ do
   (forallVars, context) <- dataConQualifiersParser
   tok <- peekToken
   case lexTokenKind tok of
@@ -1275,7 +1275,7 @@ unboxedConDeclParser forallVars context = do
 --
 -- > topdecl -> 'newtype' [context '=>'] simpletype '=' newconstr [deriving]
 newtypeDeclParser :: TokParser Decl
-newtypeDeclParser = withSpanAnn DeclAnn $ do
+newtypeDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordNewtype
   ctypePragma <- optionalHiddenPragma Just
   (context, typeHead, inlineKind) <- declHeadPreferringInlineKind typeDeclHeadParser
@@ -1312,7 +1312,7 @@ gadtWhereClauseParser = whereClauseItemsParser gadtConDeclParser
 
 -- | Parse a GADT constructor declaration: @Con1, Con2 :: forall a. Ctx => Type@
 gadtConDeclParser :: TokParser DataConDecl
-gadtConDeclParser = withSpanAnn DataConAnn $ do
+gadtConDeclParser = withSpanAnn DataConSourceSpan $ do
   -- Parse constructor names (can be multiple separated by commas)
   names <- gadtConNameParser `MP.sepBy1` expectedTok TkSpecialComma
   expectedTok TkReservedDoubleColon
@@ -1495,12 +1495,12 @@ binderHeadToTypeFamilyHead span' binderHead =
   case binderHead of
     PrefixBinderHead name params ->
       ( TypeHeadPrefix,
-        typeAnnSpan span' (TCon (qualifyName Nothing name) Unpromoted),
+        TSourceSpan span' (TCon (qualifyName Nothing name) Unpromoted),
         params
       )
     InfixBinderHead lhs op rhs tailParams ->
       ( TypeHeadInfix,
-        typeAnnSpan span' (TInfix lhsType opName Unpromoted rhsType),
+        TSourceSpan span' (TInfix lhsType opName Unpromoted rhsType),
         [lhs, rhs] <> tailParams
       )
       where
@@ -1743,14 +1743,14 @@ constructorOperatorParser =
 -- | Parse a pattern binding declaration like @(x, y) = (1, 2)@.
 -- This handles bindings where the LHS is a pattern rather than a function name.
 patternBindDeclParser :: TokParser Decl
-patternBindDeclParser = MP.try $ withSpanAnn DeclAnn $ do
+patternBindDeclParser = MP.try $ withSpanAnn DeclSourceSpan $ do
   pat <- region "while parsing pattern binding" patternParser
   DeclValue . PatternBind NoMultiplicityTag pat <$> equationRhsParser
 
 valueDeclParser :: TokParser Decl
 valueDeclParser = withSpan $ do
   (headForm, name, pats) <- functionHeadParserWith patParser apatParser
-  (\rhs span' -> DeclAnn span' (functionBindDecl span' headForm name pats rhs)) <$> equationRhsParser
+  (\rhs span' -> DeclSourceSpan span' (functionBindDecl span' headForm name pats rhs)) <$> equationRhsParser
 
 -- ---------------------------------------------------------------------------
 -- Pattern synonyms
@@ -1764,7 +1764,7 @@ patternSynonymParser = MP.try patternSynonymSigDeclParser <|> patternSynonymDecl
 
 -- | Parse a pattern synonym type signature: @pattern Name1, Name2 :: Type@
 patternSynonymSigDeclParser :: TokParser Decl
-patternSynonymSigDeclParser = withSpanAnn DeclAnn $ do
+patternSynonymSigDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordPattern
   names <- patSynNameParser `MP.sepBy1` expectedTok TkSpecialComma
   expectedTok TkReservedDoubleColon
@@ -1780,7 +1780,7 @@ patSynNameParser =
 -- | Parse a pattern synonym declaration.
 -- Handles prefix, infix, and record forms with all three directionalities.
 patternSynonymDeclParser :: TokParser Decl
-patternSynonymDeclParser = withSpanAnn DeclAnn $ do
+patternSynonymDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordPattern
   (name, args) <- patSynLhsParser
   (dir, pat) <- patSynDirAndPatParser name

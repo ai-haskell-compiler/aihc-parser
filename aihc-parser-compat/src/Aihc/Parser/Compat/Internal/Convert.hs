@@ -31,8 +31,8 @@ import Language.Haskell.Syntax.Specificity (Specificity (..))
 
 toGhcHsDecl :: A.Decl -> HsDecl GhcPs
 toGhcHsDecl decl =
-  case A.peelDeclAnn decl of
-    A.DeclAnn _ inner -> toGhcHsDecl inner
+  case A.peelDeclSourceSpan decl of
+    A.DeclSourceSpan _ inner -> toGhcHsDecl inner
     A.DeclValue value -> ValD noExtField (valueBind value)
     A.DeclImplicitParam name expr whereDecls -> ValD noExtField (implicitParamBind name expr whereDecls)
     A.DeclTypeSig names ty -> SigD noExtField (typeSig names ty)
@@ -102,8 +102,8 @@ typeSig names ty =
 
 toSigType :: A.Type -> LHsSigType GhcPs
 toSigType ty =
-  case A.peelTypeAnn ty of
-    A.TAnn _ inner -> toSigType inner
+  case A.peelTypeSourceSpan ty of
+    A.TSourceSpan _ inner -> toSigType inner
     A.TForall (A.ForallTelescope A.ForallInvisible binders) body ->
       lA (HsSig noExtField (HsOuterExplicit noAnn (map toInvisibleTyVarBndr binders)) (toLHsType body))
     _ -> lA (HsSig noExtField (HsOuterImplicit noExtField) (toLHsType ty))
@@ -191,8 +191,8 @@ toLConDecl = lA . toConDecl
 
 toConDecl :: A.DataConDecl -> ConDecl GhcPs
 toConDecl ctor =
-  case A.peelDataConAnn ctor of
-    A.DataConAnn _ inner -> toConDecl inner
+  case A.peelDataConSourceSpan ctor of
+    A.DataConSourceSpan _ inner -> toConDecl inner
     A.PrefixCon foralls context name fields ->
       ConDeclH98 noAnn (lA (toRdrName (A.qualifyName Nothing name))) (not (null foralls)) (map toInvisibleTyVarBndr foralls) (toMaybeContext context) (PrefixCon (map conField fields)) Nothing
     A.InfixCon foralls context lhs name rhs ->
@@ -223,22 +223,22 @@ constructorFieldBang :: A.BangType -> (SrcUnpackedness, SrcStrictness, LHsType G
 constructorFieldBang bt
   | NoSrcStrict <- strictness bt =
       (unpackedness bt, NoSrcStrict, toLHsType (A.bangType bt))
-  | A.TFun arrow lhs rhs <- A.peelTypeAnn (A.bangType bt) =
+  | A.TFun arrow lhs rhs <- A.peelTypeSourceSpan (A.bangType bt) =
       (NoSrcUnpack, NoSrcStrict, lA (HsFunTy noExtField (multAnn arrow) (toLeadingBangedLHsType bt lhs) (toLHsType rhs)))
-  | A.TApp fun arg <- A.peelTypeAnn (A.bangType bt) =
+  | A.TApp fun arg <- A.peelTypeSourceSpan (A.bangType bt) =
       (NoSrcUnpack, NoSrcStrict, lA (HsAppTy noExtField (toLeadingBangedLHsType bt fun) (toLHsType arg)))
-  | A.TTypeApp fun arg <- A.peelTypeAnn (A.bangType bt) =
+  | A.TTypeApp fun arg <- A.peelTypeSourceSpan (A.bangType bt) =
       (NoSrcUnpack, NoSrcStrict, lA (HsAppKindTy noAnn (toLeadingBangedLHsType bt fun) (toLHsKindAppArg arg)))
-  | A.TInfix lhs op promotion rhs <- A.peelTypeAnn (A.bangType bt) =
+  | A.TInfix lhs op promotion rhs <- A.peelTypeSourceSpan (A.bangType bt) =
       (NoSrcUnpack, NoSrcStrict, lA (HsOpTy noExtField (promotionFlag promotion) (toLeadingBangedLHsType bt lhs) (lA (toRdrName op)) (toLHsType rhs)))
-  | A.TContext context@(_ : _) body <- A.peelTypeAnn (A.bangType bt) =
+  | A.TContext context@(_ : _) body <- A.peelTypeSourceSpan (A.bangType bt) =
       (NoSrcUnpack, NoSrcStrict, lA (HsQualTy noExtField (lA [toLeadingBangedLHsType bt (contextBangTarget context)]) (toLHsType body)))
   | otherwise =
       (unpackedness bt, strictness bt, toLHsType (A.bangType bt))
 
 toLeadingBangedLHsType :: A.BangType -> A.Type -> LHsType GhcPs
 toLeadingBangedLHsType bt ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TApp fun arg -> lA (HsAppTy noExtField (toLeadingBangedLHsType bt fun) (toLHsType arg))
     A.TTypeApp fun arg -> lA (HsAppKindTy noAnn (toLeadingBangedLHsType bt fun) (toLHsKindAppArg arg))
     A.TInfix lhs op promotion rhs -> lA (HsOpTy noExtField (promotionFlag promotion) (toLeadingBangedLHsType bt lhs) (lA (toRdrName op)) (toLHsType rhs))
@@ -274,7 +274,7 @@ gadtDetailsAndResult body =
 
 splitGadtResultType :: A.Type -> ([(A.BangType, A.ArrowKind)], A.Type)
 splitGadtResultType ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TParen inner -> splitGadtResultType inner
     A.TFun arrow lhs rhs ->
       let (args, resultTy) = splitGadtResultType rhs
@@ -285,7 +285,7 @@ toGadtResultType :: HsConDeclGADTDetails GhcPs -> A.Type -> LHsType GhcPs
 toGadtResultType details ty =
   case details of
     PrefixConGADT {} ->
-      case A.peelTypeAnn ty of
+      case A.peelTypeSourceSpan ty of
         A.TParen inner
           | isStarType inner ->
               lA (HsStarTy noExtField False)
@@ -294,7 +294,7 @@ toGadtResultType details ty =
 
 isStarType :: A.Type -> Bool
 isStarType ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TStar {} -> True
     _ -> False
 
@@ -322,8 +322,8 @@ classItems = foldMap classItem
 
 classItem :: A.ClassDeclItem -> ([LSig GhcPs], LHsBinds GhcPs, [LFamilyDecl GhcPs], [LTyFamDefltDecl GhcPs])
 classItem item =
-  case A.peelClassDeclItemAnn item of
-    A.ClassItemAnn _ inner -> classItem inner
+  case A.peelClassDeclItemSourceSpan item of
+    A.ClassItemSourceSpan _ inner -> classItem inner
     A.ClassItemTypeSig names ty -> ([lA (ClassOpSig noAnn False (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigType ty))], [], [], [])
     A.ClassItemDefaultSig name ty -> ([lA (ClassOpSig noAnn True [lA (toRdrName (A.qualifyName Nothing name))] (toSigType ty))], [], [], [])
     A.ClassItemFixity assoc namespace prec ops -> ([lA (FixSig noAnn (fixitySig assoc namespace prec ops))], [], [], [])
@@ -350,8 +350,8 @@ instanceItems = foldMap instanceItem
 
 instanceItem :: A.InstanceDeclItem -> (LHsBinds GhcPs, [LSig GhcPs], [LTyFamInstDecl GhcPs], [LDataFamInstDecl GhcPs])
 instanceItem item =
-  case A.peelInstanceDeclItemAnn item of
-    A.InstanceItemAnn _ inner -> instanceItem inner
+  case A.peelInstanceDeclItemSourceSpan item of
+    A.InstanceItemSourceSpan _ inner -> instanceItem inner
     A.InstanceItemBind value -> ([lA (valueBind value)], [], [], [])
     A.InstanceItemTypeSig names ty -> ([], [lA (ClassOpSig noAnn False (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigType ty))], [], [])
     A.InstanceItemFixity assoc namespace prec ops -> ([], [lA (FixSig noAnn (fixitySig assoc namespace prec ops))], [], [])
@@ -442,14 +442,14 @@ spliceDecl expr =
 
 declSpliceDecoration :: A.Expr -> SpliceDecoration
 declSpliceDecoration expr =
-  case A.peelExprAnn expr of
+  case A.peelExprSourceSpan expr of
     A.ETHSplice {} -> DollarSplice
     A.ETHTypedSplice {} -> DollarSplice
     _ -> BareSplice
 
 declSpliceExpr :: A.Expr -> LHsExpr GhcPs
 declSpliceExpr expr =
-  case A.peelExprAnn expr of
+  case A.peelExprSourceSpan expr of
     A.ETHSplice body -> toGhcLHsExpr body
     A.ETHTypedSplice body -> toGhcLHsExpr body
     _ -> toGhcLHsExpr expr
@@ -585,7 +585,7 @@ typeAppSpine ty =
   go ty []
   where
     go current args =
-      case A.peelTypeAnn current of
+      case A.peelTypeSourceSpan current of
         A.TApp fun arg -> go fun (arg : args)
         A.TParen inner -> go inner args
         other -> (other, args)
@@ -662,8 +662,8 @@ staticTarget name =
 
 toGhcHsExpr :: A.Expr -> HsExpr GhcPs
 toGhcHsExpr expr =
-  case A.peelExprAnn expr of
-    A.EAnn _ inner -> toGhcHsExpr inner
+  case A.peelExprSourceSpan expr of
+    A.ESourceSpan _ inner -> toGhcHsExpr inner
     A.EVar name -> HsVar noExtField (lA (toRdrName name))
     A.EImplicitParam name -> HsIPVar noExtField (HsIPName (mkFastString (T.unpack (T.dropWhile (== '?') name))))
     A.ETypeSyntax _ ty -> HsEmbTy noAnn (toWcType ty)
@@ -698,7 +698,7 @@ toGhcHsExpr expr =
     A.EGetFieldProjection fields -> HsProjection noAnn (nonEmpty (map dotField fields))
     A.ETypeSig inner ty -> ExprWithTySig noAnn (toGhcLHsExpr inner) (toSigWcType ty)
     A.EParen inner
-      | A.EGetFieldProjection {} <- A.peelExprAnn inner -> toGhcHsExpr inner
+      | A.EGetFieldProjection {} <- A.peelExprSourceSpan inner -> toGhcHsExpr inner
       | otherwise -> HsPar parAnn (toGhcLHsExpr inner)
     A.EList [] -> HsVar noExtField (lA (getRdrName nilDataCon))
     A.EList elems -> ExplicitList noAnn (map toGhcLHsExpr elems)
@@ -825,8 +825,8 @@ recordUpdField (A.RecordField name value pun) =
 
 recordConTarget :: A.Expr -> Maybe RdrName
 recordConTarget expr =
-  case A.peelExprAnn expr of
-    A.EAnn _ inner -> recordConTarget inner
+  case A.peelExprSourceSpan expr of
+    A.ESourceSpan _ inner -> recordConTarget inner
     A.EVar name
       | isConName name -> Just (toRdrName name)
       | otherwise -> Nothing
@@ -864,8 +864,8 @@ doStmts (stmt : rest) = toDoStmt stmt : doStmts rest
 toDoStmt :: A.DoStmt A.Expr -> ExprLStmt GhcPs
 toDoStmt stmt =
   lA $
-    case A.peelDoStmtAnn stmt of
-      A.DoAnn _ inner -> unLoc (toDoStmt inner)
+    case A.peelDoStmtSourceSpan stmt of
+      A.DoSourceSpan _ inner -> unLoc (toDoStmt inner)
       A.DoBind pat body -> BindStmt noAnn (toLPat pat) (toGhcLHsExpr body)
       A.DoLetDecls decls -> LetStmt noAnn (localBinds decls)
       A.DoExpr body -> BodyStmt noExtField (toGhcLHsExpr body) noSyntaxExpr noSyntaxExpr
@@ -911,8 +911,8 @@ toCompStmt :: [ExprLStmt GhcPs] -> A.CompStmt -> (ExprLStmt GhcPs, Bool)
 toCompStmt previous stmt =
   let transformed stmt' = (lA stmt', True)
       plain stmt' = (lA stmt', False)
-   in case A.peelCompStmtAnn stmt of
-        A.CompAnn _ inner -> toCompStmt previous inner
+   in case A.peelCompStmtSourceSpan stmt of
+        A.CompSourceSpan _ inner -> toCompStmt previous inner
         A.CompGen pat expr -> plain (BindStmt noAnn (toLPat pat) (toGhcLHsExpr expr))
         A.CompGuard expr -> plain (BodyStmt noExtField (toGhcLHsExpr expr) noSyntaxExpr noSyntaxExpr)
         A.CompLetDecls decls -> plain (LetStmt noAnn (localBinds decls))
@@ -927,8 +927,8 @@ transStmt form previous usingExpr byExpr =
 
 arithSeqInfo :: A.ArithSeq -> ArithSeqInfo GhcPs
 arithSeqInfo seq' =
-  case A.peelArithSeqAnn seq' of
-    A.ArithSeqAnn _ inner -> arithSeqInfo inner
+  case A.peelArithSeqSourceSpan seq' of
+    A.ArithSeqSourceSpan _ inner -> arithSeqInfo inner
     A.ArithSeqFrom from -> From (toGhcLHsExpr from)
     A.ArithSeqFromThen from next -> FromThen (toGhcLHsExpr from) (toGhcLHsExpr next)
     A.ArithSeqFromTo from to -> FromTo (toGhcLHsExpr from) (toGhcLHsExpr to)
@@ -939,8 +939,8 @@ toLPat = lA . toPat
 
 toPat :: A.Pattern -> Pat GhcPs
 toPat pat =
-  case A.peelPatternAnn pat of
-    A.PAnn _ inner -> toPat inner
+  case A.peelPatternSourceSpan pat of
+    A.PSourceSpan _ inner -> toPat inner
     A.PVar name -> VarPat noExtField (lA (toRdrName (A.qualifyName Nothing name)))
     A.PTypeBinder _ -> WildPat noExtField
     A.PTypeSyntax _ ty -> EmbTyPat noAnn (HsTP noExtField (toLHsType ty))
@@ -970,8 +970,8 @@ toPat pat =
 
 litPat :: A.Literal -> Pat GhcPs
 litPat lit =
-  case A.peelLiteralAnn lit of
-    A.LitAnn _ inner -> litPat inner
+  case A.peelLiteralSourceSpan lit of
+    A.LitSourceSpan _ inner -> litPat inner
     A.LitInt value numeric raw -> numLitPat value numeric raw
     A.LitFloat value floatTy raw -> floatLitPat value floatTy raw
     A.LitChar value _ -> LitPat noExtField (HsChar NoSourceText value)
@@ -981,14 +981,14 @@ litPat lit =
 
 negLitPat :: A.Literal -> Pat GhcPs
 negLitPat lit =
-  case A.peelLiteralAnn lit of
+  case A.peelLiteralSourceSpan lit of
     A.LitInt value A.TInteger raw -> NPat noAnn (lA (mkHsIntegral (IL (sourceText raw) False value))) (Just noSyntaxExpr) noSyntaxExpr
     A.LitFloat value A.TFractional raw -> NPat noAnn (lA (mkHsFractional (fractionalLit value raw))) (Just noSyntaxExpr) noSyntaxExpr
     other -> litPat other
 
 nPlusKPat :: A.UnqualifiedName -> A.Literal -> Pat GhcPs
 nPlusKPat name lit =
-  case A.peelLiteralAnn lit of
+  case A.peelLiteralSourceSpan lit of
     A.LitInt value _ raw ->
       let overLit = mkHsIntegral (IL (sourceText raw) False value)
        in NPlusKPat noAnn (lA (toRdrName (A.qualifyName Nothing name))) (lA overLit) overLit noSyntaxExpr noSyntaxExpr
@@ -1017,8 +1017,8 @@ toLHsType = lA . toHsType
 
 toHsType :: A.Type -> HsType GhcPs
 toHsType ty =
-  case A.peelTypeAnn ty of
-    A.TAnn _ inner -> toHsType inner
+  case A.peelTypeSourceSpan ty of
+    A.TSourceSpan _ inner -> toHsType inner
     A.TVar name -> HsTyVar noAnn NotPromoted (lA (toRdrName (A.qualifyName Nothing name)))
     A.TCon name A.Promoted
       | Just elems <- promotedListNameElems name ->
@@ -1061,7 +1061,7 @@ toHsType ty =
 
 splitTrailingKindSig :: A.Type -> Maybe (A.Type, A.Type)
 splitTrailingKindSig ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TKindSig inner kind -> Just (inner, kind)
     A.TForall telescope body -> do
       (inner, kind) <- splitTrailingKindSig body
@@ -1096,7 +1096,7 @@ builtinConRdrName con =
 
 toLHsKindAppArg :: A.Type -> LHsType GhcPs
 toLHsKindAppArg ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     -- GHC preserves parentheses around @*@ when it appears as an invisible
     -- kind argument.  For example, @f @*@ parses as an argument shaped like
     -- @HsParTy (HsStarTy ...)@, while ordinary @*@ in type position is just
@@ -1106,7 +1106,7 @@ toLHsKindAppArg ty =
 
 toLHsPromotedCollectionElem :: A.Type -> LHsType GhcPs
 toLHsPromotedCollectionElem ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TParen inner -> toLHsPromotedCollectionElem inner
     _ -> toLHsType ty
 
@@ -1167,8 +1167,8 @@ toWcType ty = HsWC noExtField (toLHsType ty)
 
 toSigWcType :: A.Type -> LHsSigWcType GhcPs
 toSigWcType ty =
-  case A.peelTypeAnn ty of
-    A.TAnn _ inner -> toSigWcType inner
+  case A.peelTypeSourceSpan ty of
+    A.TSourceSpan _ inner -> toSigWcType inner
     A.TForall (A.ForallTelescope A.ForallInvisible binders) body ->
       HsWC noExtField (lA (HsSig noExtField (HsOuterExplicit noAnn (map toInvisibleTyVarBndr binders)) (toLHsType body)))
     _ ->
@@ -1226,7 +1226,7 @@ whereBinds (Just decls)
 
 isImplicitParamDecl :: A.Decl -> Bool
 isImplicitParamDecl decl =
-  case A.peelDeclAnn decl of
+  case A.peelDeclSourceSpan decl of
     A.DeclImplicitParam {} -> True
     _ -> False
 
@@ -1239,15 +1239,15 @@ ipLocalBinds decls = HsIPBinds noAnn (IPBinds noExtField (map toIPBind decls))
 -- confirmed by 'isImplicitParamDecl' to be 'A.DeclImplicitParam'.
 toIPBind :: A.Decl -> LIPBind GhcPs
 toIPBind decl =
-  case A.peelDeclAnn decl of
+  case A.peelDeclSourceSpan decl of
     A.DeclImplicitParam name expr _whereDecls ->
       lA (IPBind noAnn (lA (HsIPName (mkFastString (T.unpack (T.dropWhile (== '?') name))))) (toGhcLHsExpr expr))
     _ -> error "aihc-parser-compat: toIPBind: expected DeclImplicitParam"
 
 declBindSig :: A.Decl -> ([LHsBind GhcPs], [LSig GhcPs])
 declBindSig decl =
-  case A.peelDeclAnn decl of
-    A.DeclAnn _ inner -> declBindSig inner
+  case A.peelDeclSourceSpan decl of
+    A.DeclSourceSpan _ inner -> declBindSig inner
     A.DeclValue value -> ([lA (valueBind value)], [])
     A.DeclImplicitParam name expr whereDecls -> ([lA (implicitParamBind name expr whereDecls)], [])
     A.DeclTypeSig names ty -> ([], [lA (TypeSig noAnn (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigWcType ty))])
@@ -1290,18 +1290,18 @@ implicitParamBind name expr whereDecls =
 
 varPatName :: A.Pattern -> Maybe A.UnqualifiedName
 varPatName pat =
-  case A.peelPatternAnn pat of
-    A.PAnn _ inner -> varPatName inner
+  case A.peelPatternSourceSpan pat of
+    A.PSourceSpan _ inner -> varPatName inner
     A.PVar name -> Just name
     _ -> Nothing
 
 strictVarPatName :: A.Pattern -> Maybe A.UnqualifiedName
 strictVarPatName pat =
-  case A.peelPatternAnn pat of
-    A.PAnn _ inner -> strictVarPatName inner
+  case A.peelPatternSourceSpan pat of
+    A.PSourceSpan _ inner -> strictVarPatName inner
     A.PStrict inner ->
-      case A.peelPatternAnn inner of
-        A.PAnn _ inner' -> strictVarPatName (A.PStrict inner')
+      case A.peelPatternSourceSpan inner of
+        A.PSourceSpan _ inner' -> strictVarPatName (A.PStrict inner')
         A.PVar name -> Just name
         _ -> Nothing
     _ -> Nothing
@@ -1347,8 +1347,8 @@ toGRHS (A.GuardedRhs _ guards body) =
 guardStmt :: A.GuardQualifier -> GuardLStmt GhcPs
 guardStmt guard =
   lA $
-    case A.peelGuardQualifierAnn guard of
-      A.GuardAnn _ inner -> unLoc (guardStmt inner)
+    case A.peelGuardQualifierSourceSpan guard of
+      A.GuardSourceSpan _ inner -> unLoc (guardStmt inner)
       A.GuardExpr expr -> BodyStmt noExtField (toGhcLHsExpr expr) noSyntaxExpr noSyntaxExpr
       A.GuardPat pat expr -> BindStmt noAnn (toLPat pat) (toGhcLHsExpr expr)
       A.GuardLet decls -> LetStmt noAnn (localBinds decls)
@@ -1365,8 +1365,8 @@ toLHsCmd = lA . toHsCmd
 
 toHsCmd :: A.Cmd -> HsCmd GhcPs
 toHsCmd cmd =
-  case A.peelCmdAnn cmd of
-    A.CmdAnn _ inner -> toHsCmd inner
+  case A.peelCmdSourceSpan cmd of
+    A.CmdSourceSpan _ inner -> toHsCmd inner
     A.CmdArrApp lhs appTy rhs -> HsCmdArrApp (NormalSyntax, EpaSpan noSrcSpan) (toGhcLHsExpr lhs) (toGhcLHsExpr rhs) (arrAppType appTy) True
     A.CmdInfix lhs op rhs -> HsCmdArrForm noAnn (operatorExpr op) Infix [cmdTop lhs, cmdTop rhs]
     A.CmdDo stmts -> HsCmdDo noAnn (lA (cmdDoStmts stmts))
@@ -1394,8 +1394,8 @@ cmdDoStmts (stmt : rest) = toCmdDoStmt stmt : cmdDoStmts rest
 toCmdDoStmt :: A.DoStmt A.Cmd -> CmdLStmt GhcPs
 toCmdDoStmt stmt =
   lA $
-    case A.peelDoStmtAnn stmt of
-      A.DoAnn _ inner -> unLoc (toCmdDoStmt inner)
+    case A.peelDoStmtSourceSpan stmt of
+      A.DoSourceSpan _ inner -> unLoc (toCmdDoStmt inner)
       A.DoBind pat body -> BindStmt noAnn (toLPat pat) (toLHsCmd body)
       A.DoLetDecls decls -> LetStmt noAnn (localBinds decls)
       A.DoExpr body -> BodyStmt noExtField (toLHsCmd body) noSyntaxExpr noSyntaxExpr
@@ -1434,7 +1434,7 @@ cmdGRHS (A.GuardedRhs _ guards body) =
 
 quotedExprName :: A.Expr -> LIdP GhcPs
 quotedExprName expr =
-  case A.peelExprAnn expr of
+  case A.peelExprSourceSpan expr of
     A.EVar name -> lA (toRdrName name)
     A.EList [] -> lA (getRdrName nilDataCon)
     A.ETuple flavor elems -> lA (getRdrName (tupleDataCon (boxity flavor) (length elems)))
@@ -1442,7 +1442,7 @@ quotedExprName expr =
 
 quotedTypeName :: A.Type -> LIdP GhcPs
 quotedTypeName ty =
-  case A.peelTypeAnn ty of
+  case A.peelTypeSourceSpan ty of
     A.TCon name _ -> lA (toRdrName name)
     A.TBuiltinCon A.BuiltinList _ -> lA (getRdrName nilDataCon)
     A.TTuple flavor _ elems -> lA (getRdrName (tupleTyCon (boxity flavor) (length elems)))

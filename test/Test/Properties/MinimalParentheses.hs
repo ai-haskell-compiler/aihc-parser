@@ -14,7 +14,7 @@ import Aihc.Parser.Pretty (prettyExpr, prettyPattern, prettyType)
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
-import ParserValidation (stripParens)
+import ParserValidation (stripParens, stripSourceSpans)
 import Prettyprinter (defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Utils (requiredExtensions)
@@ -45,7 +45,7 @@ prop_minimalParenthesesExpr expr = do
     parenthesized = addExprParens noParens
     source = renderStrict (layoutPretty defaultLayoutOptions (prettyExpr noParens))
     isMinimal = parenthesized == noParens
-    exprIsValid = case parseExpr config source of ParseOk parsed -> stripAnnotations parsed == stripAnnotations noParens; ParseErr {} -> False
+    exprIsValid = case parseExpr config source of ParseOk parsed -> stripSourceSpans parsed == stripSourceSpans noParens; ParseErr {} -> False
 
 prop_minimalParenthesesPattern :: Pattern -> Property
 prop_minimalParenthesesPattern pat = do
@@ -66,7 +66,7 @@ prop_minimalParenthesesPattern pat = do
     parenthesized = addPatternParens noParens
     source = renderStrict (layoutPretty defaultLayoutOptions (prettyPattern noParens))
     isMinimal = parenthesized == noParens
-    patternIsValid = case parsePattern config source of ParseOk parsed -> stripAnnotations parsed == stripAnnotations noParens; ParseErr {} -> False
+    patternIsValid = case parsePattern config source of ParseOk parsed -> stripSourceSpans parsed == stripSourceSpans noParens; ParseErr {} -> False
 
 prop_minimalParenthesesSignatureType :: Type -> Property
 prop_minimalParenthesesSignatureType ty = do
@@ -87,7 +87,7 @@ prop_minimalParenthesesSignatureType ty = do
     parenthesized = addSignatureTypeParens noParens
     source = renderStrict (layoutPretty defaultLayoutOptions (prettyType noParens))
     isMinimal = parenthesized == noParens
-    typeIsValid = case parseSignatureType config source of ParseOk parsed -> stripAnnotations parsed == stripAnnotations noParens; ParseErr {} -> False
+    typeIsValid = case parseSignatureType config source of ParseOk parsed -> stripSourceSpans parsed == stripSourceSpans noParens; ParseErr {} -> False
 
 prop_minimalParenthesesType :: Type -> Property
 prop_minimalParenthesesType ty = do
@@ -108,4 +108,4 @@ prop_minimalParenthesesType ty = do
     parenthesized = addTypeParens noParens
     source = renderStrict (layoutPretty defaultLayoutOptions (prettyType noParens))
     isMinimal = parenthesized == noParens
-    typeIsValid = case parseType config source of ParseOk parsed -> stripAnnotations parsed == stripAnnotations noParens; ParseErr {} -> False
+    typeIsValid = case parseType config source of ParseOk parsed -> stripSourceSpans parsed == stripSourceSpans noParens; ParseErr {} -> False

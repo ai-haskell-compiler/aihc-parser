@@ -150,23 +150,20 @@ module Aihc.Parser.Syntax
     moduleExports,
     instanceHeadName,
     instanceHeadTypes,
-    stripAnnotations,
-    peelArithSeqAnn,
-    peelClassDeclItemAnn,
-    peelCmdAnn,
-    peelCompStmtAnn,
-    peelDataConAnn,
-    peelDeclAnn,
-    peelDoStmtAnn,
-    peelExprAnn,
-    peelGuardQualifierAnn,
-    peelInstanceDeclItemAnn,
-    peelPatternAnn,
-    peelTypeAnn,
+    peelArithSeqSourceSpan,
+    peelClassDeclItemSourceSpan,
+    peelCmdSourceSpan,
+    peelCompStmtSourceSpan,
+    peelDataConSourceSpan,
+    peelDeclSourceSpan,
+    peelDoStmtSourceSpan,
+    peelExprSourceSpan,
+    peelGuardQualifierSourceSpan,
+    peelInstanceDeclItemSourceSpan,
+    peelPatternSourceSpan,
+    peelTypeSourceSpan,
     peelTypeHead,
-    literalAnnSpan,
-    peelLiteralAnn,
-    typeAnnSpan,
+    peelLiteralSourceSpan,
   )
 where
 
@@ -176,11 +173,9 @@ import Data.Char (GeneralCategory (..), generalCategory)
 import Data.Data (Data (..))
 import Data.List qualified as List
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.String (IsString (..))
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Typeable (Typeable, cast)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
 
@@ -743,7 +738,7 @@ applyWithImplications setting extensions =
 -- @map@ in @map f xs@.
 --
 -- Syntax that does not come from a source file has the span
--- 'noSourceSpan', or it has no span wrapper constructor such as 'EAnn'.
+-- 'noSourceSpan', or it has no span wrapper constructor such as 'ESourceSpan'.
 --
 -- A span is flat: the source name is a 'Text' that every span from the same
 -- file shares, and the positions are unboxed, so a span in weak head normal
@@ -1122,7 +1117,7 @@ data ExportSpec
   | -- | @Maybe(Just, .., Nothing)@
     ExportWithAll (Maybe Pragma) (Maybe IEEntityNamespace) Name Int [IEBundledMember]
   | -- | Source span of the whole export item.
-    ExportAnn SourceSpan ExportSpec
+    ExportSourceSpan SourceSpan ExportSpec
   deriving (Data, Eq, Show, Generic, NFData)
 
 -- | A module import declaration.
@@ -1172,13 +1167,13 @@ data ImportItem
   | -- | @Maybe(Just, .., Nothing)@
     ImportItemAllWith (Maybe IEEntityNamespace) UnqualifiedName Int [IEBundledMember]
   | -- | Source span of the whole import item.
-    ImportAnn SourceSpan ImportItem
+    ImportSourceSpan SourceSpan ImportItem
   deriving (Data, Eq, Show, Generic, NFData)
 
 -- | A top-level declaration.
 data Decl
   = -- | Source span of the whole declaration.
-    DeclAnn SourceSpan Decl
+    DeclSourceSpan SourceSpan Decl
   | -- | @f x = x@ or @x = 1@
     DeclValue ValueDecl
   | -- | @?x = e@ in a @let@ or @where@ group
@@ -1269,10 +1264,10 @@ data RuleBinder = RuleBinder
   }
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'DeclAnn' wrappers.
-peelDeclAnn :: Decl -> Decl
-peelDeclAnn (DeclAnn _ inner) = peelDeclAnn inner
-peelDeclAnn d = d
+-- | Peel nested 'DeclSourceSpan' wrappers.
+peelDeclSourceSpan :: Decl -> Decl
+peelDeclSourceSpan (DeclSourceSpan _ inner) = peelDeclSourceSpan inner
+peelDeclSourceSpan d = d
 
 -- | Multiplicity tag on a let/where pattern binding.
 -- Corresponds to @x = e@ (no tag), @%1 x = e@ (linear), @%m x = e@ (explicit).
@@ -1362,7 +1357,7 @@ data GuardedRhs body = GuardedRhs
 -- | A single qualifier inside a guarded right-hand side.
 data GuardQualifier
   = -- | Source span of the whole guard qualifier.
-    GuardAnn SourceSpan GuardQualifier
+    GuardSourceSpan SourceSpan GuardQualifier
   | -- | @x > 0@
     GuardExpr Expr
   | -- | @Just y <- mx@
@@ -1371,14 +1366,14 @@ data GuardQualifier
     GuardLet [Decl]
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelGuardQualifierAnn :: GuardQualifier -> GuardQualifier
-peelGuardQualifierAnn (GuardAnn _ inner) = peelGuardQualifierAnn inner
-peelGuardQualifierAnn q = q
+peelGuardQualifierSourceSpan :: GuardQualifier -> GuardQualifier
+peelGuardQualifierSourceSpan (GuardSourceSpan _ inner) = peelGuardQualifierSourceSpan inner
+peelGuardQualifierSourceSpan q = q
 
 -- | A literal token.
 data Literal
   = -- | Source span of the whole literal.
-    LitAnn SourceSpan Literal
+    LitSourceSpan SourceSpan Literal
   | -- | @1@, @1#@, @1#Word8@
     LitInt Integer NumericType Text
   | -- | @1.0@, @1.0#@, @1.0##@
@@ -1393,12 +1388,9 @@ data Literal
     LitStringHash Text Text
   deriving (Data, Eq, Show, Generic, NFData)
 
-literalAnnSpan :: SourceSpan -> Literal -> Literal
-literalAnnSpan = LitAnn
-
-peelLiteralAnn :: Literal -> Literal
-peelLiteralAnn (LitAnn _ inner) = peelLiteralAnn inner
-peelLiteralAnn lit = lit
+peelLiteralSourceSpan :: Literal -> Literal
+peelLiteralSourceSpan (LitSourceSpan _ inner) = peelLiteralSourceSpan inner
+peelLiteralSourceSpan lit = lit
 
 -- | Whether tuple syntax is boxed or unboxed.
 -- Examples: @(a, b)@ and @(# a, b #)@.
@@ -1421,7 +1413,7 @@ data RecordField a = RecordField
 -- | A pattern.
 data Pattern
   = -- | Source span of the whole pattern.
-    PAnn SourceSpan Pattern
+    PSourceSpan SourceSpan Pattern
   | -- | @x@
     PVar UnqualifiedName
   | -- | @\@a@ in a required type argument pattern.
@@ -1471,10 +1463,10 @@ data Pattern
   -- \$pat or $(pat) (TH pattern splice)
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'PAnn' wrappers.
-peelPatternAnn :: Pattern -> Pattern
-peelPatternAnn (PAnn _ inner) = peelPatternAnn inner
-peelPatternAnn p = p
+-- | Peel nested 'PSourceSpan' wrappers.
+peelPatternSourceSpan :: Pattern -> Pattern
+peelPatternSourceSpan (PSourceSpan _ inner) = peelPatternSourceSpan inner
+peelPatternSourceSpan p = p
 
 -- | How type syntax appears in a term or pattern position.
 -- Examples: @type T@ and @f (type T)@.
@@ -1515,7 +1507,7 @@ data ArrowKind
 -- | A type.
 data Type
   = -- | Source span of the whole type.
-    TAnn SourceSpan Type
+    TSourceSpan SourceSpan Type
   | -- | @a@
     TVar UnqualifiedName
   | -- | @Maybe@ or @'Just@
@@ -1581,18 +1573,15 @@ data BuiltinCon
     BuiltinCons
   deriving (Data, Eq, Show, Generic, NFData)
 
-typeAnnSpan :: SourceSpan -> Type -> Type
-typeAnnSpan = TAnn
+-- | Peel nested 'TSourceSpan' wrappers.
+peelTypeSourceSpan :: Type -> Type
+peelTypeSourceSpan (TSourceSpan _ inner) = peelTypeSourceSpan inner
+peelTypeSourceSpan t = t
 
--- | Peel nested 'TAnn' wrappers .
-peelTypeAnn :: Type -> Type
-peelTypeAnn (TAnn _ inner) = peelTypeAnn inner
-peelTypeAnn t = t
-
--- | Peel 'TAnn' then 'TParen' (used when matching on type shape under annotations
--- and explicit parentheses).
+-- | Peel 'TSourceSpan' then 'TParen' (used when matching on type shape under
+-- source span wrappers and explicit parentheses).
 peelTypeHead :: Type -> Type
-peelTypeHead (TAnn _ inner) = peelTypeHead inner
+peelTypeHead (TSourceSpan _ inner) = peelTypeHead inner
 peelTypeHead (TParen inner) = peelTypeHead inner
 peelTypeHead ty = ty
 
@@ -1717,7 +1706,7 @@ type InstanceHeadType = Type
 
 -- | Extract the class name from an instance head type by walking the
 -- application spine down to the leftmost atom, peeling through 'TParen'
--- and 'TAnn' nodes.
+-- and 'TSourceSpan' nodes.
 --
 -- >>> fmap renderName $ instanceHeadName (TApp (TCon "C" Unpromoted) (TVar "a"))
 -- Just "C"
@@ -1726,7 +1715,7 @@ type InstanceHeadType = Type
 instanceHeadName :: Type -> Maybe Name
 instanceHeadName = go
   where
-    go (TAnn _ t) = go t
+    go (TSourceSpan _ t) = go t
     go (TApp f _) = go f
     go (TTypeApp f _) = go f
     go (TParen t) = go t
@@ -1741,7 +1730,7 @@ instanceHeadName = go
 instanceHeadTypes :: Type -> [Type]
 instanceHeadTypes = go []
   where
-    go acc (TAnn _ t) = go acc t
+    go acc (TSourceSpan _ t) = go acc t
     go acc (TApp f arg) = go (arg : acc) f
     go acc (TTypeApp f _) = go acc f
     go acc (TParen t) = go acc t
@@ -1890,7 +1879,7 @@ data NewtypeDecl = NewtypeDecl
 -- | A data constructor declaration.
 data DataConDecl
   = -- | Source span of the whole constructor declaration.
-    DataConAnn SourceSpan DataConDecl
+    DataConSourceSpan SourceSpan DataConDecl
   | -- | @Just a@
     PrefixCon [TyVarBinder] [Type] UnqualifiedName [BangType]
   | -- | @a :+: b@
@@ -1909,10 +1898,10 @@ data DataConDecl
     ListCon [TyVarBinder] [Type]
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Strip nested 'DataConAnn' wrappers.
-peelDataConAnn :: DataConDecl -> DataConDecl
-peelDataConAnn (DataConAnn _ inner) = peelDataConAnn inner
-peelDataConAnn d = d
+-- | Strip nested 'DataConSourceSpan' wrappers.
+peelDataConSourceSpan :: DataConDecl -> DataConDecl
+peelDataConSourceSpan (DataConSourceSpan _ inner) = peelDataConSourceSpan inner
+peelDataConSourceSpan d = d
 
 -- | Body of a GADT constructor after the @::@ and optional forall/context
 -- Examples: @MkT :: a -> T a@ and @MkT :: { field :: a } -> T a@.
@@ -2007,7 +1996,7 @@ data FunctionalDependency = FunctionalDependency
 -- | An item inside a class body.
 data ClassDeclItem
   = -- | Source span of the whole class item.
-    ClassItemAnn SourceSpan ClassDeclItem
+    ClassItemSourceSpan SourceSpan ClassDeclItem
   | -- | @f :: a -> Bool@
     ClassItemTypeSig [BinderName] Type
   | -- | @default f :: Show a => a -> String@
@@ -2026,9 +2015,9 @@ data ClassDeclItem
     ClassItemPragma Pragma
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelClassDeclItemAnn :: ClassDeclItem -> ClassDeclItem
-peelClassDeclItemAnn (ClassItemAnn _ inner) = peelClassDeclItemAnn inner
-peelClassDeclItemAnn item = item
+peelClassDeclItemSourceSpan :: ClassDeclItem -> ClassDeclItem
+peelClassDeclItemSourceSpan (ClassItemSourceSpan _ inner) = peelClassDeclItemSourceSpan inner
+peelClassDeclItemSourceSpan item = item
 
 -- | An instance declaration.
 -- Example: @instance Show a => Show [a] where show = ...@.
@@ -2058,7 +2047,7 @@ data InstanceOverlapPragma
 -- | An item inside an instance body.
 data InstanceDeclItem
   = -- | Source span of the whole instance item.
-    InstanceItemAnn SourceSpan InstanceDeclItem
+    InstanceItemSourceSpan SourceSpan InstanceDeclItem
   | -- | A method body such as @show x = ...@
     InstanceItemBind ValueDecl
   | -- | @show :: T -> String@
@@ -2073,9 +2062,9 @@ data InstanceDeclItem
     InstanceItemPragma Pragma
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelInstanceDeclItemAnn :: InstanceDeclItem -> InstanceDeclItem
-peelInstanceDeclItemAnn (InstanceItemAnn _ inner) = peelInstanceDeclItemAnn inner
-peelInstanceDeclItemAnn item = item
+peelInstanceDeclItemSourceSpan :: InstanceDeclItem -> InstanceDeclItem
+peelInstanceDeclItemSourceSpan (InstanceItemSourceSpan _ inner) = peelInstanceDeclItemSourceSpan inner
+peelInstanceDeclItemSourceSpan item = item
 
 -- | Fixity associativity declarations.
 -- Examples: @infix@, @infixl@, and @infixr@.
@@ -2154,7 +2143,7 @@ data ForeignSafety
 -- | An expression.
 data Expr
   = -- | Source span of the whole expression.
-    EAnn SourceSpan Expr
+    ESourceSpan SourceSpan Expr
   | -- | @x@ or @Data.List.map@
     EVar Name
   | -- | @?x@
@@ -2265,10 +2254,10 @@ data Expr
     EPragma Pragma Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'EAnn' layers .
-peelExprAnn :: Expr -> Expr
-peelExprAnn (EAnn _ x) = peelExprAnn x
-peelExprAnn x = x
+-- | Peel nested 'ESourceSpan' layers .
+peelExprSourceSpan :: Expr -> Expr
+peelExprSourceSpan (ESourceSpan _ x) = peelExprSourceSpan x
+peelExprSourceSpan x = x
 
 -- | One @case@ or @\case@ alternative.
 -- Example: @Just x -> x@.
@@ -2304,7 +2293,7 @@ data DoFlavor
 -- | A statement inside a @do@ block.
 data DoStmt body
   = -- | Source span of the whole do-statement.
-    DoAnn SourceSpan (DoStmt body)
+    DoSourceSpan SourceSpan (DoStmt body)
   | -- | @pat <- expr@
     DoBind Pattern body
   | -- | @let decls@
@@ -2315,16 +2304,16 @@ data DoStmt body
     DoRecStmt [DoStmt body] -- rec { stmts }
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelDoStmtAnn :: DoStmt body -> DoStmt body
-peelDoStmtAnn (DoAnn _ inner) = peelDoStmtAnn inner
-peelDoStmtAnn s = s
+peelDoStmtSourceSpan :: DoStmt body -> DoStmt body
+peelDoStmtSourceSpan (DoSourceSpan _ inner) = peelDoStmtSourceSpan inner
+peelDoStmtSourceSpan s = s
 
 -- | Arrow command type (used inside 'proc' expressions).
 -- Commands mirror expressions but live in a separate namespace so the
 -- pretty-printer knows not to parenthesise @do { … }@ as an infix LHS.
 data Cmd
   = -- | Source span of the whole command.
-    CmdAnn SourceSpan Cmd
+    CmdSourceSpan SourceSpan Cmd
   | -- | @exp -\< exp@ or @exp -\<\< exp@
     CmdArrApp Expr ArrAppType Expr
   | -- | Command-level infix: @cmd1 op cmd2@
@@ -2345,9 +2334,9 @@ data Cmd
     CmdPar Cmd
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelCmdAnn :: Cmd -> Cmd
-peelCmdAnn (CmdAnn _ inner) = peelCmdAnn inner
-peelCmdAnn c = c
+peelCmdSourceSpan :: Cmd -> Cmd
+peelCmdSourceSpan (CmdSourceSpan _ inner) = peelCmdSourceSpan inner
+peelCmdSourceSpan c = c
 
 -- | Arrow application type: first-order (@-\<@) or higher-order (@-\<\<@).
 data ArrAppType
@@ -2360,7 +2349,7 @@ data ArrAppType
 -- | A statement inside a list comprehension.
 data CompStmt
   = -- | Source span of the whole comprehension statement.
-    CompAnn SourceSpan CompStmt
+    CompSourceSpan SourceSpan CompStmt
   | -- | @x <- xs@
     CompGen Pattern Expr
   | -- | @x > 0@
@@ -2377,14 +2366,14 @@ data CompStmt
     CompGroupByUsing Expr Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelCompStmtAnn :: CompStmt -> CompStmt
-peelCompStmtAnn (CompAnn _ inner) = peelCompStmtAnn inner
-peelCompStmtAnn s = s
+peelCompStmtSourceSpan :: CompStmt -> CompStmt
+peelCompStmtSourceSpan (CompSourceSpan _ inner) = peelCompStmtSourceSpan inner
+peelCompStmtSourceSpan s = s
 
 -- | An arithmetic sequence expression.
 data ArithSeq
   = -- | Source span of the whole arithmetic sequence.
-    ArithSeqAnn SourceSpan ArithSeq
+    ArithSeqSourceSpan SourceSpan ArithSeq
   | -- | @[expr ..]@
     ArithSeqFrom Expr
   | -- | @[start, thenExpr ..]@
@@ -2395,107 +2384,6 @@ data ArithSeq
     ArithSeqFromThenTo Expr Expr Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelArithSeqAnn :: ArithSeq -> ArithSeq
-peelArithSeqAnn (ArithSeqAnn _ inner) = peelArithSeqAnn inner
-peelArithSeqAnn s = s
-
--- | Recursively strip all annotations from an AST value.
---
--- Removes annotation wrapper constructors (e.g. 'EAnn', 'TAnn', 'PAnn',
--- 'DeclAnn') and replaces each other source span with 'noSourceSpan'.  The traversal is
--- bottom-up: children are stripped before their parent, so nested annotation
--- wrappers are fully removed.
-stripAnnotations :: (Data a) => a -> a
-stripAnnotations x = applyStrip (gmapT stripAnnotations x)
-  where
-    applyStrip :: (Data c) => c -> c
-    applyStrip =
-      id
-        `extT` sExpr
-        `extT` sType
-        `extT` sPattern
-        `extT` sDecl
-        `extT` sDataConDecl
-        `extT` sLiteral
-        `extT` sGuardQualifier
-        `extT` (sDoStmt :: DoStmt Expr -> DoStmt Expr)
-        `extT` (sDoStmt :: DoStmt Cmd -> DoStmt Cmd)
-        `extT` sCompStmt
-        `extT` sArithSeq
-        `extT` sClassDeclItem
-        `extT` sInstanceDeclItem
-        `extT` sCmd
-        `extT` sExportSpec
-        `extT` sImportItem
-        `extT` sSourceSpan
-        `extT` sPragma
-
-    -- \| Extend a generic transformation with a type-specific case.
-    extT :: (Typeable c, Typeable d) => (c -> c) -> (d -> d) -> c -> c
-    extT f g y = fromMaybe (f y) (cast . g =<< cast y)
-
-    sExpr :: Expr -> Expr
-    sExpr (EAnn _ e) = e
-    sExpr e = e
-
-    sType :: Type -> Type
-    sType (TAnn _ t) = t
-    sType t = t
-
-    sPattern :: Pattern -> Pattern
-    sPattern (PAnn _ p) = p
-    sPattern p = p
-
-    sDecl :: Decl -> Decl
-    sDecl (DeclAnn _ d) = d
-    sDecl d = d
-
-    sDataConDecl :: DataConDecl -> DataConDecl
-    sDataConDecl (DataConAnn _ d) = d
-    sDataConDecl d = d
-
-    sLiteral :: Literal -> Literal
-    sLiteral (LitAnn _ l) = l
-    sLiteral l = l
-
-    sGuardQualifier :: GuardQualifier -> GuardQualifier
-    sGuardQualifier (GuardAnn _ q) = q
-    sGuardQualifier q = q
-
-    sDoStmt :: DoStmt body -> DoStmt body
-    sDoStmt (DoAnn _ s) = s
-    sDoStmt s = s
-
-    sCompStmt :: CompStmt -> CompStmt
-    sCompStmt (CompAnn _ s) = s
-    sCompStmt s = s
-
-    sArithSeq :: ArithSeq -> ArithSeq
-    sArithSeq (ArithSeqAnn _ s) = s
-    sArithSeq s = s
-
-    sClassDeclItem :: ClassDeclItem -> ClassDeclItem
-    sClassDeclItem (ClassItemAnn _ i) = i
-    sClassDeclItem i = i
-
-    sInstanceDeclItem :: InstanceDeclItem -> InstanceDeclItem
-    sInstanceDeclItem (InstanceItemAnn _ i) = i
-    sInstanceDeclItem i = i
-
-    sCmd :: Cmd -> Cmd
-    sCmd (CmdAnn _ c) = c
-    sCmd c = c
-
-    sExportSpec :: ExportSpec -> ExportSpec
-    sExportSpec (ExportAnn _ e) = e
-    sExportSpec e = e
-
-    sImportItem :: ImportItem -> ImportItem
-    sImportItem (ImportAnn _ i) = i
-    sImportItem i = i
-
-    sSourceSpan :: SourceSpan -> SourceSpan
-    sSourceSpan _ = noSourceSpan
-
-    sPragma :: Pragma -> Pragma
-    sPragma p = p {pragmaRawText = ""}
+peelArithSeqSourceSpan :: ArithSeq -> ArithSeq
+peelArithSeqSourceSpan (ArithSeqSourceSpan _ inner) = peelArithSeqSourceSpan inner
+peelArithSeqSourceSpan s = s

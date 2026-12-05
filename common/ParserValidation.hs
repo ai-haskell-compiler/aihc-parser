@@ -6,6 +6,7 @@ module ParserValidation
     ValidationError (..),
     formatDiff,
     stripParens,
+    stripSourceSpans,
     validateParser,
   )
 where
@@ -131,6 +132,107 @@ stripParens x = applyStrip (gmapT stripParens x)
 
     extT :: (Typeable c, Typeable d) => (c -> c) -> (d -> d) -> c -> c
     extT f g y = fromMaybe (f y) (cast . g =<< cast y)
+
+-- | Recursively strip all source spans from an AST value.
+--
+-- Removes source span wrapper constructors (e.g. 'ESourceSpan',
+-- 'TSourceSpan', 'PSourceSpan', 'DeclSourceSpan') and replaces each other
+-- source span with 'noSourceSpan'.  The traversal is bottom-up: children are
+-- stripped before their parent, so nested wrappers are fully removed.
+stripSourceSpans :: (Data a) => a -> a
+stripSourceSpans x = applyStrip (gmapT stripSourceSpans x)
+  where
+    applyStrip :: (Data c) => c -> c
+    applyStrip =
+      id
+        `extT` sExpr
+        `extT` sType
+        `extT` sPattern
+        `extT` sDecl
+        `extT` sDataConDecl
+        `extT` sLiteral
+        `extT` sGuardQualifier
+        `extT` (sDoStmt :: Syntax.DoStmt Syntax.Expr -> Syntax.DoStmt Syntax.Expr)
+        `extT` (sDoStmt :: Syntax.DoStmt Syntax.Cmd -> Syntax.DoStmt Syntax.Cmd)
+        `extT` sCompStmt
+        `extT` sArithSeq
+        `extT` sClassDeclItem
+        `extT` sInstanceDeclItem
+        `extT` sCmd
+        `extT` sExportSpec
+        `extT` sImportItem
+        `extT` sSourceSpan
+        `extT` sPragma
+
+    -- \| Extend a generic transformation with a type-specific case.
+    extT :: (Typeable c, Typeable d) => (c -> c) -> (d -> d) -> c -> c
+    extT f g y = fromMaybe (f y) (cast . g =<< cast y)
+
+    sExpr :: Syntax.Expr -> Syntax.Expr
+    sExpr (Syntax.ESourceSpan _ e) = e
+    sExpr e = e
+
+    sType :: Syntax.Type -> Syntax.Type
+    sType (Syntax.TSourceSpan _ t) = t
+    sType t = t
+
+    sPattern :: Syntax.Pattern -> Syntax.Pattern
+    sPattern (Syntax.PSourceSpan _ p) = p
+    sPattern p = p
+
+    sDecl :: Syntax.Decl -> Syntax.Decl
+    sDecl (Syntax.DeclSourceSpan _ d) = d
+    sDecl d = d
+
+    sDataConDecl :: Syntax.DataConDecl -> Syntax.DataConDecl
+    sDataConDecl (Syntax.DataConSourceSpan _ d) = d
+    sDataConDecl d = d
+
+    sLiteral :: Syntax.Literal -> Syntax.Literal
+    sLiteral (Syntax.LitSourceSpan _ l) = l
+    sLiteral l = l
+
+    sGuardQualifier :: Syntax.GuardQualifier -> Syntax.GuardQualifier
+    sGuardQualifier (Syntax.GuardSourceSpan _ q) = q
+    sGuardQualifier q = q
+
+    sDoStmt :: Syntax.DoStmt body -> Syntax.DoStmt body
+    sDoStmt (Syntax.DoSourceSpan _ s) = s
+    sDoStmt s = s
+
+    sCompStmt :: Syntax.CompStmt -> Syntax.CompStmt
+    sCompStmt (Syntax.CompSourceSpan _ s) = s
+    sCompStmt s = s
+
+    sArithSeq :: Syntax.ArithSeq -> Syntax.ArithSeq
+    sArithSeq (Syntax.ArithSeqSourceSpan _ s) = s
+    sArithSeq s = s
+
+    sClassDeclItem :: Syntax.ClassDeclItem -> Syntax.ClassDeclItem
+    sClassDeclItem (Syntax.ClassItemSourceSpan _ i) = i
+    sClassDeclItem i = i
+
+    sInstanceDeclItem :: Syntax.InstanceDeclItem -> Syntax.InstanceDeclItem
+    sInstanceDeclItem (Syntax.InstanceItemSourceSpan _ i) = i
+    sInstanceDeclItem i = i
+
+    sCmd :: Syntax.Cmd -> Syntax.Cmd
+    sCmd (Syntax.CmdSourceSpan _ c) = c
+    sCmd c = c
+
+    sExportSpec :: Syntax.ExportSpec -> Syntax.ExportSpec
+    sExportSpec (Syntax.ExportSourceSpan _ e) = e
+    sExportSpec e = e
+
+    sImportItem :: Syntax.ImportItem -> Syntax.ImportItem
+    sImportItem (Syntax.ImportSourceSpan _ i) = i
+    sImportItem i = i
+
+    sSourceSpan :: Syntax.SourceSpan -> Syntax.SourceSpan
+    sSourceSpan _ = Syntax.noSourceSpan
+
+    sPragma :: Syntax.Pragma -> Syntax.Pragma
+    sPragma p = p {Syntax.pragmaRawText = ""}
 
 formatFingerprintMismatch :: Text -> Text -> String
 formatFingerprintMismatch sourceFp renderedFp =

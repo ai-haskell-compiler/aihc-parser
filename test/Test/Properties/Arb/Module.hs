@@ -155,7 +155,7 @@ instance Arbitrary ExportSpec where
 
   shrink spec =
     case spec of
-      ExportAnn _ sub -> sub : shrink sub
+      ExportSourceSpan _ sub -> sub : shrink sub
       ExportModule _ modName ->
         [ExportModule Nothing shrunk | shrunk <- shrinkModuleName modName]
       ExportVar mWarning namespace name ->
@@ -220,7 +220,7 @@ instance Arbitrary ImportItem where
 
   shrink item =
     case item of
-      ImportAnn _ sub -> sub : shrink sub
+      ImportSourceSpan _ sub -> sub : shrink sub
       ImportItemVar namespace name ->
         [ImportItemVar namespace shrunk | shrunk <- shrinkUnqualifiedName name]
       ImportItemAbs namespace name ->

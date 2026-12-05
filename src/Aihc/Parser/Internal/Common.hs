@@ -712,7 +712,7 @@ parens parser = expectedTok TkSpecialLParen *> parser <* expectedTok TkSpecialRP
 braces :: TokParser a -> TokParser a
 braces parser = expectedTok TkSpecialLBrace *> parser <* closeAndExpectRBrace
 
--- | Parse a delimited construct with an annotation wrapper.
+-- | Parse a delimited construct with a source span wrapper.
 -- Used for Template Haskell quotes: @open body close@.
 thQuoteParser :: (SourceSpan -> c -> c) -> LexTokenKind -> LexTokenKind -> TokParser a -> (a -> c) -> TokParser c
 thQuoteParser ann openTok closeTok bodyParser ctor =
@@ -786,7 +786,7 @@ layoutSemiSep1 parser = do
 
 contextItemParserWith :: TokParser Type -> TokParser Type -> TokParser Type
 contextItemParserWith typeParser typeAtomParser =
-  withSpanAnn TAnn $
+  withSpanAnn TSourceSpan $
     MP.try parenthesizedContextItemParser <|> MP.try kindSigContextItemParser <|> bareContextItemParser
   where
     bareContextItemParser =
@@ -895,7 +895,7 @@ contextItemParserWith typeParser typeAtomParser =
     applyConstraintAppArg fn (Left ty) = TTypeApp fn ty
     applyConstraintAppArg fn (Right ty) = TApp fn ty
     rejectBareConstraintImplicitParam ty =
-      case peelTypeAnn ty of
+      case peelTypeSourceSpan ty of
         TImplicitParam {} -> fail "implicit parameter type must be parenthesized"
         _ -> pure ty
     -- \| Parse a type expression that can appear as a kind annotation.
@@ -956,7 +956,7 @@ contextItemsParserWith typeParser typeAtomParser =
     -- parenthesized list.
     annotateSingleItem sp items =
       case items of
-        [item] -> [typeAnnSpan sp item]
+        [item] -> [TSourceSpan sp item]
         _ -> items
     listContextItemParser =
       MP.try quantifiedContextItemParser <|> contextItemParserWith typeParser typeAtomParser
@@ -1128,7 +1128,7 @@ functionHeadParserWithBinder binderParser infixOpParser infixPatternParser prefi
     isNPlusKHead lhsPat op =
       unqualifiedNameType op == NameVarSym
         && unqualifiedNameText op == "+"
-        && case peelPatternAnn lhsPat of
+        && case peelPatternSourceSpan lhsPat of
           PVar var -> unqualifiedNameType var == NameVarId
           _ -> False
 
@@ -1196,7 +1196,7 @@ thAnyEnabled = do
   pure (thEnabled || thFullEnabled)
 
 asPatternParser :: TokParser Pattern -> TokParser Pattern
-asPatternParser bodyParser = withSpanAnn PAnn $ do
+asPatternParser bodyParser = withSpanAnn PSourceSpan $ do
   name <- MP.try (binderNameParser <* expectedTok TkReservedAt)
   PAs name <$> bodyParser
 

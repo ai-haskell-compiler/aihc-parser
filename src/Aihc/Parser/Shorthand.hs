@@ -110,7 +110,7 @@ docExtensionSetting setting =
 docExportSpec :: ExportSpec -> Doc ann
 docExportSpec spec =
   case spec of
-    ExportAnn _ sub -> docExportSpec sub
+    ExportSourceSpan _ sub -> docExportSpec sub
     ExportModule mWarning name ->
       "ExportModule" <> braces (hsep (punctuate comma (optionalField docPragma mWarning <> [docText name])))
     ExportVar mWarning mNamespace name ->
@@ -166,7 +166,7 @@ docImportSpec spec =
 docImportItem :: ImportItem -> Doc ann
 docImportItem item =
   case item of
-    ImportAnn _ sub -> docImportItem sub
+    ImportSourceSpan _ sub -> docImportItem sub
     ImportItemVar mNamespace name ->
       "ImportItemVar" <> braces (hsep (punctuate comma (optionalField docIENamespace mNamespace <> [docUnqualifiedName name])))
     ImportItemAbs mNamespace name ->
@@ -208,7 +208,7 @@ docExportMember (IEBundledMember mNamespace name) =
 docDecl :: Decl -> Doc ann
 docDecl decl =
   case decl of
-    DeclAnn _ sub -> docDecl sub
+    DeclSourceSpan _ sub -> docDecl sub
     DeclValue vdecl -> "DeclValue" <+> parens (docValueDecl vdecl)
     DeclImplicitParam name expr whereDecls ->
       "DeclImplicitParam"
@@ -356,7 +356,7 @@ docGuardedRhs = docGuardedRhsWith docExpr
 docGuardQualifier :: GuardQualifier -> Doc ann
 docGuardQualifier gq =
   case gq of
-    GuardAnn _ inner -> docGuardQualifier inner
+    GuardSourceSpan _ inner -> docGuardQualifier inner
     GuardExpr expr -> "GuardExpr" <+> parens (docExpr expr)
     GuardPat pat expr -> "GuardPat" <+> parens (docPattern pat) <+> parens (docExpr expr)
     GuardLet decls -> "GuardLet" <+> brackets (hsep (punctuate comma (map docDecl decls)))
@@ -416,7 +416,7 @@ docNewtypeDecl nd =
 docDataConDecl :: DataConDecl -> Doc ann
 docDataConDecl dcd =
   case dcd of
-    DataConAnn _ inner -> docDataConDecl inner
+    DataConSourceSpan _ inner -> docDataConDecl inner
     PrefixCon forallVars constraints name fields' ->
       "PrefixCon" <+> braces (hsep (punctuate comma ([docUnqualifiedName name] <> listField docTyVarBinder forallVars <> listField docType constraints <> listField docBangType fields')))
     InfixCon forallVars constraints lhs op rhs ->
@@ -536,7 +536,7 @@ docTypeFamilyResultSig sig =
 docClassDeclItem :: ClassDeclItem -> Doc ann
 docClassDeclItem item =
   case item of
-    ClassItemAnn _ sub -> docClassDeclItem sub
+    ClassItemSourceSpan _ sub -> docClassDeclItem sub
     ClassItemTypeSig names ty -> "ClassItemTypeSig" <+> braces (hsep (punctuate comma [brackets (hsep (punctuate comma (map docUnqualifiedName names))), docType ty]))
     ClassItemDefaultSig name ty -> "ClassItemDefaultSig" <+> braces (hsep (punctuate comma [docUnqualifiedName name, docType ty]))
     ClassItemFixity assoc mNamespace mPrec ops -> "ClassItemFixity" <+> braces (hsep (punctuate comma ([docFixityAssoc assoc] <> optionalField docIENamespace mNamespace <> optionalField pretty mPrec <> [brackets (hsep (punctuate comma (map docUnqualifiedName ops)))])))
@@ -561,7 +561,7 @@ docInstanceDecl inst =
 docInstanceDeclItem :: InstanceDeclItem -> Doc ann
 docInstanceDeclItem item =
   case item of
-    InstanceItemAnn _ inner -> docInstanceDeclItem inner
+    InstanceItemSourceSpan _ inner -> docInstanceDeclItem inner
     InstanceItemBind vdecl -> "InstanceItemBind" <+> parens (docValueDecl vdecl)
     InstanceItemTypeSig names ty -> "InstanceItemTypeSig" <+> braces (hsep (punctuate comma [brackets (hsep (punctuate comma (map docUnqualifiedName names))), docType ty]))
     InstanceItemFixity assoc mNamespace mPrec ops -> "InstanceItemFixity" <+> braces (hsep (punctuate comma ([docFixityAssoc assoc] <> optionalField docIENamespace mNamespace <> optionalField pretty mPrec <> [brackets (hsep (punctuate comma (map docUnqualifiedName ops)))])))
@@ -707,7 +707,7 @@ docType ty =
     TContext constraints inner -> "TContext" <+> brackets (hsep (punctuate comma (map docType constraints))) <+> parens (docType inner)
     TSplice body -> "TSplice" <+> parens (docExpr body)
     TWildcard -> "TWildcard"
-    TAnn _ sub -> docType sub
+    TSourceSpan _ sub -> docType sub
 
 docTypeLiteral :: TypeLiteral -> Doc ann
 docTypeLiteral lit =
@@ -804,7 +804,7 @@ docForallTelescope telescope =
 docPattern :: Pattern -> Doc ann
 docPattern pat =
   case pat of
-    PAnn _ sub -> docPattern sub
+    PSourceSpan _ sub -> docPattern sub
     PVar name -> "PVar" <+> docUnqualifiedNameText name
     PTypeBinder binder -> "PTypeBinder" <+> parens (docTyVarBinder binder)
     PTypeSyntax form ty -> "PTypeSyntax" <+> docTypeSyntaxForm form <+> parens (docType ty)
@@ -883,14 +883,14 @@ docTupleFlavor tupleFlavor =
 
 docLiteral :: Literal -> Doc ann
 docLiteral lit =
-  case peelLiteralAnn lit of
+  case peelLiteralSourceSpan lit of
     LitInt n nt _ -> "LitInt" <+> pretty n <+> docNumericType nt
     LitFloat n ft _ -> "LitFloat" <+> pretty (show n) <+> docFloatType ft
     LitChar c _ -> "LitChar" <+> pretty (show c)
     LitCharHash c repr -> "LitCharHash" <+> pretty (show c) <+> docText repr
     LitString s _ -> "LitString" <+> docText s
     LitStringHash s repr -> "LitStringHash" <+> docText s <+> docText repr
-    LitAnn {} -> error "unreachable"
+    LitSourceSpan {} -> error "unreachable"
 
 -- Expressions
 
@@ -949,7 +949,7 @@ docExpr expr =
     EProc pat body -> "EProc" <+> parens (docPattern pat) <+> parens (docCmd body)
     EStatic body -> "EStatic" <+> parens (docExpr body)
     EPragma pragma inner -> "EPragma" <+> parens (docPragma pragma) <+> parens (docExpr inner)
-    EAnn _ sub -> docExpr sub
+    ESourceSpan _ sub -> docExpr sub
 
 docPatternRecordField :: RecordField Pattern -> Doc ann
 docPatternRecordField recordField =
@@ -1000,7 +1000,7 @@ docExprTupleFields tupleFlavor elems =
 docDoStmt :: DoStmt Expr -> Doc ann
 docDoStmt stmt =
   case stmt of
-    DoAnn _ inner -> docDoStmt inner
+    DoSourceSpan _ inner -> docDoStmt inner
     DoBind pat expr -> "DoBind" <+> parens (docPattern pat) <+> parens (docExpr expr)
     DoLetDecls decls -> "DoLetDecls" <+> brackets (hsep (punctuate comma (map docDecl decls)))
     DoExpr expr -> "DoExpr" <+> parens (docExpr expr)
@@ -1009,7 +1009,7 @@ docDoStmt stmt =
 docCompStmt :: CompStmt -> Doc ann
 docCompStmt stmt =
   case stmt of
-    CompAnn _ inner -> docCompStmt inner
+    CompSourceSpan _ inner -> docCompStmt inner
     CompGen pat expr -> "CompGen" <+> parens (docPattern pat) <+> parens (docExpr expr)
     CompGuard expr -> "CompGuard" <+> parens (docExpr expr)
     CompLetDecls decls -> "CompLetDecls" <+> brackets (hsep (punctuate comma (map docDecl decls)))
@@ -1021,7 +1021,7 @@ docCompStmt stmt =
 docCmd :: Cmd -> Doc ann
 docCmd cmd =
   case cmd of
-    CmdAnn _ inner -> docCmd inner
+    CmdSourceSpan _ inner -> docCmd inner
     CmdArrApp lhs HsFirstOrderApp rhs -> "CmdArrApp" <+> parens (docExpr lhs) <+> "HsFirstOrderApp" <+> parens (docExpr rhs)
     CmdArrApp lhs HsHigherOrderApp rhs -> "CmdArrApp" <+> parens (docExpr lhs) <+> "HsHigherOrderApp" <+> parens (docExpr rhs)
     CmdInfix l op r -> "CmdInfix" <+> parens (docCmd l) <+> docName op <+> parens (docCmd r)
@@ -1036,7 +1036,7 @@ docCmd cmd =
 docCmdStmt :: DoStmt Cmd -> Doc ann
 docCmdStmt stmt =
   case stmt of
-    DoAnn _ inner -> docCmdStmt inner
+    DoSourceSpan _ inner -> docCmdStmt inner
     DoBind pat cmd' -> "DoBind" <+> parens (docPattern pat) <+> parens (docCmd cmd')
     DoLetDecls decls -> "DoLetDecls" <+> brackets (hsep (punctuate comma (map docDecl decls)))
     DoExpr cmd' -> "DoExpr" <+> parens (docCmd cmd')
@@ -1048,7 +1048,7 @@ docCmdCaseAlt = docCaseAltWith docCmd
 docArithSeq :: ArithSeq -> Doc ann
 docArithSeq seqInfo =
   case seqInfo of
-    ArithSeqAnn _ inner -> docArithSeq inner
+    ArithSeqSourceSpan _ inner -> docArithSeq inner
     ArithSeqFrom from -> "ArithSeqFrom" <+> parens (docExpr from)
     ArithSeqFromThen from thn -> "ArithSeqFromThen" <+> parens (docExpr from) <+> parens (docExpr thn)
     ArithSeqFromTo from to -> "ArithSeqFromTo" <+> parens (docExpr from) <+> parens (docExpr to)

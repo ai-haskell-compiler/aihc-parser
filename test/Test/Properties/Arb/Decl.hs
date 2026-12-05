@@ -832,7 +832,7 @@ isValidInstanceHeadType ty =
     TContext {} -> False
     TImplicitParam {} -> False
     TTypeApp {} -> False
-    TAnn _ inner -> isValidInstanceHeadType inner
+    TSourceSpan _ inner -> isValidInstanceHeadType inner
     _ -> True
 
 isInfixInstanceHeadType :: Type -> Bool
@@ -1241,7 +1241,7 @@ genSimpleConstraint =
 shrinkDecl :: Decl -> [Decl]
 shrinkDecl decl =
   case decl of
-    DeclAnn _ inner -> inner : shrinkDecl inner
+    DeclSourceSpan _ inner -> inner : shrinkDecl inner
     DeclValue vd -> map DeclValue (shrinkValueDecl vd)
     DeclImplicitParam name expr mWhere ->
       [DeclImplicitParam name expr' mWhere | expr' <- shrinkExpr expr]
@@ -1435,7 +1435,7 @@ shrinkNewtypeDecl nd =
 shrinkDataConDecl :: DataConDecl -> [DataConDecl]
 shrinkDataConDecl con =
   case con of
-    DataConAnn _ inner -> inner : shrinkDataConDecl inner
+    DataConSourceSpan _ inner -> inner : shrinkDataConDecl inner
     PrefixCon forall' ctx name fields ->
       [PrefixCon forall' ctx name fields' | fields' <- shrinkList shrinkBangType fields]
         <> [PrefixCon forall' ctx name' fields | name' <- shrinkUnqualifiedName name]
@@ -1512,7 +1512,7 @@ shrinkClassDecl cd =
 shrinkClassDeclItem :: ClassDeclItem -> [ClassDeclItem]
 shrinkClassDeclItem item =
   case item of
-    ClassItemAnn _ inner -> inner : shrinkClassDeclItem inner
+    ClassItemSourceSpan _ inner -> inner : shrinkClassDeclItem inner
     ClassItemTypeSig names ty ->
       [ClassItemTypeSig names' ty | names' <- shrinkList shrinkBinderName names, not (null names')]
         <> [ClassItemTypeSig names ty' | ty' <- shrinkType ty]

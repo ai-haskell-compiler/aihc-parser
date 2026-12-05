@@ -88,7 +88,7 @@ startsNPlusKPattern = do
       Nothing -> False
 
 nPlusKPatternParser :: TokParser Pattern
-nPlusKPatternParser = withSpanAnn PAnn $ do
+nPlusKPatternParser = withSpanAnn PSourceSpan $ do
   name <-
     tokenSatisfy "variable" $ \tok ->
       case lexTokenKind tok of
@@ -150,7 +150,7 @@ lpatParser =
 
 buildPatternApp :: Pattern -> Pattern -> Pattern
 buildPatternApp lhs rhs =
-  case peelPatternAnn lhs of
+  case peelPatternSourceSpan lhs of
     PCon name typeArgs args -> PCon name typeArgs (args <> [rhs])
     PBuiltinCon con typeArgs args -> PBuiltinCon con typeArgs (args <> [rhs])
     _ -> lhs
@@ -205,27 +205,27 @@ nonAsApatParser = do
     _ -> varOrConPatternParser
 
 typeBinderPatternParser :: TokParser Pattern
-typeBinderPatternParser = withSpanAnn PAnn $ do
+typeBinderPatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkTypeApp
   PTypeBinder <$> visibleTypeBinderCoreParser
 
 explicitTypePatternParser :: TokParser Pattern
-explicitTypePatternParser = withSpanAnn PAnn $ do
+explicitTypePatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkKeywordType
   PTypeSyntax TypeSyntaxExplicitNamespace <$> typeParser
 
 strictPatternParser :: TokParser Pattern
-strictPatternParser = withSpanAnn PAnn $ do
+strictPatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkPrefixBang
   PStrict <$> apatParser
 
 irrefutablePatternParser :: TokParser Pattern
-irrefutablePatternParser = withSpanAnn PAnn $ do
+irrefutablePatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkPrefixTilde
   PIrrefutable <$> apatParser
 
 negativeLiteralPatternParser :: TokParser Pattern
-negativeLiteralPatternParser = MP.try $ withSpanAnn PAnn $ do
+negativeLiteralPatternParser = MP.try $ withSpanAnn PSourceSpan $ do
   expectedTok (TkVarSym "-")
   PNegLit <$> numericLiteralParser
 
@@ -238,7 +238,7 @@ wildcardPatternParser :: TokParser Pattern
 wildcardPatternParser =
   tokenSatisfy "wildcard" $ \tok ->
     case lexTokenKind tok of
-      TkKeywordUnderscore -> Just (PAnn (lexTokenSpan tok) PWildcard)
+      TkKeywordUnderscore -> Just (PSourceSpan (lexTokenSpan tok) PWildcard)
       _ -> Nothing
 
 literalPatternParser :: TokParser Pattern
@@ -246,13 +246,13 @@ literalPatternParser =
   tokenSatisfy "literal" $ \tok -> do
     lit <- literalFromToken tok
     let ann = lexTokenSpan tok
-    pure (PAnn ann (PLit (LitAnn ann lit)))
+    pure (PSourceSpan ann (PLit (LitSourceSpan ann lit)))
 
 quasiQuotePatternParser :: TokParser Pattern
 quasiQuotePatternParser =
   tokenSatisfy "quasi quote" $ \tok ->
     case lexTokenKind tok of
-      TkQuasiQuote quoter body -> Just (PAnn (lexTokenSpan tok) (PQuasiQuote quoter body))
+      TkQuasiQuote quoter body -> Just (PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body))
       _ -> Nothing
 
 literalParser :: TokParser Literal
@@ -261,7 +261,7 @@ literalParser = intLiteralParser <|> floatLiteralParser <|> charLiteralParser <|
 tokenLiteralParser :: String -> (LexToken -> Maybe Literal) -> TokParser Literal
 tokenLiteralParser expected matchToken =
   tokenSatisfy expected $ \tok ->
-    LitAnn (lexTokenSpan tok) <$> matchToken tok
+    LitSourceSpan (lexTokenSpan tok) <$> matchToken tok
 
 literalFromToken :: LexToken -> Maybe Literal
 literalFromToken tok =
@@ -314,7 +314,7 @@ stringLiteralFromToken tok =
 
 -- | Parse Template Haskell pattern splice: $pat or $(pat)
 thSplicePatternParser :: TokParser Pattern
-thSplicePatternParser = withSpanAnn PAnn $ do
+thSplicePatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkTHSplice
   tok <- peekToken
   case lexTokenKind tok of
@@ -349,10 +349,10 @@ varOrConPatternParser = do
           endInput <- MP.getInput
           let startSpan = lexTokenSpan tok
               recordSpan = maybe startSpan (mergeSourceSpans startSpan . lexTokenSpan) (tokStreamPrevToken endInput)
-          pure (PAnn recordSpan (PRecord name fields hasWildcard))
+          pure (PSourceSpan recordSpan (PRecord name fields hasWildcard))
     _ ->
       pure $
-        PAnn ann $
+        PSourceSpan ann $
           if isConLikeName name
             then PCon name [] []
             else PVar (nameToUnqualified name)
@@ -375,7 +375,7 @@ recordPatternFieldListParser =
   recordFieldsWithWildcardsParser (recordFieldPatternParser `sepEndByDiscard` expectedTok TkSpecialComma)
 
 listPatternParser :: TokParser Pattern
-listPatternParser = withSpanAnn PAnn $ do
+listPatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkSpecialLBracket
   elems <- listPatternElementParser `MP.sepBy` expectedTok TkSpecialComma
   expectedTok TkSpecialRBracket
@@ -419,7 +419,7 @@ subpatternWithBareViewParser = do
     Nothing -> patternParser
 
 parenOrTuplePatternParser :: TokParser Pattern
-parenOrTuplePatternParser = withSpanAnn PAnn $ do
+parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
   (tupleFlavor, closeTok) <- tupleDelimsParser
   mNextTok <- peekTokenMaybe
   case fmap lexTokenKind mNextTok of
@@ -453,7 +453,7 @@ parenOrTuplePatternParser = withSpanAnn PAnn $ do
     --   True  -> parens are prefix notation, strip PParen
     --   False -> parens are grouping, wrap with PParen
     parenOrSymConParser isBareOperator inner = do
-      case peelPatternAnn inner of
+      case peelPatternSourceSpan inner of
         PVar name
           | isBareOperator,
             unqualifiedNameType name == NameVarSym ->
@@ -549,11 +549,11 @@ parenOrTuplePatternParser = withSpanAnn PAnn $ do
           tok' <- anySingle
           let ann = lexTokenSpan tok'
           case lexTokenKind tok' of
-            TkVarSym op -> pure (PAnn ann (PVar (mkUnqualifiedNameAt tok' NameVarSym op)))
-            TkConSym op -> pure (PAnn ann (PCon (mkNameAt tok' Nothing NameConSym op) [] []))
-            TkQConSym modName op -> pure (PAnn ann (PCon (mkNameAt tok' (Just modName) NameConSym op) [] []))
-            TkReservedColon -> pure (PAnn ann (PCon (mkNameAt tok' Nothing NameConSym ":") [] []))
-            TkReservedAt -> pure (PAnn ann (PVar (mkUnqualifiedNameAt tok' NameVarSym "@")))
+            TkVarSym op -> pure (PSourceSpan ann (PVar (mkUnqualifiedNameAt tok' NameVarSym op)))
+            TkConSym op -> pure (PSourceSpan ann (PCon (mkNameAt tok' Nothing NameConSym op) [] []))
+            TkQConSym modName op -> pure (PSourceSpan ann (PCon (mkNameAt tok' (Just modName) NameConSym op) [] []))
+            TkReservedColon -> pure (PSourceSpan ann (PCon (mkNameAt tok' Nothing NameConSym ":") [] []))
+            TkReservedAt -> pure (PSourceSpan ann (PVar (mkUnqualifiedNameAt tok' NameVarSym "@")))
             _ ->
               MP.customFailure
                 UnexpectedTokenExpecting
@@ -600,7 +600,7 @@ parenOrTuplePatternParser = withSpanAnn PAnn $ do
 
 isPatternAppHead :: Pattern -> Bool
 isPatternAppHead pat =
-  case peelPatternAnn pat of
+  case peelPatternSourceSpan pat of
     PCon {} -> True
     PBuiltinCon {} -> True
     PVar name -> isConLikeNameType (unqualifiedNameType name)

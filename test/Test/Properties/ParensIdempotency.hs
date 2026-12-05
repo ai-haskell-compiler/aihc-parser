@@ -16,6 +16,7 @@ import Aihc.Parser.Parens
   )
 import Aihc.Parser.Syntax
 import Data.Data (Data)
+import ParserValidation (stripSourceSpans)
 import Test.Properties.Arb.Decl ()
 import Test.Properties.Arb.Expr ()
 import Test.Properties.Arb.Module ()
@@ -40,6 +41,6 @@ prop_typeParensIdempotent = parensIdempotent addTypeParens
 
 parensIdempotent :: (Data a, Eq a, Show a) => (a -> a) -> a -> Property
 parensIdempotent addParens value =
-  let onceParenthesized = stripAnnotations (addParens value)
-      twice = stripAnnotations (addParens (addParens value))
+  let onceParenthesized = stripSourceSpans (addParens value)
+      twice = stripSourceSpans (addParens (addParens value))
    in counterexample ("once:\n" <> show onceParenthesized <> "\n\ntwice:\n" <> show twice) (twice == onceParenthesized)

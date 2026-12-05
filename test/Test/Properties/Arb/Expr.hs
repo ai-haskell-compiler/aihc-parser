@@ -603,12 +603,12 @@ shrinkExpr expr =
         [EProc pat' body | pat' <- shrinkPattern pat]
           <> [EProc pat body' | body' <- shrinkCmd body]
       EStatic body -> body : [EStatic body' | body' <- shrinkExpr body]
-      EAnn _ sub -> shrinkExpr sub
+      ESourceSpan _ sub -> shrinkExpr sub
 
 shrinkCmd :: Cmd -> [Cmd]
 shrinkCmd cmd =
-  case peelCmdAnn cmd of
-    CmdAnn _ inner -> shrinkCmd inner
+  case peelCmdSourceSpan cmd of
+    CmdSourceSpan _ inner -> shrinkCmd inner
     CmdArrApp lhs appTy rhs ->
       [CmdArrApp lhs' appTy rhs | lhs' <- shrinkExpr lhs]
         <> [CmdArrApp lhs appTy rhs' | rhs' <- shrinkExpr rhs]
@@ -645,14 +645,14 @@ shrinkCmdDoStmts = shrinkList shrinkCmdDoStmt
 
 shrinkCmdDoStmt :: DoStmt Cmd -> [DoStmt Cmd]
 shrinkCmdDoStmt stmt =
-  case peelDoStmtAnn stmt of
+  case peelDoStmtSourceSpan stmt of
     DoBind pat cmd ->
       [DoBind pat' cmd | pat' <- shrinkPattern pat]
         <> [DoBind pat cmd' | cmd' <- shrinkCmd cmd]
     DoLetDecls decls -> [DoLetDecls decls' | decls' <- shrinkDecls decls, not (null decls')]
     DoExpr cmd -> [DoExpr cmd' | cmd' <- shrinkCmd cmd]
     DoRecStmt stmts -> [DoRecStmt stmts' | stmts' <- shrinkCmdDoStmts stmts, not (null stmts')]
-    DoAnn _ _ -> []
+    DoSourceSpan _ _ -> []
 
 shrinkCmdCaseAlts :: [CaseAlt Cmd] -> [[CaseAlt Cmd]]
 shrinkCmdCaseAlts = shrinkList shrinkCmdCaseAlt
@@ -692,7 +692,7 @@ shrinkCmdGuardedRhs grhs =
 shrinkGuardQualifier :: GuardQualifier -> [GuardQualifier]
 shrinkGuardQualifier gq =
   case gq of
-    GuardAnn _ inner -> inner : shrinkGuardQualifier inner
+    GuardSourceSpan _ inner -> inner : shrinkGuardQualifier inner
     GuardExpr expr -> [GuardExpr expr' | expr' <- shrinkExpr expr]
     GuardPat pat expr ->
       [GuardExpr expr]
@@ -706,7 +706,7 @@ shrinkDecls = shrinkList shrinkLetDecl
 shrinkLetDecl :: Decl -> [Decl]
 shrinkLetDecl decl =
   case decl of
-    DeclAnn _ inner -> inner : shrinkLetDecl inner
+    DeclSourceSpan _ inner -> inner : shrinkLetDecl inner
     DeclValue (PatternBind multTag pat rhs) ->
       [DeclValue (PatternBind multTag pat rhs') | rhs' <- shrinkLetRhs rhs]
         <> [DeclValue (PatternBind multTag pat' rhs) | pat' <- shrinkPattern pat]
@@ -782,7 +782,7 @@ doStmtsEndInExpr stmts =
 
 isDoExprStmt :: DoStmt Expr -> Bool
 isDoExprStmt stmt =
-  case peelDoStmtAnn stmt of
+  case peelDoStmtSourceSpan stmt of
     DoExpr {} -> True
     _ -> False
 
@@ -800,14 +800,14 @@ shrinkDoFlavor flavor =
 
 shrinkDoStmt :: DoStmt Expr -> [DoStmt Expr]
 shrinkDoStmt stmt =
-  case peelDoStmtAnn stmt of
+  case peelDoStmtSourceSpan stmt of
     DoBind pat expr ->
       [DoBind pat' expr | pat' <- shrinkPattern pat]
         <> [DoBind pat expr' | expr' <- shrinkExpr expr]
     DoLetDecls decls -> [DoLetDecls decls' | decls' <- shrinkDecls decls, not (null decls')]
     DoExpr expr -> [DoExpr expr' | expr' <- shrinkExpr expr]
     DoRecStmt stmts -> [DoRecStmt stmts' | stmts' <- shrinkDoStmts stmts, not (null stmts')]
-    DoAnn _ _ -> []
+    DoSourceSpan _ _ -> []
 
 shrinkCompStmts :: [CompStmt] -> [[CompStmt]]
 shrinkCompStmts =
@@ -819,7 +819,7 @@ compStmtsCanStart [] = True
 
 isTransformCompStmt :: CompStmt -> Bool
 isTransformCompStmt stmt =
-  case peelCompStmtAnn stmt of
+  case peelCompStmtSourceSpan stmt of
     CompThen {} -> True
     CompThenBy {} -> True
     CompGroupUsing {} -> True
@@ -837,7 +837,7 @@ shrinkParallelCompStmts =
 
 shrinkCompStmt :: CompStmt -> [CompStmt]
 shrinkCompStmt stmt =
-  case peelCompStmtAnn stmt of
+  case peelCompStmtSourceSpan stmt of
     CompGen pat expr ->
       [CompGen pat' expr | pat' <- shrinkPattern pat]
         <> [CompGen pat expr' | expr' <- shrinkExpr expr]
@@ -847,7 +847,7 @@ shrinkCompStmt stmt =
     CompThenBy f e -> [CompThenBy f' e | f' <- shrinkExpr f] <> [CompThenBy f e' | e' <- shrinkExpr e]
     CompGroupUsing f -> [CompGroupUsing f' | f' <- shrinkExpr f]
     CompGroupByUsing e f -> [CompGroupByUsing e' f | e' <- shrinkExpr e] <> [CompGroupByUsing e f' | f' <- shrinkExpr f]
-    CompAnn _ _ -> []
+    CompSourceSpan _ _ -> []
 
 shrinkTupleMaybeElems :: (a -> [a]) -> [a] -> [[a]]
 shrinkTupleMaybeElems shrinkElem elems =
@@ -864,7 +864,7 @@ shrinkMaybeExpr mExpr =
 
 shrinkArithSeq :: ArithSeq -> [ArithSeq]
 shrinkArithSeq seq' =
-  case peelArithSeqAnn seq' of
+  case peelArithSeqSourceSpan seq' of
     ArithSeqFrom from ->
       [ArithSeqFrom from' | from' <- shrinkExpr from]
     ArithSeqFromThen from thenE ->
@@ -880,7 +880,7 @@ shrinkArithSeq seq' =
         : [ArithSeqFromThenTo from' thenE to | from' <- shrinkExpr from]
           <> [ArithSeqFromThenTo from thenE' to | thenE' <- shrinkExpr thenE]
           <> [ArithSeqFromThenTo from thenE to' | to' <- shrinkExpr to]
-    ArithSeqAnn _ _ -> []
+    ArithSeqSourceSpan _ _ -> []
 
 shrinkRecordFields :: [RecordField Expr] -> [[RecordField Expr]]
 shrinkRecordFields = shrinkList shrinkRecordField

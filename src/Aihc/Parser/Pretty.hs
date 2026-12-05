@@ -169,7 +169,7 @@ prettyExportSpecList specs =
 prettyExportSpec :: ExportSpec -> Doc ann
 prettyExportSpec spec =
   case spec of
-    ExportAnn _ sub -> prettyExportSpec sub
+    ExportSourceSpan _ sub -> prettyExportSpec sub
     ExportModule mWarning modName -> prettyExportWarning mWarning ("module" <+> pretty modName)
     ExportVar mWarning namespace name ->
       prettyExportWarning mWarning (prettyNamespacePrefix namespace <> prettyName name)
@@ -237,7 +237,7 @@ prettyImportSpec spec =
 prettyImportItem :: ImportItem -> Doc ann
 prettyImportItem item =
   case item of
-    ImportAnn _ sub -> prettyImportItem sub
+    ImportSourceSpan _ sub -> prettyImportItem sub
     ImportItemVar namespace name -> prettyNamespacePrefix namespace <> prettyBinderUName name
     ImportItemAbs namespace name -> prettyNamespacePrefix namespace <> prettyConstructorUName name
     ImportItemAll namespace name -> prettyNamespacePrefix namespace <> prettyConstructorUName name <> "(..)"
@@ -283,7 +283,7 @@ prettyMemberNamespace namespace =
 prettyDeclLines :: Decl -> [Doc ann]
 prettyDeclLines decl =
   case decl of
-    DeclAnn _ sub -> prettyDeclLines sub
+    DeclSourceSpan _ sub -> prettyDeclLines sub
     DeclValue valueDecl -> prettyValueDeclLines valueDecl
     DeclImplicitParam name expr whereDecls ->
       [pretty name <+> "=" <+> prettyExpr expr <> prettyIndentedWhereClause whereDecls]
@@ -499,7 +499,7 @@ prettyTHDeclQuote decls =
 -- this shape as infix.
 typeFamilyInfixAppView :: Type -> Maybe (Name, TypePromotion, Type, Type)
 typeFamilyInfixAppView ty =
-  case peelTypeAnn ty of
+  case peelTypeSourceSpan ty of
     TInfix lhs op promoted rhs -> Just (op, promoted, lhs, rhs)
     _ -> Nothing
 
@@ -514,7 +514,7 @@ typeFamilyInfixAppView ty =
 -- tuple needs a space after the opening tick to avoid lexer confusion
 -- (e.g.  ''[ '[' ... ]'' is invalid, whereas ''[ '[ ... ]'' is valid).
 startsWithTick :: Type -> Bool
-startsWithTick (TAnn _ sub) = startsWithTick sub
+startsWithTick (TSourceSpan _ sub) = startsWithTick sub
 startsWithTick (TList Promoted _) = True
 startsWithTick (TCon _ Promoted) = True
 startsWithTick (TTuple _ Promoted _) = True
@@ -526,7 +526,7 @@ startsWithTick _ = False
 prettyType :: Type -> Doc ann
 prettyType ty =
   case ty of
-    TAnn _ sub -> prettyType sub
+    TSourceSpan _ sub -> prettyType sub
     TVar name -> pretty name
     TCon name promoted ->
       let rendered = renderName name
@@ -593,13 +593,13 @@ prettyArrowTail arrowKind ty =
   line
     <> prettyArrowKind arrowKind
     <+> case ty of
-      TAnn _ sub -> continue sub
+      TSourceSpan _ sub -> continue sub
       _ -> continue ty
   where
     continue t =
       case t of
         TFun nextKind a b -> prettyType a <> prettyArrowTail nextKind b
-        TAnn _ sub -> continue sub
+        TSourceSpan _ sub -> continue sub
         _ -> prettyType t
 
 -- | A context and the item that it applies to. When they do not fit, the
@@ -651,7 +651,7 @@ prettyTypeLiteral lit =
 prettyPattern :: Pattern -> Doc ann
 prettyPattern pat =
   case pat of
-    PAnn _ sub -> prettyPattern sub
+    PSourceSpan _ sub -> prettyPattern sub
     PVar name -> prettyBinderUName name
     PTypeBinder binder -> prettyTyVarBinder binder
     PTypeSyntax TypeSyntaxExplicitNamespace ty -> "type" <+> prettyType ty
@@ -700,14 +700,14 @@ prettyPatternFieldBinding field =
 
 prettyLiteral :: Literal -> Doc ann
 prettyLiteral lit =
-  case peelLiteralAnn lit of
+  case peelLiteralSourceSpan lit of
     LitInt _ _ repr -> pretty repr
     LitFloat _ _ repr -> pretty repr
     LitChar _ repr -> pretty repr
     LitCharHash _ repr -> pretty repr
     LitString _ repr -> prettyRawText repr
     LitStringHash _ repr -> prettyRawText repr
-    LitAnn {} -> error "unreachable"
+    LitSourceSpan {} -> error "unreachable"
 
 prettyDataDecl :: DataDecl -> Doc ann
 prettyDataDecl decl =
@@ -755,7 +755,7 @@ prettyTypeDataDecl decl =
     kindPart = maybe [] (\k -> ["::", prettyType k]) (dataDeclKind decl)
 
 isGadtCon :: DataConDecl -> Bool
-isGadtCon (DataConAnn _ inner) = isGadtCon inner
+isGadtCon (DataConSourceSpan _ inner) = isGadtCon inner
 isGadtCon (GadtCon {}) = True
 isGadtCon _ = False
 
@@ -858,14 +858,14 @@ prettyTypeAppArg ty
 typeStartsWithSplice :: Type -> Bool
 typeStartsWithSplice ty =
   case ty of
-    TAnn _ sub -> typeStartsWithSplice sub
+    TSourceSpan _ sub -> typeStartsWithSplice sub
     TSplice {} -> True
     _ -> False
 
 prettyDataCon :: DataConDecl -> Doc ann
 prettyDataCon ctor =
   case ctor of
-    DataConAnn _ inner -> prettyDataCon inner
+    DataConSourceSpan _ inner -> prettyDataCon inner
     PrefixCon forallVars constraints name fields ->
       hsep (dataConQualifierPrefix forallVars constraints <> [prettyConstructorUName name] <> map prettyBangType fields)
     InfixCon forallVars constraints lhs op rhs ->
@@ -1006,7 +1006,7 @@ prettyTypeFamilyInjectivity injectivity =
 prettyClassItem :: ClassDeclItem -> Doc ann
 prettyClassItem item =
   case item of
-    ClassItemAnn _ sub -> prettyClassItem sub
+    ClassItemSourceSpan _ sub -> prettyClassItem sub
     ClassItemTypeSig names ty -> hsep [hsep (punctuate comma (map prettyBinderName names)), "::", prettyType ty]
     ClassItemDefaultSig name ty -> hsep ["default", prettyBinderName name, "::", prettyType ty]
     ClassItemFixity assoc mNamespace prec ops ->
@@ -1025,7 +1025,7 @@ prettyClassItem item =
 prettyClassItemLines :: ClassDeclItem -> [Doc ann]
 prettyClassItemLines item =
   case item of
-    ClassItemAnn _ inner -> prettyClassItemLines inner
+    ClassItemSourceSpan _ inner -> prettyClassItemLines inner
     ClassItemDefault valueDecl -> prettyValueDeclLines valueDecl
     _ -> [prettyClassItem item]
 
@@ -1096,7 +1096,7 @@ prettyDerivingStrategy strategy =
 prettyInstanceItem :: InstanceDeclItem -> Doc ann
 prettyInstanceItem item =
   case item of
-    InstanceItemAnn _ inner -> prettyInstanceItem inner
+    InstanceItemSourceSpan _ inner -> prettyInstanceItem inner
     InstanceItemBind valueDecl -> prettyValueDeclSingleLine valueDecl
     InstanceItemTypeSig names ty -> hsep [hsep (punctuate comma (map prettyBinderName names)), "::", prettyType ty]
     InstanceItemFixity assoc mNamespace prec ops ->
@@ -1113,7 +1113,7 @@ prettyInstanceItem item =
 prettyInstanceItemLines :: InstanceDeclItem -> [Doc ann]
 prettyInstanceItemLines item =
   case item of
-    InstanceItemAnn _ inner -> prettyInstanceItemLines inner
+    InstanceItemSourceSpan _ inner -> prettyInstanceItemLines inner
     InstanceItemBind valueDecl -> prettyValueDeclLines valueDecl
     _ -> [prettyInstanceItem item]
 
@@ -1365,7 +1365,7 @@ prettyExpr expr =
     EStatic body -> "static" <+> prettyExpr body
     EPragma pragma inner ->
       prettyPragma pragma <+> prettyExpr inner
-    EAnn _ sub -> prettyExpr sub
+    ESourceSpan _ sub -> prettyExpr sub
 
 prettyApp :: Expr -> Doc ann
 prettyApp = prettyAppWith prettyExpr
@@ -1383,7 +1383,7 @@ prettyAppWith prettyFn expr =
     fillArguments (arg : rest) =
       prettyExpr arg <> (if endsWithLayoutBlock arg then hardline else softline) <> fillArguments rest
     flattenApps = go []
-    go args (EAnn _ sub) = go args sub
+    go args (ESourceSpan _ sub) = go args sub
     go args (EApp fn arg) = go (arg : args) fn
     go args root = (root, args)
 
@@ -1391,7 +1391,7 @@ prettyAppWith prettyFn expr =
 endsWithLayoutBlock :: Expr -> Bool
 endsWithLayoutBlock expr =
   case expr of
-    EAnn _ sub -> endsWithLayoutBlock sub
+    ESourceSpan _ sub -> endsWithLayoutBlock sub
     ECase {} -> True
     EDo {} -> True
     ELambdaCase {} -> True
@@ -1553,7 +1553,7 @@ prettyLambdaCaseAlt (LambdaCaseAlt _ pats rhs) =
 prettyGuardQualifier :: GuardQualifier -> Doc ann
 prettyGuardQualifier qualifier =
   case qualifier of
-    GuardAnn _ inner -> prettyGuardQualifier inner
+    GuardSourceSpan _ inner -> prettyGuardQualifier inner
     GuardExpr expr -> prettyExpr expr
     GuardPat pat expr -> prettyPattern pat <+> "<-" <+> prettyExpr expr
     -- The let block has no closing token. On one line, the guard arrow can
@@ -1587,7 +1587,7 @@ prettyLayoutStatements prettyStmt stmts =
 prettyDoStmt :: DoStmt Expr -> Doc ann
 prettyDoStmt stmt =
   case stmt of
-    DoAnn _ inner -> prettyDoStmt inner
+    DoSourceSpan _ inner -> prettyDoStmt inner
     DoBind pat expr -> prettyPattern pat <+> "<-" <+> prettyExpr expr
     DoLetDecls decls -> prettyLetDecls decls
     --
@@ -1598,7 +1598,7 @@ prettyDoStmt stmt =
 prettyExprAtStatementStart :: Expr -> Doc ann
 prettyExprAtStatementStart expr =
   case expr of
-    EAnn _ sub -> prettyExprAtStatementStart sub
+    ESourceSpan _ sub -> prettyExprAtStatementStart sub
     EOverloadedLabel _ raw -> pretty raw
     EApp {} -> prettyAppWith prettyExprAtStatementStart expr
     ETypeApp fn ty -> group (nest 2 (prettyExprAtStatementStart fn) <> nest 1 (spacedLine <> prettyTypeAppArg ty))
@@ -1613,7 +1613,7 @@ prettyExprAtStatementStart expr =
 
 -- | Pretty-print an arrow command.
 prettyCmd :: Cmd -> Doc ann
-prettyCmd (CmdAnn _ inner) = prettyCmd inner
+prettyCmd (CmdSourceSpan _ inner) = prettyCmd inner
 prettyCmd cmd =
   case cmd of
     CmdArrApp lhs HsFirstOrderApp rhs ->
@@ -1642,7 +1642,7 @@ prettyCmd cmd =
 prettyCmdStmt :: DoStmt Cmd -> Doc ann
 prettyCmdStmt stmt =
   case stmt of
-    DoAnn _ inner -> prettyCmdStmt inner
+    DoSourceSpan _ inner -> prettyCmdStmt inner
     DoBind pat cmd' -> prettyPattern pat <+> "<-" <+> prettyCmd cmd'
     DoLetDecls decls -> prettyLetDecls decls
     DoExpr cmd'@CmdLet {} -> parens (prettyCmd cmd')
@@ -1652,7 +1652,7 @@ prettyCmdStmt stmt =
 prettyCmdAtStatementStart :: Cmd -> Doc ann
 prettyCmdAtStatementStart cmd =
   case cmd of
-    CmdAnn _ inner -> prettyCmdAtStatementStart inner
+    CmdSourceSpan _ inner -> prettyCmdAtStatementStart inner
     CmdArrApp lhs HsFirstOrderApp rhs ->
       prettyExprAtStatementStart lhs <+> "-<" <+> prettyExpr rhs
     CmdArrApp lhs HsHigherOrderApp rhs ->
@@ -1669,7 +1669,7 @@ prettyCmdCaseAlt = prettyCaseAltWith prettyCmd
 prettyCompStmt :: CompStmt -> Doc ann
 prettyCompStmt stmt =
   case stmt of
-    CompAnn _ inner -> prettyCompStmt inner
+    CompSourceSpan _ inner -> prettyCompStmt inner
     CompGen pat expr -> prettyPattern pat <+> "<-" <+> prettyExpr expr
     CompGuard expr -> prettyExpr expr
     CompLetDecls decls -> prettyLetDecls decls
@@ -1697,7 +1697,7 @@ prettyGuardedRhsBlock grhs =
 prettyArithSeq :: ArithSeq -> Doc ann
 prettyArithSeq seqInfo =
   case seqInfo of
-    ArithSeqAnn _ inner -> prettyArithSeq inner
+    ArithSeqSourceSpan _ inner -> prettyArithSeq inner
     ArithSeqFrom fromExpr -> brackets (prettyExpr fromExpr <> " ..")
     ArithSeqFromThen fromExpr thenExpr -> brackets (prettyExpr fromExpr <> ", " <> prettyExpr thenExpr <> " ..")
     ArithSeqFromTo fromExpr toExpr -> brackets (prettyExpr fromExpr <> " .. " <> prettyExpr toExpr)
@@ -1875,7 +1875,7 @@ prettyTypeHeadInfixName = prettyInfixOp
 
 prettyTypeFamilyInfix :: Type -> Doc ann
 prettyTypeFamilyInfix ty =
-  case peelTypeAnn ty of
+  case peelTypeSourceSpan ty of
     TParen inner -> parens (prettyType inner)
     peeled ->
       case typeFamilyInfixAppView peeled of

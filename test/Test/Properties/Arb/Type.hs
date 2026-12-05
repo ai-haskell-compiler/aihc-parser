@@ -376,7 +376,7 @@ shrinkType ty =
         [TSplice e' | e' <- shrinkExpr e]
       TWildcard ->
         []
-      TAnn _ sub -> shrinkType sub
+      TSourceSpan _ sub -> shrinkType sub
 
 shrinkTyVarBinders :: [TyVarBinder] -> [[TyVarBinder]]
 shrinkTyVarBinders binders =
