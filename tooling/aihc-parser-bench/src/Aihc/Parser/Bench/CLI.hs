@@ -7,6 +7,7 @@ module Aihc.Parser.Bench.CLI
     GenerateOptions (..),
     BenchOptions (..),
     ReportOptions (..),
+    AihcCompiled (..),
     MeasureOptions (..),
     CoverageOptions (..),
     AihcBaseOptions (..),
@@ -74,7 +75,18 @@ data BenchOptions = BenchOptions
 data ReportOptions = ReportOptions
   { reportSnapshot :: !String,
     reportOutput :: !FilePath,
-    reportOffline :: !Bool
+    reportOffline :: !Bool,
+    -- | The @aihc-parser-bench-aihc@ executable that AIHC compiled. When it
+    -- is given, the report has a row for aihc-parser compiled by AIHC.
+    reportAihcCompiled :: !(Maybe AihcCompiled)
+  }
+  deriving (Eq, Show)
+
+-- | An AIHC-compiled measurement executable, and the AIHC version that
+-- compiled it.
+data AihcCompiled = AihcCompiled
+  { aihcCompiledExe :: !FilePath,
+    aihcCompiledVersion :: !String
   }
   deriving (Eq, Show)
 
@@ -343,6 +355,19 @@ reportOptionsParser =
     <*> switch
       ( long "offline"
           <> help "Only use cached packages"
+      )
+    <*> optional
+      ( AihcCompiled
+          <$> strOption
+            ( long "aihc-compiled-exe"
+                <> metavar "FILE"
+                <> help "The aihc-parser-bench-aihc executable that AIHC compiled. Adds a row for aihc-parser compiled by AIHC"
+            )
+          <*> strOption
+            ( long "aihc-version"
+                <> metavar "VERSION"
+                <> help "The AIHC version that compiled --aihc-compiled-exe"
+            )
       )
 
 measureOptionsParser :: Parser MeasureOptions

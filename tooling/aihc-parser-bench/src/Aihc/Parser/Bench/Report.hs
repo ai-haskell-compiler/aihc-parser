@@ -11,12 +11,14 @@ module Aihc.Parser.Bench.Report
 where
 
 import Aihc.Parser.Bench.CLI
-  ( FilterOptions (..),
+  ( AihcCompiled (..),
+    FilterOptions (..),
     GenerateOptions (..),
     MeasureOptions (..),
     ParserChoice (..),
     ReportOptions (..),
   )
+import Aihc.Parser.Bench.CorpusFile (CorpusEntry (..), encodeCorpus)
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     parseWithAihcExtsWithCpp,
@@ -31,9 +33,12 @@ import Aihc.Parser.Bench.Tarball
   )
 import Aihc.Parser.Syntax qualified as Syntax
 import Control.DeepSeq (deepseq)
-import Control.Exception (SomeException, evaluate, try)
-import Control.Monad (unless)
+import Control.Exception (SomeException, bracket, evaluate, try)
+import Control.Monad (unless, void)
+import Data.Aeson qualified as Aeson
+import Data.Aeson.Types qualified as Aeson
 import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
 import Data.List (nub)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -42,11 +47,13 @@ import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats qualified as Stats
-import System.Environment (getExecutablePath)
+import System.Directory (getTemporaryDirectory, removeFile)
+import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (..))
-import System.IO (hPutStrLn, stderr)
+import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr)
 import System.Mem (performMajorGC)
-import System.Process (readProcessWithExitCode)
+import System.Process (proc, readCreateProcessWithExitCode, readProcessWithExitCode)
+import System.Process qualified as Process
 import Text.Printf (printf)
 import Text.Read (readMaybe)
 
@@ -73,7 +80,7 @@ data ParserResult = ParserResult
   deriving (Read, Show)
 
 runReport :: ReportOptions -> IO ()
-runReport opts@ReportOptions {reportOutput} = do
+runReport opts@ReportOptions {reportOutput, reportAihcCompiled} = do
   corpus <- loadCorpus opts
   unless (corpusFileCount corpus > 0) $
     fail "benchmark corpus is empty"
@@ -81,6 +88,7 @@ runReport opts@ReportOptions {reportOutput} = do
   hPutStrLn stderr "Benchmarking parsers..."
   ghcParser <- benchmarkParserSubprocess opts ParserGhc
   aihcParser <- benchmarkParserSubprocess opts ParserAihc
+  aihcCompiledParser <- traverse (benchmarkAihcCompiled corpus) reportAihcCompiled
 
   commit <- currentCommit
   let markdown =
@@ -88,7 +96,7 @@ runReport opts@ReportOptions {reportOutput} = do
           opts
           corpus
           commit
-          [ghcParser, aihcParser]
+          ([ghcParser, aihcParser] ++ maybe [] pure aihcCompiledParser)
   TIO.writeFile reportOutput markdown
   hPutStrLn stderr ("Wrote " ++ reportOutput)
 
@@ -196,6 +204,84 @@ benchmarkParserSubprocess ReportOptions {reportSnapshot, reportOffline} parser =
     (ExitSuccess, Nothing) -> fail ("invalid parser measurement output: " ++ out)
     (ExitFailure code, _) -> fail ("parser measurement failed with exit code " ++ show code)
 
+-- | Measure aihc-parser compiled by AIHC.
+--
+-- The executable cannot use the corpus code of this package, thus this
+-- function preprocesses the corpus and writes it to a file. Then it runs the
+-- executable two times with @AIHC_RTS_STATS@ set: once to only read the
+-- corpus, and once to read and parse it. The allocations of the parse are
+-- the difference between the two runs. The peak heap is the peak of the
+-- parse run.
+benchmarkAihcCompiled :: Corpus -> AihcCompiled -> IO ParserResult
+benchmarkAihcCompiled corpus AihcCompiled {aihcCompiledExe, aihcCompiledVersion} = do
+  hPutStrLn stderr ("Preprocessing parser corpus with aihc-cpp for the AIHC " ++ aihcCompiledVersion ++ " build...")
+  entries <- preprocessCorpus corpus
+  withTempFile "aihc-bench-corpus" $ \corpusPath -> do
+    LBS.writeFile corpusPath (encodeCorpus (map toCorpusEntry entries))
+    (_, loadStats) <- runAihcCompiled "load" corpusPath
+    (nanos, parseStats) <- runAihcCompiled "parse" corpusPath
+    pure
+      ParserResult
+        { parserName = "AIHC (compiled by AIHC " ++ aihcCompiledVersion ++ ")",
+          parserNanos = nanos,
+          parserAllocatedBytes = max 0 (statsAllocatedBytes parseStats - statsAllocatedBytes loadStats),
+          parserPeakHeapBytes = statsPeakHeapBytes parseStats
+        }
+  where
+    toCorpusEntry entry =
+      CorpusEntry
+        { corpusEntryPath = entryFilePath entry,
+          corpusEntryLanguage = entryLanguage entry,
+          corpusEntryExtensions = entryExtensions entry,
+          corpusEntrySource = entryContents entry
+        }
+    runAihcCompiled :: String -> FilePath -> IO (Integer, AihcStats)
+    runAihcCompiled mode corpusPath =
+      withTempFile "aihc-rts-stats" $ \statsPath -> do
+        environment <- getEnvironment
+        let process =
+              (proc aihcCompiledExe [mode, corpusPath])
+                { Process.env = Just (("AIHC_RTS_STATS", statsPath) : filter ((/= "AIHC_RTS_STATS") . fst) environment)
+                }
+        (exitCode, out, err) <- readCreateProcessWithExitCode process ""
+        unless (null err) (hPutStrLn stderr err)
+        case exitCode of
+          ExitFailure code -> fail (aihcCompiledExe ++ " " ++ mode ++ " failed with exit code " ++ show code)
+          ExitSuccess -> pure ()
+        nanos <- maybe (fail ("invalid output from " ++ aihcCompiledExe ++ ": " ++ out)) pure (readMaybe out)
+        statsBytes <- BS.readFile statsPath
+        stats <- either (fail . (("invalid AIHC runtime statistics: " ++) . show)) pure (decodeAihcStats statsBytes)
+        pure (nanos, stats)
+
+-- | The runtime statistics that an AIHC-compiled program writes on exit.
+data AihcStats = AihcStats
+  { statsAllocatedBytes :: !Integer,
+    statsPeakHeapBytes :: !Integer
+  }
+
+decodeAihcStats :: BS.ByteString -> Either String AihcStats
+decodeAihcStats bytes = do
+  value <- Aeson.eitherDecodeStrict bytes
+  Aeson.parseEither
+    ( Aeson.withObject "AIHC runtime statistics" $ \o ->
+        AihcStats <$> o Aeson..: "allocated_bytes" <*> o Aeson..: "peak_heap_bytes"
+    )
+    value
+
+-- | Run an action with the path of a new, empty temporary file. Remove the
+-- file at the end.
+withTempFile :: String -> (FilePath -> IO a) -> IO a
+withTempFile template action = do
+  directory <- getTemporaryDirectory
+  bracket
+    ( do
+        (path, handle) <- openBinaryTempFile directory template
+        hClose handle
+        pure path
+    )
+    (\path -> void (try (removeFile path) :: IO (Either SomeException ())))
+    action
+
 parserArgument :: ParserChoice -> String
 parserArgument ParserAihc = "aihc"
 parserArgument ParserHse = "hse"
@@ -209,7 +295,8 @@ runParserMeasurement MeasureOptions {measureSnapshot, measureOffline, measurePar
         ReportOptions
           { reportSnapshot = measureSnapshot,
             reportOutput = "",
-            reportOffline = measureOffline
+            reportOffline = measureOffline,
+            reportAihcCompiled = Nothing
           }
   corpus <- loadCorpus opts
   unless (corpusFileCount corpus > 0) $
@@ -218,7 +305,7 @@ runParserMeasurement MeasureOptions {measureSnapshot, measureOffline, measurePar
   entries <- preprocessCorpus corpus
   result <- case measureParser of
     ParserGhc -> benchmarkParser "GHC (`ghc-lib-parser`)" parseGhc entries
-    ParserAihc -> benchmarkParser "AIHC" parseAihc entries
+    ParserAihc -> benchmarkParser "AIHC (compiled by GHC)" parseAihc entries
     ParserHse -> fail "haskell-src-exts is not part of the generated parser report"
   print result
 
@@ -265,7 +352,7 @@ currentCommit = do
     _ -> "unknown"
 
 renderReport :: ReportOptions -> Corpus -> String -> [ParserResult] -> Text
-renderReport ReportOptions {reportSnapshot} Corpus {corpusPackageCount, corpusFileCount, corpusCppFileCount, corpusByteCount} commit parserResults =
+renderReport ReportOptions {reportSnapshot, reportAihcCompiled} Corpus {corpusPackageCount, corpusFileCount, corpusCppFileCount, corpusByteCount} commit parserResults =
   T.pack $
     unlines $
       [ "# AIHC Benchmarks",
@@ -287,12 +374,23 @@ renderReport ReportOptions {reportSnapshot} Corpus {corpusPackageCount, corpusFi
         "",
         "Parser input is preprocessed with `aihc-cpp` before measurement. GHC is the baseline. Every value is a fraction of GHC's total, so lower is better throughout; peak heap is the RTS maximum live heap.",
         "",
-        "Neither parser sets an `-O` level, so both are built at the Cabal default of `-O1` and the time column compares parsers rather than optimisation levels. For reference, `-O2` is worth about 10% to `ghc-lib-parser` and about 6% to `aihc-parser`.",
-        "",
-        "| Parser | Relative Time | Relative Allocations | Relative Peak Heap |",
-        "| --- | ---: | ---: | ---: |"
+        "Neither GHC build sets an `-O` level, so both are built at the Cabal default of `-O1` and the time column compares parsers rather than optimisation levels. For reference, `-O2` is worth about 10% to `ghc-lib-parser` and about 6% to `aihc-parser`.",
+        ""
       ]
+        ++ concatMap aihcCompiledNote reportAihcCompiled
+        ++ [ "| Parser | Relative Time | Relative Allocations | Relative Peak Heap |",
+             "| --- | ---: | ---: | ---: |"
+           ]
         ++ map (renderParserRatioRow (parserBaseline "GHC (`ghc-lib-parser`)" parserResults)) parserResults
+
+-- | The note about the row for aihc-parser compiled by AIHC.
+aihcCompiledNote :: AihcCompiled -> [String]
+aihcCompiledNote AihcCompiled {aihcCompiledVersion} =
+  [ "The row \"compiled by AIHC\" runs the same `aihc-parser` code, compiled by `aihc build -O2` with AIHC "
+      ++ aihcCompiledVersion
+      ++ ". It reads the corpus after `aihc-cpp` in a separate process. Its allocations and peak heap come from the AIHC runtime statistics (`AIHC_RTS_STATS`), not from the GHC RTS. The allocations do not include the corpus load. Its peak heap is the largest occupied heap, which includes garbage that the AIHC collector has not yet collected. The GHC rows give the largest live heap after a major collection. Thus the peak heap column is not a direct comparison for this row.",
+    ""
+  ]
 
 renderParserRatioRow :: ParserResult -> ParserResult -> String
 renderParserRatioRow baselineResult result =
