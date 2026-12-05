@@ -607,7 +607,7 @@ shrinkExpr expr =
 
 shrinkCmd :: Cmd -> [Cmd]
 shrinkCmd cmd =
-  case peelCmdSourceSpan cmd of
+  case cmd of
     CmdSourceSpan _ inner -> shrinkCmd inner
     CmdArrApp lhs appTy rhs ->
       [CmdArrApp lhs' appTy rhs | lhs' <- shrinkExpr lhs]
