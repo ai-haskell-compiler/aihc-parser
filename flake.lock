@@ -21,7 +21,7 @@
       "flake": false,
       "locked": {
         "lastModified": 1796475118,
-        "narHash": "sha256-dU9WJqtQdBhpbda9XMQKaKBwMBYmMW1NfJFK4DsH0vc=",
+        "narHash": "sha256-VhoYMx4Q2ouxTVA0nCJcNe+taRy57s7mBejLoEF/2V8=",
         "owner": "ai-haskell-compiler",
         "repo": "aihc",
         "rev": "2c7475ada3fe43a5000c937e8d0c175fe95fad18",
