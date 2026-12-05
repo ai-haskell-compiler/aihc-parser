@@ -20,7 +20,7 @@ where
 import Aihc.Parser.Internal.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Expr (exprParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind, lexTokenSpan, lexTokenText)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Control.Monad (when)
 import Data.Char (isLower)
 import Data.Functor (($>), (<&>))

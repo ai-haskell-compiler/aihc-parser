@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -42,11 +41,9 @@ import Aihc.Parser.Lex
     readModuleHeaderExtensions,
     scanAllTokens,
   )
-import Aihc.Parser.Syntax (Extension, ExtensionSet, SourceSpan, applyExtensionSettings, applyImpliedExtensions, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
-import Control.DeepSeq (NFData (..))
+import Aihc.Parser.Syntax.Core (Extension, ExtensionSet, SourceSpan, applyExtensionSettings, applyImpliedExtensions, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
 import Data.Text (Text)
 import Data.Text qualified as T
-import GHC.Generics (Generic)
 import Text.Megaparsec qualified as MP
 import Text.Megaparsec.Error qualified as MPE
 import Text.Megaparsec.Stream (Stream (..))
@@ -60,7 +57,7 @@ data FoundToken = FoundToken
     foundTokenSpan :: !SourceSpan,
     foundTokenOrigin :: !TokenOrigin
   }
-  deriving (Eq, Ord, Show, Generic, NFData)
+  deriving (Eq, Ord, Show)
 
 data ParserErrorComponent
   = UnexpectedTokenExpecting
@@ -68,7 +65,7 @@ data ParserErrorComponent
     unexpectedExpecting :: Text,
     unexpectedContext :: [Text]
   }
-  deriving (Eq, Ord, Show, Generic)
+  deriving (Eq, Ord, Show)
 
 instance MPE.ShowErrorComponent ParserErrorComponent where
   showErrorComponent (UnexpectedTokenExpecting _ expecting _) = "expecting " <> T.unpack expecting
@@ -127,14 +124,14 @@ data TraceEntry = TraceEntry
   { traceToken :: !LexToken,
     traceDiscarded :: !Bool
   }
-  deriving (Eq, Show, Generic, NFData)
+  deriving (Eq, Show)
 
 -- | The entries of a token trace, newest first, with their count.
 data Trace = Trace
   { traceLength :: !Int,
     traceEntries :: [TraceEntry]
   }
-  deriving (Eq, Show, Generic, NFData)
+  deriving (Eq, Show)
 
 -- -- Manual Eq instance — we skip tokStreamRawTokens since list position is not
 -- -- efficiently comparable and Megaparsec tracks offset separately.
@@ -163,14 +160,6 @@ instance Show TokStream where
       <> ", extensionSet = "
       <> show (tokStreamExtensionSet ts)
       <> " }"
-
--- Manual NFData instance — don't force the lazy raw token list.
-instance NFData TokStream where
-  rnf ts =
-    rnf (tokStreamPendingPragmas ts) `seq`
-      rnf (tokStreamPrevToken ts) `seq`
-        rnf (tokStreamExtensionSet ts) `seq`
-          rnf (tokStreamEOFEmitted ts)
 
 -- | Create a TokStream for parsing expressions/declarations (no module layout).
 mkTokStream :: FilePath -> [Extension] -> Text -> TokStream
@@ -487,14 +476,8 @@ data ParserConfig = ParserConfig
   { parserSourceName :: FilePath,
     parserExtensions :: [Extension]
   }
-  deriving (Eq, Show, Generic, NFData)
+  deriving (Eq, Show)
 
 data ParseResult a
   = ParseOk a
   | ParseErr [(SourceSpan, Text)]
-
-instance (NFData a) => NFData (ParseResult a) where
-  rnf parseResult =
-    case parseResult of
-      ParseOk parsed -> rnf parsed
-      ParseErr errs -> rnf errs

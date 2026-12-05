@@ -94,7 +94,7 @@ module Aihc.Parser.Internal.Common
 where
 
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, setTokStreamPendingPragmas, sourcePosSpan, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)

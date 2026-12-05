@@ -31,7 +31,7 @@ import Aihc.Parser.Internal.Module (moduleParser)
 import Aihc.Parser.Internal.Pattern (patternParser)
 import Aihc.Parser.Internal.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Lex (LexToken)
-import Aihc.Parser.Syntax (Decl, Expr, ImportDecl, Module, ModuleHead, Pattern, Type)
+import Aihc.Parser.Syntax.Core (Decl, Expr, ImportDecl, Module, ModuleHead, Pattern, Type)
 import Aihc.Parser.Types
 
 runParserFromTokens :: TokParser a -> FilePath -> [LexToken] -> ParseResult a

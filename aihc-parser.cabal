@@ -36,6 +36,7 @@ library
   exposed-modules:
     Aihc.Parser
     Aihc.Parser.Internal.Testing
+    Aihc.Parser.Internal.Types
     Aihc.Parser.Parens
     Aihc.Parser.Pretty
     Aihc.Parser.Shorthand
@@ -62,6 +63,7 @@ library
     Aihc.Parser.Lex.Quoted
     Aihc.Parser.Lex.Trivia
     Aihc.Parser.Lex.Types
+    Aihc.Parser.Syntax.Core
     Aihc.Parser.Types
 
   hs-source-dirs: src
@@ -69,10 +71,47 @@ library
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     containers >=0.5 && <0.9,
-    deepseq >=1.4 && <1.6,
     megaparsec >=9.0 && <10,
     prettyprinter >=1.7 && <1.8,
     text >=2.1.2 && <2.2,
+
+  ghc-options: -Wall
+  default-language: GHC2021
+
+-- The Data, Generic, and NFData instances take a long time to compile, so
+-- they are in public sublibraries. A package that needs them adds the
+-- sublibrary to its build-depends, for example aihc-parser:nfdata.
+library data
+  visibility: public
+  exposed-modules: Aihc.Parser.Instances.Data
+  hs-source-dirs: src-instances/data
+  build-depends:
+    aihc-parser,
+    base >=4.19 && <5,
+
+  ghc-options: -Wall
+  default-language: GHC2021
+
+library generic
+  visibility: public
+  exposed-modules: Aihc.Parser.Instances.Generic
+  hs-source-dirs: src-instances/generic
+  build-depends:
+    aihc-parser,
+    base >=4.19 && <5,
+
+  ghc-options: -Wall
+  default-language: GHC2021
+
+library nfdata
+  visibility: public
+  exposed-modules: Aihc.Parser.Instances.NFData
+  hs-source-dirs: src-instances/nfdata
+  build-depends:
+    aihc-parser,
+    aihc-parser:generic,
+    base >=4.19 && <5,
+    deepseq >=1.4 && <1.6,
 
   ghc-options: -Wall
   default-language: GHC2021
@@ -83,6 +122,9 @@ test-suite spec
     test
     common
     src
+    src-instances/data
+    src-instances/generic
+    src-instances/nfdata
 
   main-is: Spec.hs
   other-modules:
@@ -92,6 +134,9 @@ test-suite spec
     Aihc.Parser.Internal.Common
     Aihc.Parser.Internal.Decl
     Aihc.Parser.Internal.Errors
+    Aihc.Parser.Instances.Data
+    Aihc.Parser.Instances.Generic
+    Aihc.Parser.Instances.NFData
     Aihc.Parser.Internal.Expr
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
@@ -99,6 +144,7 @@ test-suite spec
     Aihc.Parser.Internal.Pattern
     Aihc.Parser.Internal.Testing
     Aihc.Parser.Internal.Type
+    Aihc.Parser.Internal.Types
     Aihc.Parser.Lex
     Aihc.Parser.Lex.Header
     Aihc.Parser.Lex.Layout
@@ -111,6 +157,7 @@ test-suite spec
     Aihc.Parser.Pretty
     Aihc.Parser.Shorthand
     Aihc.Parser.Syntax
+    Aihc.Parser.Syntax.Core
     Aihc.Parser.Token
     Aihc.Parser.Types
     CppSupport

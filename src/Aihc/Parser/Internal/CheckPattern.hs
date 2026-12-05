@@ -21,7 +21,7 @@ module Aihc.Parser.Internal.CheckPattern
 where
 
 import Aihc.Parser.Internal.Common (TokParser, isConLikeName, isExtensionEnabled, liftCheck, nameToUnqualified)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 

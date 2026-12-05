@@ -6,6 +6,7 @@ module Test.Properties.DeclRoundTrip
 where
 
 import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parseDecl)
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addDeclParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))

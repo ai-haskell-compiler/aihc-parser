@@ -6,6 +6,7 @@ module Test.Performance.Suite
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Syntax (Extension (Arrows, PatternSynonyms, RecursiveDo, ViewPatterns), parseExtensionName)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)

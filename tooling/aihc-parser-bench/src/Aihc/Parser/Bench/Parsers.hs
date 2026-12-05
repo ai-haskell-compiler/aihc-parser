@@ -29,6 +29,7 @@ import Aihc.Cpp qualified as Cpp
 import Aihc.Hackage.Cpp qualified as HackageCpp
 import Aihc.Hackage.Util qualified as HU
 import Aihc.Parser qualified as Aihc
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),

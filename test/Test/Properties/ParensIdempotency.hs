@@ -7,6 +7,7 @@ module Test.Properties.ParensIdempotency
   )
 where
 
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens
   ( addDeclParens,
     addExprParens,

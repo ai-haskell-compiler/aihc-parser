@@ -6,6 +6,7 @@ module Test.Properties.TypeRoundTrip
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addTypeParens)
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
