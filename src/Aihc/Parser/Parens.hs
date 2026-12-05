@@ -585,10 +585,10 @@ typeHasFunctionArrow ty =
 
 -- | Parenthesise an entire module.
 --
--- >>> shorthand $ addModuleParens (Module [] Nothing [] [] [DeclTypeSig ["f"] (TKindSig TWildcard TWildcard)])
+-- >>> shorthand $ addModuleParens (Module noSourceSpan Nothing [] [] [DeclTypeSig ["f"] (TKindSig TWildcard TWildcard)])
 -- Module {[DeclTypeSig ["f"] (TParen (TKindSig (TWildcard) (TWildcard)))]}
 --
--- >>> shorthand $ addModuleParens (Module [] Nothing [] [] [DeclTypeSig ["f"] (TCon "Int" Unpromoted)])
+-- >>> shorthand $ addModuleParens (Module noSourceSpan Nothing [] [] [DeclTypeSig ["f"] (TCon "Int" Unpromoted)])
 -- Module {[DeclTypeSig ["f"] (TCon "Int")]}
 addModuleParens :: Module -> Module
 addModuleParens modu =
