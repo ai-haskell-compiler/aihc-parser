@@ -17,8 +17,7 @@ module Aihc.Parser.Instances.NFData () where
 
 import Aihc.Parser.Instances.Generic ()
 import Aihc.Parser.Internal.Types
-  ( ExtensionSet,
-    FoundToken,
+  ( FoundToken,
     LexToken,
     LexTokenKind,
     ParseResult (..),

@@ -13,7 +13,7 @@
 -- > import Aihc.Parser.Instances.Data ()
 module Aihc.Parser.Instances.Data () where
 
-import Aihc.Parser.Internal.Types (ExtensionSet (..), LexTokenKind (..), SourceSpan (..))
+import Aihc.Parser.Internal.Types (LexTokenKind (..), SourceSpan (..))
 import Aihc.Parser.Syntax
 import Data.Data (Data)
 
