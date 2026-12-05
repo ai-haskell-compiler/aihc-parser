@@ -30,15 +30,15 @@ import Text.Megaparsec qualified as MP
 
 -- | Parse a Template Haskell type splice: $typ or $(typ)
 thSpliceTypeParser :: TokParser Type
-thSpliceTypeParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+thSpliceTypeParser = withSpanAnn TAnn $ do
   expectedTok TkTHSplice
   body <- parenSpliceBody <|> bareSpliceBody
   pure (TSplice body)
   where
-    parenSpliceBody = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+    parenSpliceBody = withSpanAnn EAnn $ do
       body <- parens exprParser
       pure (EParen body)
-    bareSpliceBody = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+    bareSpliceBody = withSpanAnn EAnn $ do
       EVar <$> identifierNameParser
 
 -- | Report core plus outer extension forms:
@@ -64,7 +64,7 @@ kindSigTypeParser =
 --
 -- > forall a_1 ... a_n . type
 forallSignatureTypeParser :: TokParser Type
-forallSignatureTypeParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+forallSignatureTypeParser = withSpanAnn TAnn $ do
   telescope <- forallTelescopeParser
   attachForallBody telescope <$> typeSignatureParser
 
@@ -99,7 +99,7 @@ contextOrKindSigTypeParser = do
 --
 -- > forall a_1 ... a_n . type
 forallTypeParser :: TokParser Type
-forallTypeParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+forallTypeParser = withSpanAnn TAnn $ do
   telescope <- forallTelescopeParser
   attachForallBody telescope <$> typeParser
 
@@ -132,7 +132,7 @@ forallBinderParser =
         ident <- tyVarNameParser
         mKind <- optionalTokThen TkReservedDoubleColon typeParser
         expectedTok TkSpecialRBrace
-        pure (\span' -> TyVarBinder [mkSpanAnnotation span'] ident mKind TyVarBInferred TyVarBVisible)
+        pure (\span' -> TyVarBinder [span'] ident mKind TyVarBInferred TyVarBVisible)
     )
       <|> ( do
               expectedTok TkSpecialLParen
@@ -140,11 +140,11 @@ forallBinderParser =
               expectedTok TkReservedDoubleColon
               kind <- typeParser
               expectedTok TkSpecialRParen
-              pure (\span' -> TyVarBinder [mkSpanAnnotation span'] ident (Just kind) TyVarBSpecified TyVarBVisible)
+              pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBVisible)
           )
       <|> ( do
               ident <- tyVarNameParser
-              pure (\span' -> TyVarBinder [mkSpanAnnotation span'] ident Nothing TyVarBSpecified TyVarBVisible)
+              pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBVisible)
           )
 
 contextTypeParser :: TokParser Type
@@ -428,7 +428,7 @@ typeAtomParserAlternatives thAny ipEnabled =
 -- outer kind-signature parser in a plain type context and rejected in a
 -- signature context.
 typeImplicitParamParser :: TokParser Type
-typeImplicitParamParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+typeImplicitParamParser = withSpanAnn TAnn $ do
   name <- implicitParamNameParser
   expectedTok TkReservedDoubleColon
   TImplicitParam name <$> typeSignatureParser
@@ -437,20 +437,20 @@ typeWildcardParser :: TokParser Type
 typeWildcardParser =
   tokenSatisfy "wildcard" $ \tok ->
     case lexTokenKind tok of
-      TkKeywordUnderscore -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) TWildcard)
+      TkKeywordUnderscore -> Just (TAnn (lexTokenSpan tok) TWildcard)
       _ -> Nothing
 
 typeLiteralTypeParser :: TokParser Type
 typeLiteralTypeParser =
   tokenSatisfy "type literal" $ \tok ->
     case lexTokenKind tok of
-      TkInteger n _ -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) (TTypeLit (TypeLitInteger n (lexTokenText tok))))
-      TkString s -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) (TTypeLit (TypeLitSymbol s (lexTokenText tok))))
-      TkChar c -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) (TTypeLit (TypeLitChar c (lexTokenText tok))))
+      TkInteger n _ -> Just (TAnn (lexTokenSpan tok) (TTypeLit (TypeLitInteger n (lexTokenText tok))))
+      TkString s -> Just (TAnn (lexTokenSpan tok) (TTypeLit (TypeLitSymbol s (lexTokenText tok))))
+      TkChar c -> Just (TAnn (lexTokenSpan tok) (TTypeLit (TypeLitChar c (lexTokenText tok))))
       _ -> Nothing
 
 promotedTypeParser :: TokParser Type
-promotedTypeParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+promotedTypeParser = withSpanAnn TAnn $ do
   -- Accept both TkVarSym "'" and TkTHQuoteTick for promoted types
   -- This handles ambiguity between TH value quotes and promoted types
   expectedTok (TkVarSym "'") <|> expectedTok TkTHQuoteTick
@@ -458,7 +458,7 @@ promotedTypeParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
   maybe (fail "promoted type") pure (markTypePromoted ty)
 
 typeParenOperatorParser :: TokParser Type
-typeParenOperatorParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+typeParenOperatorParser = withSpanAnn TAnn $ do
   expectedTok TkSpecialLParen
   starIsType <- isExtensionEnabled StarIsType
   unicodeSyntax <- isExtensionEnabled UnicodeSyntax
@@ -491,7 +491,7 @@ typeIdentifierParser :: TokParser Type
 typeIdentifierParser =
   tokenSatisfy "identifier" $ \tok ->
     identifierName tok <&> \name ->
-      TAnn (mkSpanAnnotation (lexTokenSpan tok)) $
+      TAnn (lexTokenSpan tok) $
         case (nameQualifier name, nameType name, T.uncons (nameText name)) of
           (Nothing, NameVarId, Just (c, _))
             | isLower c || c == '_' ->
@@ -505,8 +505,8 @@ typeStarParser = do
   if starIsType
     then tokenSatisfy "star kind" $ \tok ->
       case lexTokenKind tok of
-        TkVarSym sym | isStarTypeSymbol starIsType unicodeSyntax sym -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) (TStar (lexTokenText tok)))
-        TkConSym sym | isStarTypeSymbol starIsType unicodeSyntax sym -> Just (TAnn (mkSpanAnnotation (lexTokenSpan tok)) (TStar (lexTokenText tok)))
+        TkVarSym sym | isStarTypeSymbol starIsType unicodeSyntax sym -> Just (TAnn (lexTokenSpan tok) (TStar (lexTokenText tok)))
+        TkConSym sym | isStarTypeSymbol starIsType unicodeSyntax sym -> Just (TAnn (lexTokenSpan tok) (TStar (lexTokenText tok)))
         _ -> Nothing
     else MP.empty
 
@@ -515,7 +515,7 @@ isStarTypeSymbol starIsType unicodeSyntax sym =
   starIsType && (sym == "*" || (unicodeSyntax && sym == "★"))
 
 typeListParser :: TokParser Type
-typeListParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+typeListParser = withSpanAnn TAnn $ do
   expectedTok TkSpecialLBracket
   closedImmediately <- optionalTok TkSpecialRBracket
   if closedImmediately
@@ -526,7 +526,7 @@ typeListParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
       pure (TList Unpromoted elems)
 
 typeParenOrTupleParser :: TokParser Type
-typeParenOrTupleParser = withSpanAnn (TAnn . mkSpanAnnotation) $ do
+typeParenOrTupleParser = withSpanAnn TAnn $ do
   (tupleFlavor, closeTok) <- tupleDelimsParser
   closedImmediately <- optionalTok closeTok
   if closedImmediately

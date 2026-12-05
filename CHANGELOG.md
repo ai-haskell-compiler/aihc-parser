@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The AST no longer has dynamic annotations. The `Annotation`
+  type is removed. Each annotation wrapper constructor (for example `EAnn`,
+  `TAnn`, `PAnn`, and `DeclAnn`) now holds a `SourceSpan`. Each annotation
+  list field (for example `nameAnns` and `moduleAnns`) is now a
+  `[SourceSpan]`.
+- **Breaking:** `mkAnnotation`, `mkSpanAnnotation`, and `fromAnnotation` are
+  removed. Use the `SourceSpan` value directly.
+- **Breaking:** Two AST values are equal only if their source spans are
+  equal. Before, all annotations were equal. To compare AST values without
+  their spans, use `stripAnnotations` on the two values first.
+
 ## [7.1.0.1] - 2026-11-29
 
 ### Fixed

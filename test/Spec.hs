@@ -18,7 +18,7 @@ import Control.Exception (ErrorCall, evaluate, try)
 import CppSupport (preprocessForParserWithoutIncludesIfEnabled)
 import Data.Char (ord)
 import Data.Data (Data, dataTypeConstrs, dataTypeOf, gmapQl, isAlgType, showConstr, toConstr)
-import Data.Maybe (isNothing, mapMaybe)
+import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -700,7 +700,7 @@ test_everyTopLevelDeclarationCarriesSourceSpan =
    in do
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         let lacksSpan decl = case decl of
-              DeclAnn ann _ -> isNothing (fromAnnotation ann :: Maybe SourceSpan)
+              DeclAnn _ _ -> False
               _ -> True
             unannotated =
               [showConstr (toConstr decl) | decl <- moduleDecls modu, lacksSpan decl]
@@ -792,9 +792,9 @@ assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine
 
 assertUnqualifiedNameSpan :: String -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
 assertUnqualifiedNameSpan label expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
-  case mapMaybe (fromAnnotation :: Annotation -> Maybe SourceSpan) (unqualifiedNameAnns name) of
+  case unqualifiedNameAnns name of
     span' : _ -> assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
-    [] -> assertFailure ("expected SourceSpan annotation for " <> label <> ", got none")
+    [] -> assertFailure ("expected SourceSpan for " <> label <> ", got none")
 
 assertReadRoundTrip :: (Eq a, Read a, Show a) => String -> [a] -> Assertion
 assertReadRoundTrip label =

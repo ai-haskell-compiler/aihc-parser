@@ -149,7 +149,7 @@ ifExprParser = do
   multiWayIfExprParser <|> classicIfExprParser
 
 classicIfExprParser :: TokParser Expr
-classicIfExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+classicIfExprParser = withSpanAnn EAnn $ do
   cond <- exprParser
   skipSemicolons
   expectedTok TkKeywordThen
@@ -159,7 +159,7 @@ classicIfExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
   EIf cond yes <$> exprParser
 
 multiWayIfExprParser :: TokParser Expr
-multiWayIfExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+multiWayIfExprParser = withSpanAnn EAnn $ do
   EMultiWayIf <$> braces (MP.some multiWayIfAlternative)
 
 multiWayIfAlternative :: TokParser (GuardedRhs Expr)
@@ -170,25 +170,25 @@ multiWayIfAlternative = withSpan $ do
   body <- exprParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsAnns = [mkSpanAnnotation span'],
+      { guardedRhsAnns = [span'],
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
 
 doExprParser :: TokParser Expr
-doExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+doExprParser = withSpanAnn EAnn $ do
   expectedTok TkKeywordDo
   stmts <- bracedSemiSep1 doStmtParser
   pure (EDo stmts DoPlain)
 
 mdoExprParser :: TokParser Expr
-mdoExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+mdoExprParser = withSpanAnn EAnn $ do
   expectedTok TkKeywordMdo
   stmts <- bracedSemiSep1 doStmtParser
   pure (EDo stmts DoMdo)
 
 qualifiedDoExprParser :: TokParser Expr
-qualifiedDoExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+qualifiedDoExprParser = withSpanAnn EAnn $ do
   modName <- tokenSatisfy "qualified do" $ \tok ->
     case lexTokenKind tok of
       TkQualifiedDo m -> Just m
@@ -197,7 +197,7 @@ qualifiedDoExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
   pure (EDo stmts (DoQualified modName))
 
 qualifiedMdoExprParser :: TokParser Expr
-qualifiedMdoExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+qualifiedMdoExprParser = withSpanAnn EAnn $ do
   modName <- tokenSatisfy "qualified mdo" $ \tok ->
     case lexTokenKind tok of
       TkQualifiedMdo m -> Just m
@@ -207,7 +207,7 @@ qualifiedMdoExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
 
 -- | Parse a proc expression: @proc apat -> cmd@
 procExprParser :: TokParser Expr
-procExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+procExprParser = withSpanAnn EAnn $ do
   expectedTok TkKeywordProc
   pat <- region "while parsing proc pattern" apatParser
   expectedTok TkReservedRightArrow
@@ -224,7 +224,7 @@ doStmtParser = do
 
 doBindOrExprStmtParser :: TokParser (DoStmt Expr)
 doBindOrExprStmtParser =
-  withSpanAnn (DoAnn . mkSpanAnnotation) $
+  withSpanAnn DoAnn $
     exprOrPatternBindParser exprParser (region "while parsing '<-' binding" exprParser) DoBind DoExpr
 
 parseLetDeclsParser :: TokParser [Decl]
@@ -241,12 +241,12 @@ bracedDeclsMaybeEmpty :: TokParser [Decl]
 bracedDeclsMaybeEmpty = bracedSemiSep localDeclsParser
 
 doLetStmtParser :: TokParser (DoStmt Expr)
-doLetStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
+doLetStmtParser = withSpanAnn DoAnn $ do
   DoLetDecls <$> parseLetDeclsStmtParser
 
 -- | Parse a @rec@ statement inside a do-block.
 doRecStmtParser :: TokParser (DoStmt Expr)
-doRecStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
+doRecStmtParser = withSpanAnn DoAnn $ do
   expectedTok TkKeywordRec
   DoRecStmt <$> bracedSemiSep1 doStmtParser
 
@@ -379,7 +379,7 @@ floatExprParser =
 tokenExprParser :: String -> (LexToken -> Maybe Expr) -> TokParser Expr
 tokenExprParser expected matchToken =
   tokenSatisfy expected $ \tok ->
-    EAnn (mkSpanAnnotation (lexTokenSpan tok)) <$> matchToken tok
+    EAnn (lexTokenSpan tok) <$> matchToken tok
 
 charExprParser :: TokParser Expr
 charExprParser =
@@ -434,7 +434,7 @@ appExprParserWith atomParser = do
       let !endInput = MP.stateInput endState
           !endOffset = MP.stateOffset endState
           appSpan = consumedSpan inputStart startInput startOffset endInput endOffset
-      pure (EAnn (mkSpanAnnotation appSpan) (foldl applyArg first rest))
+      pure (EAnn appSpan (foldl applyArg first rest))
   where
     -- The lexer gives 'TkKeywordStatic' only when StaticPointers is on.
     headParser :: TokParser Expr
@@ -447,7 +447,7 @@ appExprParserWith atomParser = do
     -- GHC does not check BlockArguments for the operand of @static@. Thus a
     -- block form such as @static do ...@ is always a valid operand.
     staticExprParser :: TokParser Expr
-    staticExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+    staticExprParser = withSpanAnn EAnn $ do
       expectedTok TkKeywordStatic
       tok <- peekToken
       EStatic <$> fromMaybe appExprArgParser (lexpBlockParserForToken NormalExprAtom (lexTokenKind tok))
@@ -545,7 +545,7 @@ atomOrRecordExprParserWith atomContext = do
     normalizeField (fieldName, mExpr, sp) =
       case mExpr of
         Just expr' -> RecordField fieldName expr' False
-        Nothing -> RecordField fieldName (EAnn (mkSpanAnnotation sp) (EVar fieldName)) True
+        Nothing -> RecordField fieldName (EAnn sp (EVar fieldName)) True
 
     recordDotMayFollow :: Expr -> Bool
     recordDotMayFollow expr =
@@ -691,17 +691,17 @@ simpleAtomExprParserWith atomContext = do
       if thAny then parser else varExprParser
 
 explicitTypeExprParser :: TokParser Expr
-explicitTypeExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+explicitTypeExprParser = withSpanAnn EAnn $ do
   expectedTok TkKeywordType
   ETypeSyntax TypeSyntaxExplicitNamespace <$> typeParser
 
 prefixNegateAtomExprParserWith :: AtomContext -> TokParser Expr
-prefixNegateAtomExprParserWith atomContext = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+prefixNegateAtomExprParserWith atomContext = withSpanAnn EAnn $ do
   prefixMinusTokenParser
   ENegate <$> atomExprParserWith atomContext
 
 negateExprParser :: TokParser Expr
-negateExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+negateExprParser = withSpanAnn EAnn $ do
   _ <- minusTokenValueParser
   ENegate <$> negateOperandParser
 
@@ -745,7 +745,7 @@ startsParenOperator kind =
 
 parenOperatorExprParser :: TokParser Expr
 parenOperatorExprParser =
-  withSpanAnn (EAnn . mkSpanAnnotation) $
+  withSpanAnn EAnn $
     EVar <$> parens operatorExprNameParser
 
 -- | Parse the operator inside a parenthesized operator expression such as
@@ -817,7 +817,7 @@ unguardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
   rhsArrowTok arrowKind
   body <- region (rhsContextText arrowKind) bodyParser
   whereDecls <- MP.optional whereClauseParser
-  pure (\span' -> UnguardedRhs [mkSpanAnnotation span'] body whereDecls)
+  pure (\span' -> UnguardedRhs [span'] body whereDecls)
 
 rhsContextText :: RhsArrowKind -> Text
 rhsContextText RhsArrowCase = "while parsing case alternative right-hand side"
@@ -827,7 +827,7 @@ guardedRhssParserWithBodyParser :: RhsArrowKind -> TokParser body -> TokParser (
 guardedRhssParserWithBodyParser arrowKind bodyParser = withSpan $ do
   grhss <- MP.some (guardedRhsParserWithBodyParser arrowKind bodyParser)
   whereDecls <- MP.optional whereClauseParser
-  pure (\span' -> GuardedRhss [mkSpanAnnotation span'] grhss whereDecls)
+  pure (\span' -> GuardedRhss [span'] grhss whereDecls)
 
 guardedRhsParserWithBodyParser :: RhsArrowKind -> TokParser body -> TokParser (GuardedRhs body)
 guardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
@@ -837,7 +837,7 @@ guardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
   body <- bodyParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsAnns = [mkSpanAnnotation span'],
+      { guardedRhsAnns = [span'],
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
@@ -858,7 +858,7 @@ guardQualifierParser arrowKind = do
 -- | Parse a guard expression or pattern bind.
 guardBindOrExprParser :: RhsArrowKind -> TokParser GuardQualifier
 guardBindOrExprParser arrowKind =
-  withSpanAnn (GuardAnn . mkSpanAnnotation) $
+  withSpanAnn GuardAnn $
     exprOrPatternBindParser
       (guardExprParser arrowKind)
       exprParser
@@ -866,7 +866,7 @@ guardBindOrExprParser arrowKind =
       GuardExpr
 
 guardLetParser :: TokParser GuardQualifier
-guardLetParser = withSpanAnn (GuardAnn . mkSpanAnnotation) $ do
+guardLetParser = withSpanAnn GuardAnn $ do
   GuardLet <$> parseLetDeclsStmtParser
 
 -- | Parse a guard expression.  Equation guards allow a bare top-level type
@@ -883,7 +883,7 @@ caseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" rhsParser
   pure $ \span' ->
     CaseAlt
-      { caseAltAnns = [mkSpanAnnotation span'],
+      { caseAltAnns = [span'],
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -894,13 +894,13 @@ lambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" rhsParser
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltAnns = [mkSpanAnnotation span'],
+      { lambdaCaseAltAnns = [span'],
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }
 
 caseExprParser :: TokParser Expr
-caseExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+caseExprParser = withSpanAnn EAnn $ do
   expectedTok TkKeywordCase
   scrutinee <- region "while parsing case expression" exprParser
   expectedTok TkKeywordOf
@@ -909,7 +909,7 @@ caseExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
     bracedAlts = bracedSemiSep caseAltParser
 
 parenExprParser :: TokParser Expr
-parenExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+parenExprParser = withSpanAnn EAnn $ do
   (tupleFlavor, closeTok) <- tupleDelimsParser
   closedImmediately <- optionalTok closeTok
   if closedImmediately
@@ -1096,7 +1096,7 @@ parenExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
       pure (EUnboxedSum altIdx arity inner)
 
 listExprParser :: TokParser Expr
-listExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+listExprParser = withSpanAnn EAnn $ do
   expectedTok TkSpecialLBracket
   closedImmediately <- optionalTok TkSpecialRBracket
   if closedImmediately
@@ -1164,7 +1164,7 @@ compStmtParser = do
 -- @then group by e using f@, or @then group using f@.
 -- Only attempted when the 'TransformListComp' extension is enabled.
 compTransformStmtParser :: TokParser CompStmt
-compTransformStmtParser = MP.try $ withSpanAnn (CompAnn . mkSpanAnnotation) $ do
+compTransformStmtParser = MP.try $ withSpanAnn CompAnn $ do
   enabled <- isExtensionEnabled TransformListComp
   guard enabled
   expectedTok TkKeywordThen
@@ -1229,7 +1229,7 @@ compTransformLexpParser =
     <|> compTransformAppExprParser
 
 compTransformLambdaExprParser :: TokParser Expr
-compTransformLambdaExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+compTransformLambdaExprParser = withSpanAnn EAnn $ do
   expectedTok TkReservedBackslash
   lambdaCaseParser <|> lambdaCasesParser <|> lambdaPatsParser
   where
@@ -1255,7 +1255,7 @@ compTransformCaseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     CaseAlt
-      { caseAltAnns = [mkSpanAnnotation span'],
+      { caseAltAnns = [span'],
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -1266,7 +1266,7 @@ compTransformLambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltAnns = [mkSpanAnnotation span'],
+      { lambdaCaseAltAnns = [span'],
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }
@@ -1275,7 +1275,7 @@ compTransformAppExprParser :: TokParser Expr
 compTransformAppExprParser = appExprParserWith compTransformAtomOrRecordExprParser
 
 compTransformNegateExprParser :: TokParser Expr
-compTransformNegateExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+compTransformNegateExprParser = withSpanAnn EAnn $ do
   _ <- minusTokenValueParser
   ENegate <$> compTransformNegateOperandParser
 
@@ -1294,18 +1294,18 @@ compTransformAtomOrRecordExprParser = do
 
 compGenOrGuardParser :: TokParser CompStmt
 compGenOrGuardParser =
-  withSpanAnn (CompAnn . mkSpanAnnotation) $
+  withSpanAnn CompAnn $
     exprOrPatternBindParser exprParser (region "while parsing '<-' generator" exprParser) CompGen CompGuard
 
 compLetStmtParser :: TokParser CompStmt
-compLetStmtParser = withSpanAnn (CompAnn . mkSpanAnnotation) $ do
+compLetStmtParser = withSpanAnn CompAnn $ do
   CompLetDecls <$> parseLetDeclsStmtParser
 
 -- | Report core:
 --
 -- > lexp -> '\\' apat_1 ... apat_n '->' exp
 lambdaExprParser :: TokParser Expr
-lambdaExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+lambdaExprParser = withSpanAnn EAnn $ do
   expectedTok TkReservedBackslash
   lambdaCaseParser <|> lambdaCasesParser <|> lambdaPatsParser
   where
@@ -1332,7 +1332,7 @@ lambdaExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
 --
 -- > lexp -> 'let' decls 'in' exp
 letExprParser :: TokParser Expr
-letExprParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+letExprParser = withSpanAnn EAnn $ do
   decls <- parseLetDeclsParser
   expectedTok TkKeywordIn
   ELetDecls decls <$> exprParser
@@ -1358,7 +1358,7 @@ localDeclsParser = do
 
 localTypeSigDeclsParser :: TokParser Decl
 localTypeSigDeclsParser =
-  withSpanAnn (DeclAnn . mkSpanAnnotation) $
+  withSpanAnn DeclAnn $
     typedBindingOrSignatureParser
       typeParser
       DeclTypeSig
@@ -1370,7 +1370,7 @@ localTypeSigDeclsParser =
       "local typed bindings with '=' or guards require exactly one binder"
 
 localFunctionDeclParser :: TokParser Decl
-localFunctionDeclParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
+localFunctionDeclParser = withSpanAnn DeclAnn $ do
   -- Only the head can require a retry as a pattern binding. A failed body
   -- must not cause the same nested declarations to be parsed again.
   (headForm, name, pats) <- MP.try $ do
@@ -1380,7 +1380,7 @@ localFunctionDeclParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
   functionBindDecl headForm name pats <$> equationRhsParser
 
 localPatternDeclParser :: TokParser Decl
-localPatternDeclParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
+localPatternDeclParser = withSpanAnn DeclAnn $ do
   linearEnabled <- isExtensionEnabled LinearTypes
   multTag <-
     if linearEnabled
@@ -1398,7 +1398,7 @@ localMultiplicityTagParser = do
     _ -> ExplicitMultiplicityTag <$> typeAtomParser
 
 implicitParamDeclParser :: TokParser Decl
-implicitParamDeclParser = withSpanAnn (DeclAnn . mkSpanAnnotation) $ do
+implicitParamDeclParser = withSpanAnn DeclAnn $ do
   name <- implicitParamNameParser
   expectedTok TkReservedEquals
   rhsExpr <- exprParser
@@ -1409,7 +1409,7 @@ varExprParser :: TokParser Expr
 varExprParser =
   tokenSatisfy "identifier" $ \tok ->
     case identifierName tok of
-      Just name -> Just (EAnn (mkSpanAnnotation (lexTokenSpan tok)) (EVar name))
+      Just name -> Just (EAnn (lexTokenSpan tok) (EVar name))
       Nothing -> Nothing
 
 implicitParamExprParser :: TokParser Expr
@@ -1419,7 +1419,7 @@ implicitParamExprParser =
       TkImplicitParam name ->
         Just $
           EAnn
-            (mkSpanAnnotation (lexTokenSpan tok))
+            (lexTokenSpan tok)
             (EImplicitParam name)
       _ -> Nothing
 
@@ -1430,7 +1430,7 @@ wildcardExprParser =
       TkKeywordUnderscore ->
         Just $
           EAnn
-            (mkSpanAnnotation (lexTokenSpan tok))
+            (lexTokenSpan tok)
             (EVar (mkNameAt tok Nothing NameVarId "_"))
       _ -> Nothing
 
@@ -1444,27 +1444,27 @@ thQuoteExprParser =
     <|> thPatQuoteParser
 
 thExpQuoteParser :: TokParser Expr
-thExpQuoteParser = thQuoteParser (EAnn . mkSpanAnnotation) TkTHExpQuoteOpen TkTHExpQuoteClose exprParser ETHExpQuote
+thExpQuoteParser = thQuoteParser EAnn TkTHExpQuoteOpen TkTHExpQuoteClose exprParser ETHExpQuote
 
 thTypedQuoteParser :: TokParser Expr
-thTypedQuoteParser = thQuoteParser (EAnn . mkSpanAnnotation) TkTHTypedQuoteOpen TkTHTypedQuoteClose exprParser ETHTypedQuote
+thTypedQuoteParser = thQuoteParser EAnn TkTHTypedQuoteOpen TkTHTypedQuoteClose exprParser ETHTypedQuote
 
 thDeclQuoteParser :: TokParser Expr
-thDeclQuoteParser = thQuoteParser (EAnn . mkSpanAnnotation) TkTHDeclQuoteOpen TkTHExpQuoteClose (bracedSemiSep declParser <|> plainSemiSep declParser) ETHDeclQuote
+thDeclQuoteParser = thQuoteParser EAnn TkTHDeclQuoteOpen TkTHExpQuoteClose (bracedSemiSep declParser <|> plainSemiSep declParser) ETHDeclQuote
 
 thTypeQuoteParser :: TokParser Expr
-thTypeQuoteParser = thQuoteParser (EAnn . mkSpanAnnotation) TkTHTypeQuoteOpen TkTHExpQuoteClose typeParser ETHTypeQuote
+thTypeQuoteParser = thQuoteParser EAnn TkTHTypeQuoteOpen TkTHExpQuoteClose typeParser ETHTypeQuote
 
 thPatQuoteParser :: TokParser Expr
-thPatQuoteParser = thQuoteParser (EAnn . mkSpanAnnotation) TkTHPatQuoteOpen TkTHExpQuoteClose nPlusKOrPatParser ETHPatQuote
+thPatQuoteParser = thQuoteParser EAnn TkTHPatQuoteOpen TkTHExpQuoteClose nPlusKOrPatParser ETHPatQuote
 
 thUntypedSpliceParser :: TokParser Expr
-thUntypedSpliceParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+thUntypedSpliceParser = withSpanAnn EAnn $ do
   expectedTok TkTHSplice
   ETHSplice <$> compactSpliceBodyParser
 
 thTypedSpliceParser :: TokParser Expr
-thTypedSpliceParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+thTypedSpliceParser = withSpanAnn EAnn $ do
   expectedTok TkTHTypedSplice
   ETHTypedSplice <$> compactSpliceBodyParser
 
@@ -1488,7 +1488,7 @@ thNameQuoteExprParser :: TokParser Expr
 thNameQuoteExprParser = thValueNameQuoteParser <|> thTypeNameQuoteParser
 
 thValueNameQuoteParser :: TokParser Expr
-thValueNameQuoteParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+thValueNameQuoteParser = withSpanAnn EAnn $ do
   expectedTok TkTHQuoteTick
   body <- atomExprParser
   guard (isTHValueNameQuoteBody body)
@@ -1506,7 +1506,7 @@ isTHValueNameQuoteBody expr =
     isTupleConstructorSlot Just {} = False
 
 thTypeNameQuoteParser :: TokParser Expr
-thTypeNameQuoteParser = withSpanAnn (EAnn . mkSpanAnnotation) $ do
+thTypeNameQuoteParser = withSpanAnn EAnn $ do
   expectedTok TkTHTypeQuoteTick
   body <- typeAtomParser
   guard (isTHTypeNameQuoteBody body)
@@ -1525,5 +1525,5 @@ quasiQuoteExprParser :: TokParser Expr
 quasiQuoteExprParser =
   tokenSatisfy "quasi quote" $ \tok ->
     case lexTokenKind tok of
-      TkQuasiQuote quoter body -> Just (EAnn (mkSpanAnnotation (lexTokenSpan tok)) (EQuasiQuote quoter body))
+      TkQuasiQuote quoter body -> Just (EAnn (lexTokenSpan tok) (EQuasiQuote quoter body))
       _ -> Nothing

@@ -37,7 +37,7 @@ moduleHeaderParser = withSpan $ do
   expectedTok TkKeywordWhere
   pure $ \span' ->
     ModuleHead
-      { moduleHeadAnns = [mkSpanAnnotation span'],
+      { moduleHeadAnns = [span'],
         moduleHeadName = name,
         moduleHeadWarningPragma = mWarning,
         moduleHeadExports = exports
@@ -54,7 +54,7 @@ exportSpecListParser :: TokParser [ExportSpec]
 exportSpecListParser = parens $ exportSpecParser `sepEndByDiscard` expectedTok TkSpecialComma
 
 exportSpecParser :: TokParser ExportSpec
-exportSpecParser = withSpanAnn (ExportAnn . mkSpanAnnotation) $ do
+exportSpecParser = withSpanAnn ExportAnn $ do
   mWarning <- MP.optional warningPragmaParser
   exportModuleParser mWarning <|> exportNameParser mWarning
 
@@ -172,7 +172,7 @@ importDeclParser = withSpan $ do
   let isQualified = preQualified || isJust postQualified
   pure $ \span' ->
     ImportDecl
-      { importDeclAnns = [mkSpanAnnotation span'],
+      { importDeclAnns = [span'],
         importDeclLevel = importedLevel,
         importDeclPackage = importedPackage,
         importDeclSourcePragma = importedSource,
@@ -199,13 +199,13 @@ importSpecParser = withSpan $ do
   items <- parens $ importItemParser `sepEndByDiscard` expectedTok TkSpecialComma
   pure $ \span' ->
     ImportSpec
-      { importSpecAnns = [mkSpanAnnotation span'],
+      { importSpecAnns = [span'],
         importSpecHiding = isHiding,
         importSpecItems = items
       }
 
 importItemParser :: TokParser ImportItem
-importItemParser = withSpanAnn (ImportAnn . mkSpanAnnotation) $ do
+importItemParser = withSpanAnn ImportAnn $ do
   namespace <- MP.optional exportImportNamespaceParser
   itemName <- identifierUnqualifiedNameParser <|> parens importOperatorParser
   -- When there's no explicit namespace, we still need to try parsing members
