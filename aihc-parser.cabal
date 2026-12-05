@@ -129,14 +129,14 @@ test-suite spec
   main-is: Spec.hs
   other-modules:
     Aihc.Parser
+    Aihc.Parser.Instances.Data
+    Aihc.Parser.Instances.Generic
+    Aihc.Parser.Instances.NFData
     Aihc.Parser.Internal.CheckPattern
     Aihc.Parser.Internal.Cmd
     Aihc.Parser.Internal.Common
     Aihc.Parser.Internal.Decl
     Aihc.Parser.Internal.Errors
-    Aihc.Parser.Instances.Data
-    Aihc.Parser.Instances.Generic
-    Aihc.Parser.Instances.NFData
     Aihc.Parser.Internal.Expr
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
