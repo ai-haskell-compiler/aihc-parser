@@ -9,6 +9,7 @@ import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatPa
 import Aihc.Parser.Parens (addPatternParens)
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
+import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Pattern ()
@@ -25,13 +26,13 @@ patternConfig =
 prop_patternPrettyRoundTrip :: Pattern -> Property
 prop_patternPrettyRoundTrip pat =
   let source = renderStrict (layoutPretty defaultLayoutOptions (pretty pat))
-      expected = stripAnnotations (addPatternParens pat)
+      expected = stripSourceSpans (addPatternParens pat)
    in checkCoverage $
-        assertCtorCoverage ["PAnn", "PTypeBinder", "PTypeSyntax"] pat $
+        assertCtorCoverage ["PSourceSpan", "PTypeBinder", "PTypeSyntax"] pat $
           counterexample (T.unpack source) $
             case parsePattern patternConfig source of
               ParseErr err ->
                 counterexample (formatParseErrors (parserSourceName patternConfig) (Just source) err) False
               ParseOk parsed ->
-                let actual = stripAnnotations parsed
+                let actual = stripSourceSpans parsed
                  in counterexample ("expected: " <> show expected <> "\nactual: " <> show actual) (expected == actual)

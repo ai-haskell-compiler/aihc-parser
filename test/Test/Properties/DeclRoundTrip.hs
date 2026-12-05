@@ -11,6 +11,7 @@ import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
+import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Utils (requiredExtensions)
@@ -27,18 +28,18 @@ prop_declPrettyRoundTrip :: Decl -> Property
 prop_declPrettyRoundTrip decl =
   let parenthesized = addDeclParens decl
       source = renderStrict (layoutPretty defaultLayoutOptions (pretty parenthesized))
-      expected = stripAnnotations parenthesized
+      expected = stripSourceSpans parenthesized
       addValueDeclCoverage prop =
         case decl of
           DeclValue valueDecl -> assertCtorCoverage [] valueDecl prop
           _ -> prop
    in checkCoverage $
         addValueDeclCoverage $
-          assertCtorCoverage ["DeclAnn"] decl $
+          assertCtorCoverage ["DeclSourceSpan"] decl $
             counterexample (T.unpack source) $
               case parseDecl declConfig source of
                 ParseErr err ->
                   counterexample (formatParseErrors (parserSourceName declConfig) (Just source) err) False
                 ParseOk parsed ->
-                  let actual = stripAnnotations parsed
+                  let actual = stripSourceSpans parsed
                    in counterexample ("expected:\n" <> show (shorthand expected) <> "\nactual:\n" <> show (shorthand actual)) (expected == actual)

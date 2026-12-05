@@ -18,12 +18,12 @@ import Control.Exception (ErrorCall, evaluate, try)
 import CppSupport (preprocessForParserWithoutIncludesIfEnabled)
 import Data.Char (ord)
 import Data.Data (Data, dataTypeConstrs, dataTypeOf, gmapQl, isAlgType, showConstr, toConstr)
-import Data.Maybe (isNothing, mapMaybe)
+import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Numeric (showHex, showOct)
-import ParserValidation (formatDiff, stripParens, validateParser)
+import ParserValidation (formatDiff, stripParens, stripSourceSpans, validateParser)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.ErrorMessages.Suite (errorMessageTests)
@@ -109,11 +109,11 @@ assertParsedStrippedExprShapeRoundTrip :: ParserConfig -> Text -> Assertion
 assertParsedStrippedExprShapeRoundTrip config source =
   case parseExpr config source of
     ParseOk expr ->
-      let stripped = stripParens (stripAnnotations expr)
+      let stripped = stripParens (stripSourceSpans expr)
           rendered = renderPretty stripped
        in case parseExpr config rendered of
             ParseOk reparsed -> do
-              assertEqualShorthand (T.unpack rendered) (stripAnnotations stripped) (stripAnnotations (stripParens reparsed))
+              assertEqualShorthand (T.unpack rendered) (stripSourceSpans stripped) (stripSourceSpans (stripParens reparsed))
             ParseErr bundle ->
               assertFailure ("expected pretty-printed expression to reparse, got:\n" <> formatParseErrors "<test>" Nothing bundle)
     ParseErr bundle ->
@@ -127,7 +127,7 @@ assertParsedStrippedPatternShapeRoundTrip config source =
           rendered = renderPretty stripped
        in case parsePattern config rendered of
             ParseOk reparsed ->
-              assertEqual "reparsed pattern" (stripAnnotations stripped) (stripAnnotations (stripParens reparsed))
+              assertEqual "reparsed pattern" (stripSourceSpans stripped) (stripSourceSpans (stripParens reparsed))
             ParseErr bundle ->
               assertFailure ("expected pretty-printed pattern to reparse:\n" <> T.unpack rendered <> "\ngot:\n" <> formatParseErrors "<test>" Nothing bundle)
     ParseErr bundle ->
@@ -141,7 +141,7 @@ assertParsedStrippedDeclShapeRoundTrip config source =
           rendered = renderPretty stripped
        in case parseDecl config rendered of
             ParseOk reparsed ->
-              assertEqual "reparsed declaration" (stripAnnotations stripped) (stripAnnotations (stripParens reparsed))
+              assertEqual "reparsed declaration" (stripSourceSpans stripped) (stripSourceSpans (stripParens reparsed))
             ParseErr bundle ->
               assertFailure ("expected pretty-printed declaration to reparse, got:\n" <> formatParseErrors "<test>" Nothing bundle)
     ParseErr bundle ->
@@ -151,11 +151,11 @@ assertParsedStrippedModuleShapeRoundTrip :: ParserConfig -> Text -> Assertion
 assertParsedStrippedModuleShapeRoundTrip config source =
   case parseModule config source of
     ([], modu) ->
-      let stripped = stripParens (stripAnnotations modu)
+      let stripped = stripParens (stripSourceSpans modu)
           rendered = renderPretty stripped
        in case parseModule config rendered of
             ([], reparsed) ->
-              assertEqualShorthand (T.unpack rendered) stripped (stripAnnotations (stripParens reparsed))
+              assertEqualShorthand (T.unpack rendered) stripped (stripSourceSpans (stripParens reparsed))
             (errs, _) ->
               assertFailure ("expected pretty-printed module to reparse, got:\n" <> formatParseErrors "<test>" (Just rendered) errs)
     (errs, _) ->
@@ -174,7 +174,7 @@ assertExprRenderingRoundTrip :: ParserConfig -> Expr -> Text -> Assertion
 assertExprRenderingRoundTrip config expr rendered =
   case parseExpr config rendered of
     ParseOk reparsed ->
-      assertEqual "reparsed expression" (stripAnnotations (addExprParens expr)) (stripAnnotations reparsed)
+      assertEqual "reparsed expression" (stripSourceSpans (addExprParens expr)) (stripSourceSpans reparsed)
     ParseErr bundle ->
       assertFailure ("expected pretty-printed expression to reparse, got:\n" <> formatParseErrors "<test>" Nothing bundle)
 
@@ -280,6 +280,7 @@ buildTests = do
             testCase "parse errors without a token are located at the parser offset" test_parseErrorOffsetSpan,
             testCase "shrunk class default pattern binds make progress" test_shrunkClassDefaultPatternBindMakesProgress,
             testCase "parsed binders carry source spans" test_parsedBindersCarrySourceSpans,
+            testCase "function binding matches carry the equation span" test_functionMatchesCarryEquationSpan,
             testCase "every top-level declaration carries a source span" test_everyTopLevelDeclarationCarriesSourceSpan,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
@@ -620,6 +621,36 @@ test_hashLineDirectivePreservesLayout =
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         assertEqual "expected two declarations" 2 (length (moduleDecls modu))
 
+test_functionMatchesCarryEquationSpan :: Assertion
+test_functionMatchesCarryEquationSpan =
+  let source =
+        T.unlines
+          [ "f x = x",
+            "g = let h y = y in h",
+            "instance C T where m z = z"
+          ]
+      (errs, modu) = parseModule defaultConfig source
+      assertMatchSpan label equationSpan matches =
+        case matches of
+          [Match {matchSourceSpan}] -> do
+            assertBool (label <> ": expected a source span, got noSourceSpan") (matchSourceSpan /= noSourceSpan)
+            assertEqual (label <> ": match span") equationSpan matchSourceSpan
+          other -> assertFailure (label <> ": expected one match, got: " <> show other)
+   in do
+        assertBool ("expected no parse errors, got: " <> show errs) (null errs)
+        case moduleDecls modu of
+          [ DeclSourceSpan topSpan (DeclValue (FunctionBind _ topMatches)),
+            DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ letExpr _))),
+            DeclSourceSpan _ (DeclInstance InstanceDecl {instanceDeclItems = [InstanceItemSourceSpan itemSpan (InstanceItemBind (FunctionBind _ itemMatches))]})
+            ] -> do
+              assertMatchSpan "top-level function" topSpan topMatches
+              assertMatchSpan "instance method" itemSpan itemMatches
+              case peelExprSourceSpan letExpr of
+                ELetDecls [DeclSourceSpan localSpan (DeclValue (FunctionBind _ localMatches))] _ ->
+                  assertMatchSpan "local function" localSpan localMatches
+                other -> assertFailure ("expected a let expression with one function, got: " <> show other)
+          other -> assertFailure ("unexpected declarations: " <> show other)
+
 test_parsedBindersCarrySourceSpans :: Assertion
 test_parsedBindersCarrySourceSpans =
   let source =
@@ -633,15 +664,15 @@ test_parsedBindersCarrySourceSpans =
    in do
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         case moduleDecls modu of
-          [ DeclAnn _ (DeclData dataDecl),
-            DeclAnn _ (DeclValue (FunctionBind valueName _)),
-            DeclAnn _ (DeclValue (FunctionBind operatorName _)),
-            DeclAnn _ (DeclForeign foreignDecl)
+          [ DeclSourceSpan _ (DeclData dataDecl),
+            DeclSourceSpan _ (DeclValue (FunctionBind valueName _)),
+            DeclSourceSpan _ (DeclValue (FunctionBind operatorName _)),
+            DeclSourceSpan _ (DeclForeign foreignDecl)
             ] -> do
               assertUnqualifiedNameSpan "type constructor" "<input>" 1 6 1 7 5 6 (binderHeadName (dataDeclHead dataDecl))
               case dataDeclConstructors dataDecl of
-                [ DataConAnn _ (RecordCon _ _ recordCon [FieldDecl {fieldNames = [fieldName]}]),
-                  DataConAnn _ (InfixCon _ _ _ infixCon _)
+                [ DataConSourceSpan _ (RecordCon _ _ recordCon [FieldDecl {fieldNames = [fieldName]}]),
+                  DataConSourceSpan _ (InfixCon _ _ _ infixCon _)
                   ] -> do
                     assertUnqualifiedNameSpan "record constructor" "<input>" 1 12 1 15 11 14 recordCon
                     assertUnqualifiedNameSpan "record field" "<input>" 1 18 1 23 17 22 fieldName
@@ -652,7 +683,7 @@ test_parsedBindersCarrySourceSpans =
               assertUnqualifiedNameSpan "foreign binder" "<input>" 4 28 4 33 87 92 (foreignName foreignDecl)
           other -> assertFailure ("expected data, value, operator, and foreign declarations, got: " <> show other)
 
--- | Every top-level declaration form must be wrapped in 'DeclAnn' with a real
+-- | Every top-level declaration form must be wrapped in 'DeclSourceSpan' with a real
 -- source span, so that consumers (e.g. haddock comment attachment) can locate
 -- declarations by position. Regression test for 'DeclPatSynSig', 'DeclDefault'
 -- and 'DeclSplice', which used to be returned unwrapped.
@@ -690,9 +721,9 @@ test_everyTopLevelDeclarationCarriesSourceSpan =
             "pattern Q x = MkT x",
             "$(pure [])"
           ]
-      -- 'DeclAnn' is the wrapper itself and 'DeclImplicitParam' only occurs in
+      -- 'DeclSourceSpan' is the wrapper itself and 'DeclImplicitParam' only occurs in
       -- local binding groups, so neither can appear at the top level.
-      nonTopLevelConstrs = Set.fromList ["DeclAnn", "DeclImplicitParam"]
+      nonTopLevelConstrs = Set.fromList ["DeclSourceSpan", "DeclImplicitParam"]
       allConstrs =
         Set.fromList (map showConstr (dataTypeConstrs (dataTypeOf (undefined :: Decl))))
           `Set.difference` nonTopLevelConstrs
@@ -700,12 +731,12 @@ test_everyTopLevelDeclarationCarriesSourceSpan =
    in do
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         let lacksSpan decl = case decl of
-              DeclAnn ann _ -> isNothing (fromAnnotation ann :: Maybe SourceSpan)
+              DeclSourceSpan _ _ -> False
               _ -> True
             unannotated =
               [showConstr (toConstr decl) | decl <- moduleDecls modu, lacksSpan decl]
-        assertEqual "declarations without a DeclAnn source span" [] unannotated
-        let covered = Set.fromList (map (showConstr . toConstr . peelDeclAnn) (moduleDecls modu))
+        assertEqual "declarations without a DeclSourceSpan source span" [] unannotated
+        let covered = Set.fromList (map (showConstr . toConstr . peelDeclSourceSpan) (moduleDecls modu))
         assertEqual
           "declaration forms not exercised by this fixture"
           Set.empty
@@ -792,9 +823,10 @@ assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine
 
 assertUnqualifiedNameSpan :: String -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
 assertUnqualifiedNameSpan label expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
-  case mapMaybe (fromAnnotation :: Annotation -> Maybe SourceSpan) (unqualifiedNameAnns name) of
-    span' : _ -> assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
-    [] -> assertFailure ("expected SourceSpan annotation for " <> label <> ", got none")
+  let span' = unqualifiedNameSourceSpan name
+   in do
+        assertBool ("expected SourceSpan for " <> label <> ", got noSourceSpan") (span' /= noSourceSpan)
+        assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
 
 assertReadRoundTrip :: (Eq a, Read a, Show a) => String -> [a] -> Assertion
 assertReadRoundTrip label =
@@ -928,7 +960,7 @@ test_shrunkStandaloneKindSignaturesShrinkBinderKinds =
               { forallTelescopeVisibility = ForallInvisible,
                 forallTelescopeBinders =
                   [ TyVarBinder
-                      []
+                      noSourceSpan
                       "a"
                       (Just (TVar (mkUnqualifiedName NameVarId "\985\5115####")))
                       TyVarBSpecified
@@ -954,11 +986,11 @@ test_shrunkModuleHeaderWithoutWarningMakesProgress =
   where
     modu =
       Module
-        { moduleAnns = [],
+        { moduleSourceSpan = noSourceSpan,
           moduleHead =
             Just
               ModuleHead
-                { moduleHeadAnns = [],
+                { moduleHeadSourceSpan = noSourceSpan,
                   moduleHeadName = "A",
                   moduleHeadWarningPragma = Nothing,
                   moduleHeadExports = Nothing
@@ -984,7 +1016,7 @@ test_shrunkClassDefaultPatternBindMakesProgress =
                   ( PatternBind
                       NoMultiplicityTag
                       (PVar (mkUnqualifiedName NameVarId "x"))
-                      (UnguardedRhs [] (EList []) Nothing)
+                      (UnguardedRhs noSourceSpan (EList []) Nothing)
                   )
               ]
           }
@@ -996,7 +1028,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
   where
     modu =
       Module
-        { moduleAnns = [],
+        { moduleSourceSpan = noSourceSpan,
           moduleHead = Nothing,
           moduleLanguagePragmas = [],
           moduleImports = [],
@@ -1005,7 +1037,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
                 ( PatternBind
                     NoMultiplicityTag
                     (PVar (mkUnqualifiedName NameVarId "a"))
-                    (UnguardedRhs [] (EProc PWildcard command) Nothing)
+                    (UnguardedRhs noSourceSpan (EProc PWildcard command) Nothing)
                 )
             ]
         }
@@ -1018,7 +1050,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
                 ( PatternBind
                     NoMultiplicityTag
                     (PVar (mkUnqualifiedName NameVarId "x"))
-                    (UnguardedRhs [] (ETuple Unboxed []) Nothing)
+                    (UnguardedRhs noSourceSpan (ETuple Unboxed []) Nothing)
                 )
             ]
             (EInt 846 TIntHash "846#")
@@ -1034,7 +1066,7 @@ test_shrunkWildcardPatternBindsDoNotCycle =
         ( PatternBind
             NoMultiplicityTag
             PWildcard
-            (UnguardedRhs [] (EList []) Nothing)
+            (UnguardedRhs noSourceSpan (EList []) Nothing)
         )
 
 test_shrunkInfixExprLeftOperandsDoNotCycle :: Assertion
@@ -1074,7 +1106,7 @@ test_shrunkLetExpressionsDoNotCycleThroughSimpleLets =
             ( PatternBind
                 NoMultiplicityTag
                 (PVar (mkUnqualifiedName NameVarId "a"))
-                (UnguardedRhs [] (ETuple Boxed []) Nothing)
+                (UnguardedRhs noSourceSpan (ETuple Boxed []) Nothing)
             )
         ]
         (EList [])
@@ -1090,7 +1122,7 @@ test_shrunkWildcardLetExpressionsDoNotCycleThroughSimpleLets =
             ( PatternBind
                 NoMultiplicityTag
                 PWildcard
-                (UnguardedRhs [] (EList []) Nothing)
+                (UnguardedRhs noSourceSpan (EList []) Nothing)
             )
         ]
         (EList [])
@@ -1166,8 +1198,8 @@ test_magicHashExportParses =
    in case errs of
         [] ->
           case moduleHead modu of
-            Just ModuleHead {moduleHeadExports = Just [ExportAnn _ (ExportVar _ _ name)]}
-              | stripAnnotations name == qualifyName Nothing (mkUnqualifiedName NameVarId "f##") -> pure ()
+            Just ModuleHead {moduleHeadExports = Just [ExportSourceSpan _ (ExportVar _ _ name)]}
+              | stripSourceSpans name == qualifyName Nothing (mkUnqualifiedName NameVarId "f##") -> pure ()
             other -> assertFailure ("expected export of f##, got: " <> show other)
         _ -> assertFailure ("expected parse success for MagicHash export, got: " <> formatParseErrors "<quickcheck>" (Just source) errs)
 
@@ -1396,9 +1428,9 @@ test_bundledExportWildcardPosition = do
    in do
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         assertBool ("expected reparsed pretty output to succeed, got: " <> show reparseErrs) (null reparseErrs)
-        case moduleExports (stripAnnotations modu) of
+        case moduleExports (stripSourceSpans modu) of
           Just [ExportWithAll _ Nothing "T" 0 [IEBundledMember Nothing "P", IEBundledMember (Just IEBundledNamespaceData) "Q"]] ->
-            case moduleExports (stripAnnotations reparsed) of
+            case moduleExports (stripSourceSpans reparsed) of
               Just [ExportWithAll _ Nothing "T" 0 [IEBundledMember Nothing "P", IEBundledMember (Just IEBundledNamespaceData) "Q"]] ->
                 pure ()
               other ->
@@ -1681,7 +1713,7 @@ test_parenOperatorExprRejectsReservedOperators =
             ( "expected parse failure for "
                 <> T.unpack source
                 <> ", got: "
-                <> show (shorthand (stripAnnotations expr))
+                <> show (shorthand (stripSourceSpans expr))
             )
 
 test_prettyTypeAppAfterLayoutEndingFunction :: Assertion
@@ -1771,7 +1803,7 @@ test_commandLambdaRhsBeforeFollowingInfixParens = do
           ( PatternBind
               NoMultiplicityTag
               PWildcard
-              (UnguardedRhs [] (EProc PWildcard command) Nothing)
+              (UnguardedRhs noSourceSpan (EProc PWildcard command) Nothing)
           )
       rendered = renderPretty decl
   case validateParser "<test>" GHC2024Edition (map EnableExtension requiredExtensions) rendered of
@@ -1790,13 +1822,13 @@ test_compactExplicitTypeNamespaceTHSplicesReject = do
   let config = defaultConfig {parserExtensions = [ExplicitNamespaces, TemplateHaskell, UnboxedSums, ViewPatterns]}
   case parseExpr config "$type _" of
     ParseErr {} -> pure ()
-    ParseOk expr -> assertFailure ("expected compact type splice expression to fail, got: " <> show (shorthand (stripAnnotations expr)))
+    ParseOk expr -> assertFailure ("expected compact type splice expression to fail, got: " <> show (shorthand (stripSourceSpans expr)))
   case parsePattern config "$type _" of
     ParseErr {} -> pure ()
-    ParseOk pat -> assertFailure ("expected compact type splice pattern to fail, got: " <> show (shorthand (stripAnnotations pat)))
+    ParseOk pat -> assertFailure ("expected compact type splice pattern to fail, got: " <> show (shorthand (stripSourceSpans pat)))
   case parsePattern config "(# | $type _ {} -> _ #)" of
     ParseErr {} -> pure ()
-    ParseOk pat -> assertFailure ("expected compact type splice view pattern to fail, got: " <> show (shorthand (stripAnnotations pat)))
+    ParseOk pat -> assertFailure ("expected compact type splice view pattern to fail, got: " <> show (shorthand (stripSourceSpans pat)))
   assertParsedStrippedExprShapeRoundTrip config "$(type _)"
   assertParsedStrippedPatternShapeRoundTrip config "(# | $(type _) {} -> _ #)"
 
@@ -2077,14 +2109,14 @@ test_signatureTypeParserRejectsBareKindSignature = do
   case parseSignatureType config "_ :: _" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
 
 test_signatureTypeParserParsesParenthesizedKindSignature :: Assertion
 test_signatureTypeParserParsesParenthesizedKindSignature = do
   let config = defaultConfig {parserExtensions = requiredExtensions}
   case parseSignatureType config "(_ :: _)" of
     ParseOk ty ->
-      assertEqual "parenthesized kind signature" (TParen (TKindSig TWildcard TWildcard)) (stripAnnotations ty)
+      assertEqual "parenthesized kind signature" (TParen (TKindSig TWildcard TWildcard)) (stripSourceSpans ty)
     ParseErr bundle ->
       assertFailure ("expected parse success for parenthesized kind signature\n" <> formatParseErrors "<test>" Nothing bundle)
 
@@ -2093,7 +2125,7 @@ test_signatureTypeParserParsesDelimitedKindSignature = do
   let config = defaultConfig {parserExtensions = requiredExtensions}
   case parseSignatureType config "[_ :: _]" of
     ParseOk ty ->
-      assertEqual "delimited kind signature" (TList Unpromoted [TKindSig TWildcard TWildcard]) (stripAnnotations ty)
+      assertEqual "delimited kind signature" (TList Unpromoted [TKindSig TWildcard TWildcard]) (stripSourceSpans ty)
     ParseErr bundle ->
       assertFailure ("expected parse success for delimited kind signature\n" <> formatParseErrors "<test>" Nothing bundle)
 
@@ -2103,7 +2135,7 @@ test_typeParserRejectsNestedBareDelimitedKindSignature = do
   case parseType config "[_ :: _ :: _]" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
 
 test_signatureTypeParserRejectsAppArgBareKindSignature :: Assertion
 test_signatureTypeParserRejectsAppArgBareKindSignature = do
@@ -2111,14 +2143,14 @@ test_signatureTypeParserRejectsAppArgBareKindSignature = do
   case parseSignatureType config "_ _ :: _" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
 
 test_signatureTypeParserParsesAppArgParenthesizedKindSignature :: Assertion
 test_signatureTypeParserParsesAppArgParenthesizedKindSignature = do
   let config = defaultConfig {parserExtensions = requiredExtensions}
   case parseSignatureType config "_ (_ :: _)" of
     ParseOk ty ->
-      assertEqual "parenthesized app argument kind signature" (TApp TWildcard (TParen (TKindSig TWildcard TWildcard))) (stripAnnotations ty)
+      assertEqual "parenthesized app argument kind signature" (TApp TWildcard (TParen (TKindSig TWildcard TWildcard))) (stripSourceSpans ty)
     ParseErr bundle ->
       assertFailure ("expected parse success for parenthesized app argument kind signature\n" <> formatParseErrors "<test>" Nothing bundle)
 
@@ -2128,7 +2160,7 @@ test_signatureTypeParserRejectsImplicitParamBareKindSignature = do
   case parseSignatureType config "?a :: _ :: _" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
 
 test_typeParserRejectsBareImplicitParamContextAppArg :: Assertion
 test_typeParserRejectsBareImplicitParamContextAppArg = do
@@ -2136,7 +2168,7 @@ test_typeParserRejectsBareImplicitParamContextAppArg = do
   case parseType config "_ => (_, (:+) ?a :: _) => _" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
 
 test_typeParserRejectsBareContextResultKindSignatureBeforeOuterKindSignature :: Assertion
 test_typeParserRejectsBareContextResultKindSignatureBeforeOuterKindSignature = do
@@ -2144,11 +2176,11 @@ test_typeParserRejectsBareContextResultKindSignatureBeforeOuterKindSignature = d
   case parseType config "_ => _ :: _ :: _" of
     ParseErr {} -> pure ()
     ParseOk ty ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations ty)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans ty)))
   case parseDecl config "type X = _ => _ :: _ :: _" of
     ParseErr {} -> pure ()
     ParseOk decl ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations decl)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans decl)))
 
 test_typeParserParsesParenthesizedContextResultKindSignatureBeforeOuterKindSignature :: Assertion
 test_typeParserParsesParenthesizedContextResultKindSignatureBeforeOuterKindSignature = do
@@ -2168,14 +2200,14 @@ test_declParserRejectsBareKindSignature = do
   case parseDecl config "x :: _ :: _" of
     ParseErr {} -> pure ()
     ParseOk decl ->
-      assertFailure ("expected parse failure, got: " <> show (shorthand (stripAnnotations decl)))
+      assertFailure ("expected parse failure, got: " <> show (shorthand (stripSourceSpans decl)))
 
 test_typeParserParsesBareKindSignature :: Assertion
 test_typeParserParsesBareKindSignature = do
   let config = defaultConfig {parserExtensions = requiredExtensions}
   case parseType config "_ :: _" of
     ParseOk ty ->
-      assertEqual "type kind signature" (TKindSig TWildcard TWildcard) (stripAnnotations ty)
+      assertEqual "type kind signature" (TKindSig TWildcard TWildcard) (stripSourceSpans ty)
     ParseErr bundle ->
       assertFailure ("expected parse success for type kind signature\n" <> formatParseErrors "<test>" Nothing bundle)
 
@@ -2189,7 +2221,7 @@ test_standaloneKindSignatureForallBodyKindSigParens = do
                 { forallTelescopeVisibility = ForallInvisible,
                   forallTelescopeBinders =
                     [ TyVarBinder
-                        []
+                        noSourceSpan
                         "a"
                         (Just TWildcard)
                         TyVarBSpecified
@@ -2247,7 +2279,7 @@ testDoStmtsEndInExpr stmts =
 
 testIsDoExprStmt :: DoStmt Expr -> Bool
 testIsDoExprStmt stmt =
-  case peelDoStmtAnn stmt of
+  case peelDoStmtSourceSpan stmt of
     DoExpr {} -> True
     _ -> False
 
@@ -2350,10 +2382,10 @@ test_associatedDataFamilyOperatorName = do
       expectedName = mkUnqualifiedName NameConSym ":*:"
   case parseModule defaultConfig source of
     ([], modu) ->
-      case map peelDeclAnn (moduleDecls modu) of
-        [ DeclClass ClassDecl {classDeclItems = [ClassItemAnn _ (ClassItemDataFamilyDecl dataFamilyDecl)]}
+      case map peelDeclSourceSpan (moduleDecls modu) of
+        [ DeclClass ClassDecl {classDeclItems = [ClassItemSourceSpan _ (ClassItemDataFamilyDecl dataFamilyDecl)]}
           ]
-            | stripAnnotations (binderHeadName (dataFamilyDeclHead dataFamilyDecl)) == expectedName,
+            | stripSourceSpans (binderHeadName (dataFamilyDeclHead dataFamilyDecl)) == expectedName,
               map tyVarBinderName (binderHeadParams (dataFamilyDeclHead dataFamilyDecl)) == ["a"],
               isNothing (dataFamilyDeclKind dataFamilyDecl) ->
                 pure ()
@@ -2368,11 +2400,11 @@ test_associatedDataFamilyInfixOperatorName = do
       expectedName = mkUnqualifiedName NameConSym ":*:"
   case parseModule defaultConfig source of
     ([], modu) ->
-      case map peelDeclAnn (moduleDecls modu) of
-        [ DeclClass ClassDecl {classDeclItems = [ClassItemAnn _ (ClassItemDataFamilyDecl dataFamilyDecl)]}
+      case map peelDeclSourceSpan (moduleDecls modu) of
+        [ DeclClass ClassDecl {classDeclItems = [ClassItemSourceSpan _ (ClassItemDataFamilyDecl dataFamilyDecl)]}
           ]
             | binderHeadForm (dataFamilyDeclHead dataFamilyDecl) == TypeHeadInfix,
-              stripAnnotations (binderHeadName (dataFamilyDeclHead dataFamilyDecl)) == expectedName,
+              stripSourceSpans (binderHeadName (dataFamilyDeclHead dataFamilyDecl)) == expectedName,
               map tyVarBinderName (binderHeadParams (dataFamilyDeclHead dataFamilyDecl)) == ["a", "b"],
               isNothing (dataFamilyDeclKind dataFamilyDecl) ->
                 pure ()
@@ -2396,7 +2428,7 @@ prop_generatedClassDeclsCanIncludeAssociatedDataFamilyOperators =
       prefixMatches =
         [ decl
         | decl@(DeclClass ClassDecl {classDeclItems}) <- samples,
-          ClassItemDataFamilyDecl dataFamilyDecl <- map peelClassDeclItemAnn classDeclItems,
+          ClassItemDataFamilyDecl dataFamilyDecl <- map peelClassDeclItemSourceSpan classDeclItems,
           binderHeadForm (dataFamilyDeclHead dataFamilyDecl) == TypeHeadPrefix,
           let name = binderHeadName (dataFamilyDeclHead dataFamilyDecl),
           unqualifiedNameType name == NameConSym
@@ -2404,7 +2436,7 @@ prop_generatedClassDeclsCanIncludeAssociatedDataFamilyOperators =
       infixMatches =
         [ decl
         | decl@(DeclClass ClassDecl {classDeclItems}) <- samples,
-          ClassItemDataFamilyDecl dataFamilyDecl <- map peelClassDeclItemAnn classDeclItems,
+          ClassItemDataFamilyDecl dataFamilyDecl <- map peelClassDeclItemSourceSpan classDeclItems,
           binderHeadForm (dataFamilyDeclHead dataFamilyDecl) == TypeHeadInfix,
           let name = binderHeadName (dataFamilyDeclHead dataFamilyDecl),
           let params = binderHeadParams (dataFamilyDeclHead dataFamilyDecl),
@@ -2428,7 +2460,7 @@ prop_generatedAssociatedTypeFamiliesCanUseExplicitFamilyKeyword =
         [ tf
         | modu <- samples,
           DeclClass ClassDecl {classDeclItems} <- moduleDecls modu,
-          ClassItemTypeFamilyDecl tf <- map peelClassDeclItemAnn classDeclItems,
+          ClassItemTypeFamilyDecl tf <- map peelClassDeclItemSourceSpan classDeclItems,
           typeFamilyDeclExplicitFamilyKeyword tf
         ]
    in counterexample
@@ -2446,13 +2478,13 @@ prop_generatedClassDeclsCoverAllClassItemConstructors =
         Set.fromList
           [ showConstr (toConstr item)
           | DeclClass ClassDecl {classDeclItems} <- samples,
-            item <- map peelClassDeclItemAnn classDeclItems
+            item <- map peelClassDeclItemSourceSpan classDeclItems
           ]
       expected =
         Set.fromList
           [ ctor
           | ctor <- map showConstr (dataTypeConstrs (dataTypeOf (undefined :: ClassDeclItem))),
-            ctor /= "ClassItemAnn"
+            ctor /= "ClassItemSourceSpan"
           ]
       missing = Set.toList (expected Set.\\ seen)
    in counterexample
@@ -2486,7 +2518,7 @@ prop_generatedModulesCanIncludeEmptyBundledImports =
         Nothing -> False
     isEmptyBundledImportItem item =
       case item of
-        ImportAnn _ sub -> isEmptyBundledImportItem sub
+        ImportSourceSpan _ sub -> isEmptyBundledImportItem sub
         ImportItemWith _ _ [] -> True
         _ -> False
 
@@ -2519,14 +2551,14 @@ test_bindingPatternFallback =
       ParseErr errs -> assertFailure (formatParseErrors "<test>" (Just source) errs)
       ParseOk expected ->
         mapM_
-          (checkContext (stripAnnotations expected))
+          (checkContext (stripSourceSpans expected))
           [ "do { " <> source <> " <- xs; pure () }",
             "[() | " <> source <> " <- xs]",
             "case () of { _ | " <> source <> " <- xs -> () }"
           ]
     checkContext expected source = case parseExpr config source of
       ParseErr errs -> assertFailure (formatParseErrors "<test>" (Just source) errs)
-      ParseOk expr -> case stripAnnotations expr of
+      ParseOk expr -> case stripSourceSpans expr of
         EDo [DoBind pat _, DoExpr _] _ -> assertEqual (T.unpack source) expected pat
         EListComp _ [CompGen pat _] -> assertEqual (T.unpack source) expected pat
         ECase _ [CaseAlt _ _ (GuardedRhss _ [GuardedRhs _ [GuardPat pat _] _] Nothing)] ->

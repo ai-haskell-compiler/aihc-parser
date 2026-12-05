@@ -73,7 +73,6 @@ module Aihc.Parser.Syntax
     NameType (..),
     UnqualifiedName (..),
     InstanceHeadType,
-    Annotation,
     NewtypeDecl (..),
     OperatorName,
     PatSynArgs (..),
@@ -135,6 +134,7 @@ module Aihc.Parser.Syntax
     languageEditionExtensions,
     editionFromExtensionSettings,
     mergeSourceSpans,
+    noSourceSpan,
     mkName,
     mkUnqualifiedName,
     nameFromText,
@@ -150,41 +150,32 @@ module Aihc.Parser.Syntax
     moduleExports,
     instanceHeadName,
     instanceHeadTypes,
-    mkAnnotation,
-    mkSpanAnnotation,
-    fromAnnotation,
-    stripAnnotations,
-    peelArithSeqAnn,
-    peelClassDeclItemAnn,
-    peelCmdAnn,
-    peelCompStmtAnn,
-    peelDataConAnn,
-    peelDeclAnn,
-    peelDoStmtAnn,
-    peelExprAnn,
-    peelGuardQualifierAnn,
-    peelInstanceDeclItemAnn,
-    peelPatternAnn,
-    peelTypeAnn,
+    peelArithSeqSourceSpan,
+    peelClassDeclItemSourceSpan,
+    peelCmdSourceSpan,
+    peelCompStmtSourceSpan,
+    peelDataConSourceSpan,
+    peelDeclSourceSpan,
+    peelDoStmtSourceSpan,
+    peelExprSourceSpan,
+    peelGuardQualifierSourceSpan,
+    peelInstanceDeclItemSourceSpan,
+    peelPatternSourceSpan,
+    peelTypeSourceSpan,
     peelTypeHead,
-    literalAnnSpan,
-    peelLiteralAnn,
-    typeAnnSpan,
+    peelLiteralSourceSpan,
   )
 where
 
 import Control.DeepSeq (NFData (..))
 import Data.Bits (clearBit, countTrailingZeros, setBit, shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Char (GeneralCategory (..), generalCategory)
-import Data.Data (Constr, Data (..), DataType, Fixity (Prefix), mkConstr, mkDataType)
-import Data.Dynamic (Dynamic, Typeable, fromDynamic, toDyn)
+import Data.Data (Data (..))
 import Data.List qualified as List
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.String (IsString (..))
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Typeable (cast)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
 
@@ -746,9 +737,8 @@ applyWithImplications setting extensions =
 -- | Source location metadata for parsed syntax, such as the token range for
 -- @map@ in @map f xs@.
 --
--- A span is always concrete. Syntax without a location carries no
--- 'SourceSpan' annotation at all, so consumers read a span with
--- 'fromAnnotation' and treat its absence as the missing case.
+-- Syntax that does not come from a source file has the span
+-- 'noSourceSpan', or it has no span wrapper constructor such as 'ESourceSpan'.
 --
 -- A span is flat: the source name is a 'Text' that every span from the same
 -- file shares, and the positions are unboxed, so a span in weak head normal
@@ -843,6 +833,12 @@ instance Show SourceSpan where
       ++ " "
       ++ show sourceSpanEndCol
 
+-- | The span of syntax that does not come from a source file, for example
+-- syntax that a program makes. Its source name is empty and all of its
+-- positions are zero.
+noSourceSpan :: SourceSpan
+noSourceSpan = PackedSourceSpan T.empty 0 0 0
+
 -- | The span from the start of the first span to the end of the second.
 -- The source name comes from the first span.
 mergeSourceSpans :: SourceSpan -> SourceSpan -> SourceSpan
@@ -867,8 +863,8 @@ data Name = Name
     nameType :: NameType,
     -- | The local name (e.g., @\"map\"@, @\".+.\"@)
     nameText :: Text,
-    -- | Metadata attached to this name occurrence.
-    nameAnns :: [Annotation]
+    -- | Source span of this name occurrence.
+    nameSourceSpan :: SourceSpan
   }
   deriving (Eq, Show, Generic, NFData, Data)
 
@@ -877,7 +873,7 @@ data Name = Name
 data UnqualifiedName = UnqualifiedName
   { unqualifiedNameType :: NameType,
     unqualifiedNameText :: Text,
-    unqualifiedNameAnns :: [Annotation]
+    unqualifiedNameSourceSpan :: SourceSpan
   }
   deriving (Eq, Show, Generic, NFData, Data)
 
@@ -894,14 +890,14 @@ data NameType
   deriving (Eq, Show, Read, Generic, NFData, Enum, Bounded, Data)
 
 mkName :: Maybe Text -> NameType -> Text -> Name
-mkName qualifier ty txt = Name qualifier ty txt []
+mkName qualifier ty txt = Name qualifier ty txt noSourceSpan
 
 qualifyName :: Maybe Text -> UnqualifiedName -> Name
 qualifyName qualifier name =
-  Name qualifier (unqualifiedNameType name) (unqualifiedNameText name) (unqualifiedNameAnns name)
+  Name qualifier (unqualifiedNameType name) (unqualifiedNameText name) (unqualifiedNameSourceSpan name)
 
 mkUnqualifiedName :: NameType -> Text -> UnqualifiedName
-mkUnqualifiedName ty txt = UnqualifiedName ty txt []
+mkUnqualifiedName ty txt = UnqualifiedName ty txt noSourceSpan
 
 renderName :: Name -> Text
 renderName name =
@@ -921,7 +917,7 @@ instance IsString UnqualifiedName where
 nameFromText :: Text -> Name
 nameFromText txt =
   let (qualifier, localName) = splitQualifiedIdentifierText txt
-   in Name qualifier (inferNameType localName) localName []
+   in Name qualifier (inferNameType localName) localName noSourceSpan
   where
     splitQualifiedIdentifierText fullName =
       case T.splitOn "." fullName of
@@ -946,7 +942,7 @@ nameFromText txt =
             Nothing -> False
 
 unqualifiedNameFromText :: Text -> UnqualifiedName
-unqualifiedNameFromText txt = UnqualifiedName (inferNameType txt) txt []
+unqualifiedNameFromText txt = UnqualifiedName (inferNameType txt) txt noSourceSpan
 
 inferNameType :: Text -> NameType
 inferNameType localName
@@ -1051,7 +1047,7 @@ data Pragma = Pragma
 -- | A whole Haskell module.
 -- Example: @module M (x) where import Data.List; x = 1@.
 data Module = Module
-  { moduleAnns :: [Annotation],
+  { moduleSourceSpan :: SourceSpan,
     moduleHead :: Maybe ModuleHead,
     moduleLanguagePragmas :: [ExtensionSetting],
     moduleImports :: [ImportDecl],
@@ -1062,7 +1058,7 @@ data Module = Module
 -- | The optional @module ... where@ header.
 -- Example: @module M (x, type T) where@.
 data ModuleHead = ModuleHead
-  { moduleHeadAnns :: [Annotation],
+  { moduleHeadSourceSpan :: SourceSpan,
     moduleHeadName :: Text,
     moduleHeadWarningPragma :: Maybe Pragma,
     moduleHeadExports :: Maybe [ExportSpec]
@@ -1120,14 +1116,14 @@ data ExportSpec
     ExportWith (Maybe Pragma) (Maybe IEEntityNamespace) Name [IEBundledMember]
   | -- | @Maybe(Just, .., Nothing)@
     ExportWithAll (Maybe Pragma) (Maybe IEEntityNamespace) Name Int [IEBundledMember]
-  | -- | Metadata for the whole export item.
-    ExportAnn Annotation ExportSpec
+  | -- | Source span of the whole export item.
+    ExportSourceSpan SourceSpan ExportSpec
   deriving (Data, Eq, Show, Generic, NFData)
 
 -- | A module import declaration.
 -- Example: @import qualified Data.Map as Map hiding (lookup)@.
 data ImportDecl = ImportDecl
-  { importDeclAnns :: [Annotation],
+  { importDeclSourceSpan :: SourceSpan,
     importDeclLevel :: Maybe ImportLevel,
     importDeclPackage :: Maybe Text,
     importDeclSourcePragma :: Maybe Pragma,
@@ -1152,7 +1148,7 @@ data ImportLevel
 -- | An optional import list or hiding list.
 -- Examples: @(map, foldr)@ and @hiding (map)@.
 data ImportSpec = ImportSpec
-  { importSpecAnns :: [Annotation],
+  { importSpecSourceSpan :: SourceSpan,
     importSpecHiding :: Bool,
     importSpecItems :: [ImportItem]
   }
@@ -1170,14 +1166,14 @@ data ImportItem
     ImportItemWith (Maybe IEEntityNamespace) UnqualifiedName [IEBundledMember]
   | -- | @Maybe(Just, .., Nothing)@
     ImportItemAllWith (Maybe IEEntityNamespace) UnqualifiedName Int [IEBundledMember]
-  | -- | Metadata for the whole import item.
-    ImportAnn Annotation ImportItem
+  | -- | Source span of the whole import item.
+    ImportSourceSpan SourceSpan ImportItem
   deriving (Data, Eq, Show, Generic, NFData)
 
 -- | A top-level declaration.
 data Decl
-  = -- | Metadata for the whole declaration.
-    DeclAnn Annotation Decl
+  = -- | Source span of the whole declaration.
+    DeclSourceSpan SourceSpan Decl
   | -- | @f x = x@ or @x = 1@
     DeclValue ValueDecl
   | -- | @?x = e@ in a @let@ or @where@ group
@@ -1231,7 +1227,7 @@ data Decl
 -- | One rewrite rule of a @RULES@ pragma.
 -- Example: @"map/map" [2] forall f g xs. map f (map g xs) = map (f . g) xs@.
 data RuleDecl = RuleDecl
-  { ruleAnns :: [Annotation],
+  { ruleSourceSpan :: SourceSpan,
     -- | The name in double quotes. It only identifies the rule in reports.
     ruleName :: Text,
     -- | The phase control after the name, such as @[2]@ or @[~2]@.
@@ -1262,16 +1258,16 @@ data RuleActivation
 -- | One pattern variable of a rule, bound by @forall@.
 -- Examples: @xs@ and @(g :: forall b. (a -> b -> b) -> b -> b)@.
 data RuleBinder = RuleBinder
-  { ruleBinderAnns :: [Annotation],
+  { ruleBinderSourceSpan :: SourceSpan,
     ruleBinderName :: UnqualifiedName,
     ruleBinderType :: Maybe Type
   }
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'DeclAnn' wrappers.
-peelDeclAnn :: Decl -> Decl
-peelDeclAnn (DeclAnn _ inner) = peelDeclAnn inner
-peelDeclAnn d = d
+-- | Peel nested 'DeclSourceSpan' wrappers.
+peelDeclSourceSpan :: Decl -> Decl
+peelDeclSourceSpan (DeclSourceSpan _ inner) = peelDeclSourceSpan inner
+peelDeclSourceSpan d = d
 
 -- | Multiplicity tag on a let/where pattern binding.
 -- Corresponds to @x = e@ (no tag), @%1 x = e@ (linear), @%m x = e@ (explicit).
@@ -1295,7 +1291,7 @@ data ValueDecl
 -- | One equation of a function or pattern synonym.
 -- Examples: @f x = x@ and @x :+: y = z@.
 data Match = Match
-  { matchAnns :: [Annotation],
+  { matchSourceSpan :: SourceSpan,
     matchHeadForm :: MatchHeadForm,
     matchPats :: [Pattern],
     matchRhs :: Rhs Expr
@@ -1344,15 +1340,15 @@ data PatSynDecl = PatSynDecl
 -- | The right-hand side of a binding, case alternative, or lambda case.
 data Rhs body
   = -- | @= body@ with an optional @where@ clause.
-    UnguardedRhs [Annotation] body (Maybe [Decl])
+    UnguardedRhs SourceSpan body (Maybe [Decl])
   | -- | Guarded equations such as @| x > 0 = body@.
-    GuardedRhss [Annotation] [GuardedRhs body] (Maybe [Decl])
+    GuardedRhss SourceSpan [GuardedRhs body] (Maybe [Decl])
   deriving (Data, Eq, Show, Generic, NFData)
 
 -- | One guarded branch.
 -- Example: @| x > 0 = x@.
 data GuardedRhs body = GuardedRhs
-  { guardedRhsAnns :: [Annotation],
+  { guardedRhsSourceSpan :: SourceSpan,
     guardedRhsGuards :: [GuardQualifier],
     guardedRhsBody :: body
   }
@@ -1360,8 +1356,8 @@ data GuardedRhs body = GuardedRhs
 
 -- | A single qualifier inside a guarded right-hand side.
 data GuardQualifier
-  = -- | Metadata for the whole guard qualifier (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    GuardAnn Annotation GuardQualifier
+  = -- | Source span of the whole guard qualifier.
+    GuardSourceSpan SourceSpan GuardQualifier
   | -- | @x > 0@
     GuardExpr Expr
   | -- | @Just y <- mx@
@@ -1370,14 +1366,14 @@ data GuardQualifier
     GuardLet [Decl]
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelGuardQualifierAnn :: GuardQualifier -> GuardQualifier
-peelGuardQualifierAnn (GuardAnn _ inner) = peelGuardQualifierAnn inner
-peelGuardQualifierAnn q = q
+peelGuardQualifierSourceSpan :: GuardQualifier -> GuardQualifier
+peelGuardQualifierSourceSpan (GuardSourceSpan _ inner) = peelGuardQualifierSourceSpan inner
+peelGuardQualifierSourceSpan q = q
 
 -- | A literal token.
 data Literal
-  = -- | Metadata for the whole literal.
-    LitAnn Annotation Literal
+  = -- | Source span of the whole literal.
+    LitSourceSpan SourceSpan Literal
   | -- | @1@, @1#@, @1#Word8@
     LitInt Integer NumericType Text
   | -- | @1.0@, @1.0#@, @1.0##@
@@ -1392,12 +1388,9 @@ data Literal
     LitStringHash Text Text
   deriving (Data, Eq, Show, Generic, NFData)
 
-literalAnnSpan :: SourceSpan -> Literal -> Literal
-literalAnnSpan sp = LitAnn (mkSpanAnnotation sp)
-
-peelLiteralAnn :: Literal -> Literal
-peelLiteralAnn (LitAnn _ inner) = peelLiteralAnn inner
-peelLiteralAnn lit = lit
+peelLiteralSourceSpan :: Literal -> Literal
+peelLiteralSourceSpan (LitSourceSpan _ inner) = peelLiteralSourceSpan inner
+peelLiteralSourceSpan lit = lit
 
 -- | Whether tuple syntax is boxed or unboxed.
 -- Examples: @(a, b)@ and @(# a, b #)@.
@@ -1419,8 +1412,8 @@ data RecordField a = RecordField
 
 -- | A pattern.
 data Pattern
-  = -- | Metadata for the whole pattern.
-    PAnn Annotation Pattern
+  = -- | Source span of the whole pattern.
+    PSourceSpan SourceSpan Pattern
   | -- | @x@
     PVar UnqualifiedName
   | -- | @\@a@ in a required type argument pattern.
@@ -1470,10 +1463,10 @@ data Pattern
   -- \$pat or $(pat) (TH pattern splice)
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'PAnn' wrappers.
-peelPatternAnn :: Pattern -> Pattern
-peelPatternAnn (PAnn _ inner) = peelPatternAnn inner
-peelPatternAnn p = p
+-- | Peel nested 'PSourceSpan' wrappers.
+peelPatternSourceSpan :: Pattern -> Pattern
+peelPatternSourceSpan (PSourceSpan _ inner) = peelPatternSourceSpan inner
+peelPatternSourceSpan p = p
 
 -- | How type syntax appears in a term or pattern position.
 -- Examples: @type T@ and @f (type T)@.
@@ -1513,8 +1506,8 @@ data ArrowKind
 
 -- | A type.
 data Type
-  = -- | Metadata for the whole type.
-    TAnn Annotation Type
+  = -- | Source span of the whole type.
+    TSourceSpan SourceSpan Type
   | -- | @a@
     TVar UnqualifiedName
   | -- | @Maybe@ or @'Just@
@@ -1580,18 +1573,15 @@ data BuiltinCon
     BuiltinCons
   deriving (Data, Eq, Show, Generic, NFData)
 
-typeAnnSpan :: SourceSpan -> Type -> Type
-typeAnnSpan sp = TAnn (mkSpanAnnotation sp)
+-- | Peel nested 'TSourceSpan' wrappers.
+peelTypeSourceSpan :: Type -> Type
+peelTypeSourceSpan (TSourceSpan _ inner) = peelTypeSourceSpan inner
+peelTypeSourceSpan t = t
 
--- | Peel nested 'TAnn' wrappers (e.g. span-only dynamic annotations).
-peelTypeAnn :: Type -> Type
-peelTypeAnn (TAnn _ inner) = peelTypeAnn inner
-peelTypeAnn t = t
-
--- | Peel 'TAnn' then 'TParen' (used when matching on type shape under annotations
--- and explicit parentheses).
+-- | Peel 'TSourceSpan' then 'TParen' (used when matching on type shape under
+-- source span wrappers and explicit parentheses).
 peelTypeHead :: Type -> Type
-peelTypeHead (TAnn _ inner) = peelTypeHead inner
+peelTypeHead (TSourceSpan _ inner) = peelTypeHead inner
 peelTypeHead (TParen inner) = peelTypeHead inner
 peelTypeHead ty = ty
 
@@ -1661,7 +1651,7 @@ data TyVarBVisibility
 -- | One type-variable binder.
 -- Examples: @a@, @(a :: Type)@, @{a}@, and @@k@.
 data TyVarBinder = TyVarBinder
-  { tyVarBinderAnns :: [Annotation],
+  { tyVarBinderSourceSpan :: SourceSpan,
     tyVarBinderName :: Text,
     -- | Optional kind annotation. Examples: @(a :: Type)@ and @{a :: Type}@.
     tyVarBinderKind :: Maybe Type,
@@ -1716,7 +1706,7 @@ type InstanceHeadType = Type
 
 -- | Extract the class name from an instance head type by walking the
 -- application spine down to the leftmost atom, peeling through 'TParen'
--- and 'TAnn' nodes.
+-- and 'TSourceSpan' nodes.
 --
 -- >>> fmap renderName $ instanceHeadName (TApp (TCon "C" Unpromoted) (TVar "a"))
 -- Just "C"
@@ -1725,7 +1715,7 @@ type InstanceHeadType = Type
 instanceHeadName :: Type -> Maybe Name
 instanceHeadName = go
   where
-    go (TAnn _ t) = go t
+    go (TSourceSpan _ t) = go t
     go (TApp f _) = go f
     go (TTypeApp f _) = go f
     go (TParen t) = go t
@@ -1740,7 +1730,7 @@ instanceHeadName = go
 instanceHeadTypes :: Type -> [Type]
 instanceHeadTypes = go []
   where
-    go acc (TAnn _ t) = go acc t
+    go acc (TSourceSpan _ t) = go acc t
     go acc (TApp f arg) = go (arg : acc) f
     go acc (TTypeApp f _) = go acc f
     go acc (TParen t) = go acc t
@@ -1808,7 +1798,7 @@ data TypeFamilyResultSig
 -- | The injectivity annotation in a type family result signature.
 -- Example: @r -> a b@ in @type family F a b = r | r -> a b@.
 data TypeFamilyInjectivity = TypeFamilyInjectivity
-  { typeFamilyInjectivityAnns :: [Annotation],
+  { typeFamilyInjectivitySourceSpan :: SourceSpan,
     typeFamilyInjectivityResult :: Text,
     typeFamilyInjectivityDetermined :: [Text]
   }
@@ -1817,7 +1807,7 @@ data TypeFamilyInjectivity = TypeFamilyInjectivity
 -- | One equation in a closed type family: @[forall binders.] LhsType = RhsType@
 -- Example: @forall a. F [a] = Maybe a@.
 data TypeFamilyEq = TypeFamilyEq
-  { typeFamilyEqAnns :: [Annotation],
+  { typeFamilyEqSourceSpan :: SourceSpan,
     typeFamilyEqForall :: [TyVarBinder],
     typeFamilyEqHeadForm :: TypeHeadForm,
     typeFamilyEqLhs :: Type,
@@ -1888,8 +1878,8 @@ data NewtypeDecl = NewtypeDecl
 
 -- | A data constructor declaration.
 data DataConDecl
-  = -- | Metadata for the whole constructor declaration (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    DataConAnn Annotation DataConDecl
+  = -- | Source span of the whole constructor declaration.
+    DataConSourceSpan SourceSpan DataConDecl
   | -- | @Just a@
     PrefixCon [TyVarBinder] [Type] UnqualifiedName [BangType]
   | -- | @a :+: b@
@@ -1908,10 +1898,10 @@ data DataConDecl
     ListCon [TyVarBinder] [Type]
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Strip nested 'DataConAnn' wrappers.
-peelDataConAnn :: DataConDecl -> DataConDecl
-peelDataConAnn (DataConAnn _ inner) = peelDataConAnn inner
-peelDataConAnn d = d
+-- | Strip nested 'DataConSourceSpan' wrappers.
+peelDataConSourceSpan :: DataConDecl -> DataConDecl
+peelDataConSourceSpan (DataConSourceSpan _ inner) = peelDataConSourceSpan inner
+peelDataConSourceSpan d = d
 
 -- | Body of a GADT constructor after the @::@ and optional forall/context
 -- Examples: @MkT :: a -> T a@ and @MkT :: { field :: a } -> T a@.
@@ -1933,7 +1923,7 @@ gadtBodyResultType body =
 -- | A field or constructor argument type with strictness/laziness markers.
 -- Examples: @a@, @!a@, @~a@, and @{-# UNPACK #-} !Int@.
 data BangType = BangType
-  { bangAnns :: [Annotation],
+  { bangSourceSpan :: SourceSpan,
     bangPragmas :: [Pragma],
     bangStrict :: Bool,
     bangLazy :: Bool,
@@ -1944,7 +1934,7 @@ data BangType = BangType
 -- | A record field declaration.
 -- Example: @x, y :: Int@ in @data T = MkT { x, y :: Int }@.
 data FieldDecl = FieldDecl
-  { fieldAnns :: [Annotation],
+  { fieldSourceSpan :: SourceSpan,
     fieldNames :: [UnqualifiedName],
     -- | Optional multiplicity annotation, e.g. @x %'Many :: a@.
     fieldMultiplicity :: Maybe Type,
@@ -1997,7 +1987,7 @@ data ClassDecl = ClassDecl
 -- | A functional dependency.
 -- Example: @a -> b@ in @class C a b | a -> b@.
 data FunctionalDependency = FunctionalDependency
-  { functionalDependencyAnns :: [Annotation],
+  { functionalDependencySourceSpan :: SourceSpan,
     functionalDependencyDeterminers :: [Text],
     functionalDependencyDetermined :: [Text]
   }
@@ -2005,8 +1995,8 @@ data FunctionalDependency = FunctionalDependency
 
 -- | An item inside a class body.
 data ClassDeclItem
-  = -- | Metadata for the whole class item.
-    ClassItemAnn Annotation ClassDeclItem
+  = -- | Source span of the whole class item.
+    ClassItemSourceSpan SourceSpan ClassDeclItem
   | -- | @f :: a -> Bool@
     ClassItemTypeSig [BinderName] Type
   | -- | @default f :: Show a => a -> String@
@@ -2025,9 +2015,9 @@ data ClassDeclItem
     ClassItemPragma Pragma
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelClassDeclItemAnn :: ClassDeclItem -> ClassDeclItem
-peelClassDeclItemAnn (ClassItemAnn _ inner) = peelClassDeclItemAnn inner
-peelClassDeclItemAnn item = item
+peelClassDeclItemSourceSpan :: ClassDeclItem -> ClassDeclItem
+peelClassDeclItemSourceSpan (ClassItemSourceSpan _ inner) = peelClassDeclItemSourceSpan inner
+peelClassDeclItemSourceSpan item = item
 
 -- | An instance declaration.
 -- Example: @instance Show a => Show [a] where show = ...@.
@@ -2056,8 +2046,8 @@ data InstanceOverlapPragma
 
 -- | An item inside an instance body.
 data InstanceDeclItem
-  = -- | Metadata for the whole instance item (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    InstanceItemAnn Annotation InstanceDeclItem
+  = -- | Source span of the whole instance item.
+    InstanceItemSourceSpan SourceSpan InstanceDeclItem
   | -- | A method body such as @show x = ...@
     InstanceItemBind ValueDecl
   | -- | @show :: T -> String@
@@ -2072,9 +2062,9 @@ data InstanceDeclItem
     InstanceItemPragma Pragma
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelInstanceDeclItemAnn :: InstanceDeclItem -> InstanceDeclItem
-peelInstanceDeclItemAnn (InstanceItemAnn _ inner) = peelInstanceDeclItemAnn inner
-peelInstanceDeclItemAnn item = item
+peelInstanceDeclItemSourceSpan :: InstanceDeclItem -> InstanceDeclItem
+peelInstanceDeclItemSourceSpan (InstanceItemSourceSpan _ inner) = peelInstanceDeclItemSourceSpan inner
+peelInstanceDeclItemSourceSpan item = item
 
 -- | Fixity associativity declarations.
 -- Examples: @infix@, @infixl@, and @infixr@.
@@ -2150,61 +2140,10 @@ data ForeignSafety
     Interruptible
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Opaque metadata attached to syntax nodes.
---
--- Parsed syntax overwhelmingly attaches 'SourceSpan' annotations, so spans get
--- a direct representation. Later compiler stages can still attach arbitrary
--- typed metadata through the dynamic fallback.
-data Annotation
-  = SourceSpanAnnotation !SourceSpan
-  | DynamicAnnotation Dynamic
-  deriving (Show, Generic)
-
-mkAnnotation :: (Typeable a) => a -> Annotation
-mkAnnotation value =
-  case cast value of
-    Just span' -> SourceSpanAnnotation span'
-    Nothing -> DynamicAnnotation (toDyn value)
-{-# INLINE mkAnnotation #-}
-
--- | Make an annotation from a 'SourceSpan'.
---
--- This gives the same result as @'mkAnnotation' span@, but it does not do a
--- run-time type test. Thus GHC can build the constructor directly. With
--- 'mkAnnotation', a lazy field often gets a thunk that keeps its free
--- variables (for example, the whole token) alive until something forces it.
-mkSpanAnnotation :: SourceSpan -> Annotation
-mkSpanAnnotation = SourceSpanAnnotation
-{-# INLINE mkSpanAnnotation #-}
-
-fromAnnotation :: (Typeable a) => Annotation -> Maybe a
-fromAnnotation (SourceSpanAnnotation span') = cast span'
-fromAnnotation (DynamicAnnotation value) = fromDynamic value
-{-# INLINE fromAnnotation #-}
-
-instance Data Annotation where
-  gfoldl _ z = z
-  gunfold _ z _ = z (DynamicAnnotation (toDyn ()))
-  toConstr _ = annotationConstr
-  dataTypeOf _ = annotationDataType
-
-annotationConstr :: Constr
-annotationConstr = mkConstr annotationDataType "Annotation" [] Prefix
-
-annotationDataType :: DataType
-annotationDataType = mkDataType "Aihc.Parser.Syntax.Annotation" [annotationConstr]
-
-instance Eq Annotation where
-  _ == _ = True
-
-instance NFData Annotation where
-  rnf (SourceSpanAnnotation span') = rnf span'
-  rnf (DynamicAnnotation _) = ()
-
 -- | An expression.
 data Expr
-  = -- | Metadata for the whole expression.
-    EAnn Annotation Expr
+  = -- | Source span of the whole expression.
+    ESourceSpan SourceSpan Expr
   | -- | @x@ or @Data.List.map@
     EVar Name
   | -- | @?x@
@@ -2315,15 +2254,15 @@ data Expr
     EPragma Pragma Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
--- | Peel nested 'EAnn' layers (e.g. span-only dynamic annotations).
-peelExprAnn :: Expr -> Expr
-peelExprAnn (EAnn _ x) = peelExprAnn x
-peelExprAnn x = x
+-- | Peel nested 'ESourceSpan' layers .
+peelExprSourceSpan :: Expr -> Expr
+peelExprSourceSpan (ESourceSpan _ x) = peelExprSourceSpan x
+peelExprSourceSpan x = x
 
 -- | One @case@ or @\case@ alternative.
 -- Example: @Just x -> x@.
 data CaseAlt body = CaseAlt
-  { caseAltAnns :: [Annotation],
+  { caseAltSourceSpan :: SourceSpan,
     caseAltPattern :: Pattern,
     caseAltRhs :: Rhs body
   }
@@ -2332,7 +2271,7 @@ data CaseAlt body = CaseAlt
 -- | One multi-argument @\cases@ alternative.
 -- Example: @Just x y -> x + y@.
 data LambdaCaseAlt = LambdaCaseAlt
-  { lambdaCaseAltAnns :: [Annotation],
+  { lambdaCaseAltSourceSpan :: SourceSpan,
     lambdaCaseAltPats :: [Pattern],
     lambdaCaseAltRhs :: Rhs Expr
   }
@@ -2353,8 +2292,8 @@ data DoFlavor
 
 -- | A statement inside a @do@ block.
 data DoStmt body
-  = -- | Metadata for the whole do-statement (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    DoAnn Annotation (DoStmt body)
+  = -- | Source span of the whole do-statement.
+    DoSourceSpan SourceSpan (DoStmt body)
   | -- | @pat <- expr@
     DoBind Pattern body
   | -- | @let decls@
@@ -2365,16 +2304,16 @@ data DoStmt body
     DoRecStmt [DoStmt body] -- rec { stmts }
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelDoStmtAnn :: DoStmt body -> DoStmt body
-peelDoStmtAnn (DoAnn _ inner) = peelDoStmtAnn inner
-peelDoStmtAnn s = s
+peelDoStmtSourceSpan :: DoStmt body -> DoStmt body
+peelDoStmtSourceSpan (DoSourceSpan _ inner) = peelDoStmtSourceSpan inner
+peelDoStmtSourceSpan s = s
 
 -- | Arrow command type (used inside 'proc' expressions).
 -- Commands mirror expressions but live in a separate namespace so the
 -- pretty-printer knows not to parenthesise @do { … }@ as an infix LHS.
 data Cmd
-  = -- | Metadata for the whole command (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    CmdAnn Annotation Cmd
+  = -- | Source span of the whole command.
+    CmdSourceSpan SourceSpan Cmd
   | -- | @exp -\< exp@ or @exp -\<\< exp@
     CmdArrApp Expr ArrAppType Expr
   | -- | Command-level infix: @cmd1 op cmd2@
@@ -2395,9 +2334,9 @@ data Cmd
     CmdPar Cmd
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelCmdAnn :: Cmd -> Cmd
-peelCmdAnn (CmdAnn _ inner) = peelCmdAnn inner
-peelCmdAnn c = c
+peelCmdSourceSpan :: Cmd -> Cmd
+peelCmdSourceSpan (CmdSourceSpan _ inner) = peelCmdSourceSpan inner
+peelCmdSourceSpan c = c
 
 -- | Arrow application type: first-order (@-\<@) or higher-order (@-\<\<@).
 data ArrAppType
@@ -2409,8 +2348,8 @@ data ArrAppType
 
 -- | A statement inside a list comprehension.
 data CompStmt
-  = -- | Metadata for the whole comprehension statement (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    CompAnn Annotation CompStmt
+  = -- | Source span of the whole comprehension statement.
+    CompSourceSpan SourceSpan CompStmt
   | -- | @x <- xs@
     CompGen Pattern Expr
   | -- | @x > 0@
@@ -2427,14 +2366,14 @@ data CompStmt
     CompGroupByUsing Expr Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelCompStmtAnn :: CompStmt -> CompStmt
-peelCompStmtAnn (CompAnn _ inner) = peelCompStmtAnn inner
-peelCompStmtAnn s = s
+peelCompStmtSourceSpan :: CompStmt -> CompStmt
+peelCompStmtSourceSpan (CompSourceSpan _ inner) = peelCompStmtSourceSpan inner
+peelCompStmtSourceSpan s = s
 
 -- | An arithmetic sequence expression.
 data ArithSeq
-  = -- | Metadata for the whole arithmetic sequence (typically a 'SourceSpan' via 'mkSpanAnnotation').
-    ArithSeqAnn Annotation ArithSeq
+  = -- | Source span of the whole arithmetic sequence.
+    ArithSeqSourceSpan SourceSpan ArithSeq
   | -- | @[expr ..]@
     ArithSeqFrom Expr
   | -- | @[start, thenExpr ..]@
@@ -2445,115 +2384,6 @@ data ArithSeq
     ArithSeqFromThenTo Expr Expr Expr
   deriving (Data, Eq, Show, Generic, NFData)
 
-peelArithSeqAnn :: ArithSeq -> ArithSeq
-peelArithSeqAnn (ArithSeqAnn _ inner) = peelArithSeqAnn inner
-peelArithSeqAnn s = s
-
--- | Recursively strip all annotations from an AST value.
---
--- Removes annotation wrapper constructors (e.g. 'EAnn', 'TAnn', 'PAnn',
--- 'DeclAnn') and replaces annotation lists with @[]@.  The traversal is
--- bottom-up: children are stripped before their parent, so nested annotation
--- wrappers are fully removed.
-stripAnnotations :: (Data a) => a -> a
-stripAnnotations x = applyStrip (gmapT stripAnnotations x)
-  where
-    applyStrip :: (Data c) => c -> c
-    applyStrip =
-      id
-        `extT` sExpr
-        `extT` sType
-        `extT` sPattern
-        `extT` sDecl
-        `extT` sDataConDecl
-        `extT` sLiteral
-        `extT` sGuardQualifier
-        `extT` (sDoStmt :: DoStmt Expr -> DoStmt Expr)
-        `extT` (sDoStmt :: DoStmt Cmd -> DoStmt Cmd)
-        `extT` sCompStmt
-        `extT` sArithSeq
-        `extT` sClassDeclItem
-        `extT` sInstanceDeclItem
-        `extT` sCmd
-        `extT` sName
-        `extT` sUnqualifiedName
-        `extT` sExportSpec
-        `extT` sImportItem
-        `extT` sAnnotations
-        `extT` sPragma
-
-    -- \| Extend a generic transformation with a type-specific case.
-    extT :: (Typeable c, Typeable d) => (c -> c) -> (d -> d) -> c -> c
-    extT f g y = fromMaybe (f y) (cast . g =<< cast y)
-
-    sExpr :: Expr -> Expr
-    sExpr (EAnn _ e) = e
-    sExpr e = e
-
-    sType :: Type -> Type
-    sType (TAnn _ t) = t
-    sType t = t
-
-    sPattern :: Pattern -> Pattern
-    sPattern (PAnn _ p) = p
-    sPattern p = p
-
-    sDecl :: Decl -> Decl
-    sDecl (DeclAnn _ d) = d
-    sDecl d = d
-
-    sDataConDecl :: DataConDecl -> DataConDecl
-    sDataConDecl (DataConAnn _ d) = d
-    sDataConDecl d = d
-
-    sLiteral :: Literal -> Literal
-    sLiteral (LitAnn _ l) = l
-    sLiteral l = l
-
-    sGuardQualifier :: GuardQualifier -> GuardQualifier
-    sGuardQualifier (GuardAnn _ q) = q
-    sGuardQualifier q = q
-
-    sDoStmt :: DoStmt body -> DoStmt body
-    sDoStmt (DoAnn _ s) = s
-    sDoStmt s = s
-
-    sCompStmt :: CompStmt -> CompStmt
-    sCompStmt (CompAnn _ s) = s
-    sCompStmt s = s
-
-    sArithSeq :: ArithSeq -> ArithSeq
-    sArithSeq (ArithSeqAnn _ s) = s
-    sArithSeq s = s
-
-    sClassDeclItem :: ClassDeclItem -> ClassDeclItem
-    sClassDeclItem (ClassItemAnn _ i) = i
-    sClassDeclItem i = i
-
-    sInstanceDeclItem :: InstanceDeclItem -> InstanceDeclItem
-    sInstanceDeclItem (InstanceItemAnn _ i) = i
-    sInstanceDeclItem i = i
-
-    sCmd :: Cmd -> Cmd
-    sCmd (CmdAnn _ c) = c
-    sCmd c = c
-
-    sName :: Name -> Name
-    sName name = name {nameAnns = []}
-
-    sUnqualifiedName :: UnqualifiedName -> UnqualifiedName
-    sUnqualifiedName name = name {unqualifiedNameAnns = []}
-
-    sExportSpec :: ExportSpec -> ExportSpec
-    sExportSpec (ExportAnn _ e) = e
-    sExportSpec e = e
-
-    sImportItem :: ImportItem -> ImportItem
-    sImportItem (ImportAnn _ i) = i
-    sImportItem i = i
-
-    sAnnotations :: [Annotation] -> [Annotation]
-    sAnnotations _ = []
-
-    sPragma :: Pragma -> Pragma
-    sPragma p = p {pragmaRawText = ""}
+peelArithSeqSourceSpan :: ArithSeq -> ArithSeq
+peelArithSeqSourceSpan (ArithSeqSourceSpan _ inner) = peelArithSeqSourceSpan inner
+peelArithSeqSourceSpan s = s

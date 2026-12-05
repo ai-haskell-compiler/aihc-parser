@@ -23,7 +23,7 @@ import Aihc.Parser.Internal.Common
 import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Import (importDeclParser, languagePragmaParser, moduleHeaderParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
-import Aihc.Parser.Syntax (Decl, ImportDecl, Module (..), mkSpanAnnotation)
+import Aihc.Parser.Syntax (Decl, ImportDecl, Module (..))
 import Aihc.Parser.Types (TokStream (..))
 import Control.Monad (void, when)
 import Data.Maybe (isJust)
@@ -62,7 +62,7 @@ moduleParser = do
   let moduleSpan = consumedSpan inputStart startInput startOffset (MP.stateInput finalState) (MP.stateOffset finalState)
   pure
     Module
-      { moduleAnns = [mkSpanAnnotation moduleSpan],
+      { moduleSourceSpan = moduleSpan,
         moduleHead = mHeader,
         moduleLanguagePragmas = concat languagePragmas,
         moduleImports = imports,

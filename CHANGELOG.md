@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The AST no longer has dynamic annotations. The `Annotation`
+  type is removed, and the AST names no longer refer to annotations:
+  - Each wrapper constructor now holds a `SourceSpan`, and its name ends in
+    `SourceSpan` instead of `Ann`. For example, `EAnn` is now
+    `ESourceSpan`, `TAnn` is now `TSourceSpan`, and `DeclAnn` is now
+    `DeclSourceSpan`.
+  - Each `peel…Ann` function is now `peel…SourceSpan`. For example,
+    `peelExprAnn` is now `peelExprSourceSpan`.
+  - Each annotation list field is now one `SourceSpan`, and its name ends in
+    `SourceSpan` instead of `Anns`. For example, `nameAnns :: [Annotation]`
+    is now `nameSourceSpan :: SourceSpan`, and `moduleAnns` is now
+    `moduleSourceSpan`. The span fields of `UnguardedRhs` and `GuardedRhss`
+    are also one `SourceSpan` now.
+- **Breaking:** `mkAnnotation`, `mkSpanAnnotation`, `fromAnnotation`,
+  `typeAnnSpan`, and `literalAnnSpan` are removed. Use the `SourceSpan` value
+  or the wrapper constructor directly.
+- **Breaking:** `stripAnnotations` is removed.
+- **Breaking:** Two AST values are equal only if their source spans are
+  equal. Before, all annotations were equal.
+- The parser gives a source span to each node that has a span field. Before,
+  some nodes had no span: a `Match` of a function binding, each constructor
+  argument of a `type data` declaration, and the names `@`, `-<`, `-<<`, and
+  `':` in some positions.
+- Add `noSourceSpan`, the span of syntax that does not come from a source
+  file. `mkName`, `mkUnqualifiedName`, and the `IsString` instances of `Name`
+  and `UnqualifiedName` use it.
+
 ### Fixed
 
 - The parser accepts a newtype family instance with GADT syntax, such as
