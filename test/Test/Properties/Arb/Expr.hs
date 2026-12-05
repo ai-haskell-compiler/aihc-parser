@@ -933,7 +933,7 @@ isSimpleLetTarget :: [Decl] -> Expr -> Bool
 isSimpleLetTarget decls body =
   body == simpleUnitExpr
     && case decls of
-      [DeclValue (PatternBind NoMultiplicityTag pat (UnguardedRhs noSourceSpan expr Nothing))] ->
+      [DeclValue (PatternBind NoMultiplicityTag pat (UnguardedRhs _ expr Nothing))] ->
         expr == simpleUnitExpr && isSimpleLetPattern pat
       _ -> False
 
