@@ -326,7 +326,7 @@ visibleTypeBinderCoreParser =
   withSpan $
     ( do
         ident <- tyVarNameParser
-        pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBInvisible)
+        pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBInvisible)
     )
       <|> ( do
               expectedTok TkSpecialLParen
@@ -334,7 +334,7 @@ visibleTypeBinderCoreParser =
               expectedTok TkReservedDoubleColon
               kind <- typeParser
               expectedTok TkSpecialRParen
-              pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBInvisible)
+              pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBInvisible)
           )
 
 varOrConPatternParser :: TokParser Pattern

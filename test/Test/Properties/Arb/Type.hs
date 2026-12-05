@@ -246,26 +246,26 @@ genTyVarBinderFor vis = do
     ForallVisible ->
       oneof
         [ -- Plain specified binder: a
-          pure (TyVarBinder [] (renderUnqualifiedName name) Nothing TyVarBSpecified TyVarBVisible),
+          pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) Nothing TyVarBSpecified TyVarBVisible),
           -- Kinded specified binder: (a :: Kind)
           do
             kind <- resize 0 genSimpleTypeAtom
-            pure (TyVarBinder [] (renderUnqualifiedName name) (Just kind) TyVarBSpecified TyVarBVisible)
+            pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) (Just kind) TyVarBSpecified TyVarBVisible)
         ]
     ForallInvisible ->
       oneof
         [ -- Plain specified binder: a
-          pure (TyVarBinder [] (renderUnqualifiedName name) Nothing TyVarBSpecified TyVarBVisible),
+          pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) Nothing TyVarBSpecified TyVarBVisible),
           -- Plain inferred binder: {a}
-          pure (TyVarBinder [] (renderUnqualifiedName name) Nothing TyVarBInferred TyVarBVisible),
+          pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) Nothing TyVarBInferred TyVarBVisible),
           -- Kinded inferred binder: {a :: Kind}
           do
             kind <- resize 0 genSimpleTypeAtom
-            pure (TyVarBinder [] (renderUnqualifiedName name) (Just kind) TyVarBInferred TyVarBVisible),
+            pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) (Just kind) TyVarBInferred TyVarBVisible),
           -- Kinded specified binder: (a :: Kind)
           do
             kind <- resize 0 genSimpleTypeAtom
-            pure (TyVarBinder [] (renderUnqualifiedName name) (Just kind) TyVarBSpecified TyVarBVisible)
+            pure (TyVarBinder noSourceSpan (renderUnqualifiedName name) (Just kind) TyVarBSpecified TyVarBVisible)
         ]
 
 genTypeVarName :: Gen UnqualifiedName

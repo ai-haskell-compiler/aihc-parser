@@ -201,7 +201,7 @@ ruleDeclParser = withSpan $ do
   rhs <- region "while parsing rule right-hand side" exprParser
   pure $ \span' ->
     RuleDecl
-      { ruleSourceSpan = [span'],
+      { ruleSourceSpan = span',
         ruleName = name,
         ruleActivation = activation,
         ruleTypeBinders = typeBinders,
@@ -249,7 +249,7 @@ ruleBinderParser =
   withSpan $
     ( do
         name <- ruleBinderNameParser
-        pure (\span' -> RuleBinder [span'] name Nothing)
+        pure (\span' -> RuleBinder span' name Nothing)
     )
       <|> ( do
               expectedTok TkSpecialLParen
@@ -257,7 +257,7 @@ ruleBinderParser =
               expectedTok TkReservedDoubleColon
               ty <- typeParser
               expectedTok TkSpecialRParen
-              pure (\span' -> RuleBinder [span'] name (Just ty))
+              pure (\span' -> RuleBinder span' name (Just ty))
           )
 
 ruleBinderNameParser :: TokParser UnqualifiedName
@@ -444,7 +444,7 @@ typeFamilyResultSigParser explicitFamily =
       withSpan $
         ( do
             ident <- lowerIdentifierParser
-            pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBVisible)
+            pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBVisible)
         )
           <|> ( do
                   expectedTok TkSpecialLParen
@@ -452,7 +452,7 @@ typeFamilyResultSigParser explicitFamily =
                   expectedTok TkReservedDoubleColon
                   kind <- typeParser
                   expectedTok TkSpecialRParen
-                  pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBVisible)
+                  pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBVisible)
               )
 
 typeFamilyInjectivityParser :: TokParser TypeFamilyInjectivity
@@ -463,7 +463,7 @@ typeFamilyInjectivityParser = withSpan $ do
   determined <- MP.some lowerIdentifierParser
   pure $ \span' ->
     TypeFamilyInjectivity
-      { typeFamilyInjectivitySourceSpan = [span'],
+      { typeFamilyInjectivitySourceSpan = span',
         typeFamilyInjectivityResult = result,
         typeFamilyInjectivityDetermined = determined
       }
@@ -490,7 +490,7 @@ typeFamilyEqParser = withSpan $ do
   rhs <- typeParser
   pure $ \span' ->
     TypeFamilyEq
-      { typeFamilyEqSourceSpan = [span'],
+      { typeFamilyEqSourceSpan = span',
         typeFamilyEqForall = forallBinders,
         typeFamilyEqHeadForm = headForm,
         typeFamilyEqLhs = lhs,
@@ -837,7 +837,7 @@ classFundepParser = withSpan $ do
   determines <- MP.many lowerIdentifierParser
   pure $ \span' ->
     FunctionalDependency
-      { functionalDependencySourceSpan = [span'],
+      { functionalDependencySourceSpan = span',
         functionalDependencyDeterminers = determinedBy,
         functionalDependencyDetermined = determines
       }
@@ -993,9 +993,9 @@ fixityItemParser ann ctor = withSpanAnn ann $ do
   pure (ctor assoc mNamespace prec ops)
 
 valueItemParser :: (SourceSpan -> a -> a) -> (ValueDecl -> a) -> TokParser a
-valueItemParser ann ctor = withSpanAnn ann $ do
+valueItemParser ann ctor = withSpan $ do
   (headForm, name, pats) <- functionHeadParserWith patParser apatParser
-  ctor . functionBindValue headForm name pats <$> equationRhsParser
+  (\rhs span' -> ann span' (ctor (functionBindValue span' headForm name pats rhs))) <$> equationRhsParser
 
 foreignDeclParser :: TokParser Decl
 foreignDeclParser = withSpanAnn DeclAnn $ do
@@ -1132,7 +1132,7 @@ typeDataConPrefixParser context = do
   -- Parse arguments (no strictness, no records).
   -- Use typeAtomParser to keep adjacent atoms as separate fields instead of
   -- merging them into a type application.
-  args <- MP.many $ BangType [] [] False False <$> typeAtomParser
+  args <- MP.many typeDataConArgParser
   -- If a constructor operator follows, this declaration is actually infix.
   MP.notFollowedBy constructorOperatorParser
   pure (PrefixCon [] context conName args)
@@ -1150,7 +1150,11 @@ typeDataConInfixParser context = do
       pure name
 
 typeDataConArgParser :: TokParser BangType
-typeDataConArgParser = BangType [] [] False False <$> typeAtomParser
+typeDataConArgParser = withSpanAnn plainBangType typeAtomParser
+
+-- | A constructor argument type without strictness markers or pragmas.
+plainBangType :: SourceSpan -> Type -> BangType
+plainBangType span' = BangType span' [] False False
 
 -- | Parse GADT-style constructors for type data (after `where`)
 -- No labelled fields, no strictness annotations
@@ -1176,18 +1180,19 @@ gadtTypeDataConDeclParser = withSpanAnn DataConAnn $ do
 gadtTypeDataBodyParser :: TokParser GadtBody
 gadtTypeDataBodyParser = do
   -- Parse types separated by arrows (may be linear with LinearTypes)
-  firstTy <- typeAppParser
-  rest <- MP.many ((,) <$> arrowKindParser <*> typeAppParser)
+  firstTy <- spannedTypeAppParser
+  rest <- MP.many ((,) <$> arrowKindParser <*> spannedTypeAppParser)
   case rest of
-    [] -> pure (GadtPrefixBody [] firstTy)
+    [] -> pure (GadtPrefixBody [] (snd firstTy))
     _ ->
-      let mkBang = BangType [] [] False False
-          allTys = firstTy : map snd rest
+      let allTys = firstTy : map snd rest
           arrowKinds = map fst rest
           argTys = init allTys
-          resultTy = last allTys
-          argsWithKinds = zip (map mkBang argTys) arrowKinds
+          resultTy = snd (last allTys)
+          argsWithKinds = zip (map (uncurry plainBangType) argTys) arrowKinds
        in pure (GadtPrefixBody argsWithKinds resultTy)
+  where
+    spannedTypeAppParser = withSpanAnn (,) typeAppParser
 
 dataConDeclParser :: TokParser DataConDecl
 dataConDeclParser = withSpanAnn DataConAnn $ do
@@ -1499,8 +1504,9 @@ binderHeadToTypeFamilyHead span' binderHead =
         [lhs, rhs] <> tailParams
       )
       where
-        lhsType = TVar (mkUnqualifiedName NameVarId (tyVarBinderName lhs))
-        rhsType = TVar (mkUnqualifiedName NameVarId (tyVarBinderName rhs))
+        lhsType = binderTypeVar lhs
+        rhsType = binderTypeVar rhs
+        binderTypeVar binder = TVar (UnqualifiedName NameVarId (tyVarBinderName binder) (tyVarBinderSourceSpan binder))
         opName = qualifyName Nothing op
 
 explicitForallBinderParser :: TokParser TyVarBinder
@@ -1508,7 +1514,7 @@ explicitForallBinderParser =
   withSpan $
     ( do
         ident <- typeParamBinderNameParser
-        pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBVisible)
+        pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBVisible)
     )
       <|> ( do
               expectedTok TkSpecialLParen
@@ -1516,7 +1522,7 @@ explicitForallBinderParser =
               expectedTok TkReservedDoubleColon
               kind <- typeParser
               expectedTok TkSpecialRParen
-              pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBVisible)
+              pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBVisible)
           )
 
 declTypeParamParser :: TokParser TyVarBinder
@@ -1527,7 +1533,7 @@ invisibleDeclTypeParamParser = withSpan $ do
   expectedTok TkTypeApp
   ( do
       ident <- lowerIdentifierParser <|> (expectedTok TkKeywordUnderscore $> "_")
-      pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBInvisible)
+      pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBInvisible)
     )
     <|> do
       expectedTok TkSpecialLParen
@@ -1535,7 +1541,7 @@ invisibleDeclTypeParamParser = withSpan $ do
       expectedTok TkReservedDoubleColon
       kind <- typeParser
       expectedTok TkSpecialRParen
-      pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBInvisible)
+      pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBInvisible)
 
 isTypeVarName :: Text -> Bool
 isTypeVarName name =
@@ -1664,7 +1670,7 @@ recordFieldDeclParser = withSpan $ do
   fieldTy <- recordFieldBangTypeParser
   pure $ \span' ->
     FieldDecl
-      { fieldSourceSpan = [span'],
+      { fieldSourceSpan = span',
         fieldNames = names,
         fieldMultiplicity = mMult,
         fieldType = fieldTy
@@ -1696,7 +1702,7 @@ bangTypeParserWith typeP = withSpan $ do
   ty <- typeP
   pure $ \span' ->
     BangType
-      { bangSourceSpan = [span'],
+      { bangSourceSpan = span',
         bangPragmas = pragmas,
         bangStrict = strict,
         bangLazy = isLazy,
@@ -1742,9 +1748,9 @@ patternBindDeclParser = MP.try $ withSpanAnn DeclAnn $ do
   DeclValue . PatternBind NoMultiplicityTag pat <$> equationRhsParser
 
 valueDeclParser :: TokParser Decl
-valueDeclParser = withSpanAnn DeclAnn $ do
+valueDeclParser = withSpan $ do
   (headForm, name, pats) <- functionHeadParserWith patParser apatParser
-  functionBindDecl headForm name pats <$> equationRhsParser
+  (\rhs span' -> DeclAnn span' (functionBindDecl span' headForm name pats rhs)) <$> equationRhsParser
 
 -- ---------------------------------------------------------------------------
 -- Pattern synonyms
@@ -1859,7 +1865,7 @@ patSynWhereMatch = withSpan $ do
   rhs <- equationRhsParser
   pure $ \span' ->
     Match
-      { matchSourceSpan = [span'],
+      { matchSourceSpan = span',
         matchHeadForm = headForm,
         matchPats = pats,
         matchRhs = rhs

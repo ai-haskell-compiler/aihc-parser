@@ -132,7 +132,7 @@ forallBinderParser =
         ident <- tyVarNameParser
         mKind <- optionalTokThen TkReservedDoubleColon typeParser
         expectedTok TkSpecialRBrace
-        pure (\span' -> TyVarBinder [span'] ident mKind TyVarBInferred TyVarBVisible)
+        pure (\span' -> TyVarBinder span' ident mKind TyVarBInferred TyVarBVisible)
     )
       <|> ( do
               expectedTok TkSpecialLParen
@@ -140,11 +140,11 @@ forallBinderParser =
               expectedTok TkReservedDoubleColon
               kind <- typeParser
               expectedTok TkSpecialRParen
-              pure (\span' -> TyVarBinder [span'] ident (Just kind) TyVarBSpecified TyVarBVisible)
+              pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBVisible)
           )
       <|> ( do
               ident <- tyVarNameParser
-              pure (\span' -> TyVarBinder [span'] ident Nothing TyVarBSpecified TyVarBVisible)
+              pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBVisible)
           )
 
 contextTypeParser :: TokParser Type

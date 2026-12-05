@@ -37,7 +37,7 @@ moduleHeaderParser = withSpan $ do
   expectedTok TkKeywordWhere
   pure $ \span' ->
     ModuleHead
-      { moduleHeadSourceSpan = [span'],
+      { moduleHeadSourceSpan = span',
         moduleHeadName = name,
         moduleHeadWarningPragma = mWarning,
         moduleHeadExports = exports
@@ -172,7 +172,7 @@ importDeclParser = withSpan $ do
   let isQualified = preQualified || isJust postQualified
   pure $ \span' ->
     ImportDecl
-      { importDeclSourceSpan = [span'],
+      { importDeclSourceSpan = span',
         importDeclLevel = importedLevel,
         importDeclPackage = importedPackage,
         importDeclSourcePragma = importedSource,
@@ -199,7 +199,7 @@ importSpecParser = withSpan $ do
   items <- parens $ importItemParser `sepEndByDiscard` expectedTok TkSpecialComma
   pure $ \span' ->
     ImportSpec
-      { importSpecSourceSpan = [span'],
+      { importSpecSourceSpan = span',
         importSpecHiding = isHiding,
         importSpecItems = items
       }

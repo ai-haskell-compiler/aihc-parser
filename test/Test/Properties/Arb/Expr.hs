@@ -219,7 +219,7 @@ genCmdCaseAltsWith = smallList1 genCmdCaseAltWith
 
 genCmdCaseAltWith :: Gen (CaseAlt Cmd)
 genCmdCaseAltWith = scale (`div` 2) $ do
-  CaseAlt [] <$> genPattern <*> genCmdRhsWith
+  CaseAlt noSourceSpan <$> genPattern <*> genCmdRhsWith
 
 genCmdDoStmtsWith :: Gen [DoStmt Cmd]
 genCmdDoStmtsWith = smallList1 genCmdDoStmtWith
@@ -246,40 +246,40 @@ genCaseAltsWith :: Gen [CaseAlt Expr]
 genCaseAltsWith = smallList0 genCaseAltWith
 
 genCaseAltWith :: Gen (CaseAlt Expr)
-genCaseAltWith = CaseAlt [] <$> genPattern <*> genRhs
+genCaseAltWith = CaseAlt noSourceSpan <$> genPattern <*> genRhs
 
 genLambdaCaseAltsWith :: Gen [LambdaCaseAlt]
 genLambdaCaseAltsWith = smallList0 genLambdaCaseAltWith
 
 genLambdaCaseAltWith :: Gen LambdaCaseAlt
 genLambdaCaseAltWith = scale (`div` 2) $ do
-  LambdaCaseAlt [] <$> genPatterns <*> genRhs
+  LambdaCaseAlt noSourceSpan <$> genPatterns <*> genRhs
 
 genRhs :: Gen (Rhs Expr)
 genRhs =
   oneof
-    [ UnguardedRhs [] <$> genExpr <*> genWhereDecls,
-      GuardedRhss [] <$> genGuardedRhsListWith <*> genWhereDecls
+    [ UnguardedRhs noSourceSpan <$> genExpr <*> genWhereDecls,
+      GuardedRhss noSourceSpan <$> genGuardedRhsListWith <*> genWhereDecls
     ]
 
 genCmdRhsWith :: Gen (Rhs Cmd)
 genCmdRhsWith =
   oneof
-    [ UnguardedRhs [] <$> genCmdWith <*> genWhereDecls,
-      GuardedRhss [] <$> genCmdGuardedRhsListWith <*> genWhereDecls
+    [ UnguardedRhs noSourceSpan <$> genCmdWith <*> genWhereDecls,
+      GuardedRhss noSourceSpan <$> genCmdGuardedRhsListWith <*> genWhereDecls
     ]
 
 genGuardedRhsListWith :: Gen [GuardedRhs Expr]
 genGuardedRhsListWith = smallList1 genGuardedRhsWith
 
 genGuardedRhsWith :: Gen (GuardedRhs Expr)
-genGuardedRhsWith = GuardedRhs [] <$> smallList1 genGuardQualifierWith <*> genExpr
+genGuardedRhsWith = GuardedRhs noSourceSpan <$> smallList1 genGuardQualifierWith <*> genExpr
 
 genCmdGuardedRhsListWith :: Gen [GuardedRhs Cmd]
 genCmdGuardedRhsListWith = smallList1 genCmdGuardedRhsWith
 
 genCmdGuardedRhsWith :: Gen (GuardedRhs Cmd)
-genCmdGuardedRhsWith = GuardedRhs [] <$> smallList1 genGuardQualifierWith <*> genCmdWith
+genCmdGuardedRhsWith = GuardedRhs noSourceSpan <$> smallList1 genGuardQualifierWith <*> genCmdWith
 
 -- | Generate a guard qualifier.
 genGuardQualifierWith :: Gen GuardQualifier
@@ -716,7 +716,7 @@ shrinkLetDecl decl =
       ]
         <>
         -- Shrink multiple matches to a single match
-        [DeclValue (FunctionBind name [m {matchSourceSpan = []}]) | length matches > 1, m <- matches]
+        [DeclValue (FunctionBind name [m {matchSourceSpan = noSourceSpan}]) | length matches > 1, m <- matches]
         -- Shrink individual matches
         <> [DeclValue (FunctionBind name ms') | ms' <- shrinkList shrinkLetMatch matches, not (null ms')]
         <> [DeclValue (FunctionBind name' matches) | name' <- shrinkUnqualifiedName name]
@@ -727,8 +727,8 @@ shrinkLetDecl decl =
 -- | Shrink a match clause within let/where/TH contexts.
 shrinkLetMatch :: Match -> [Match]
 shrinkLetMatch match =
-  [match {matchSourceSpan = [], matchRhs = rhs'} | rhs' <- shrinkLetRhs (matchRhs match)]
-    <> [match {matchSourceSpan = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
+  [match {matchSourceSpan = noSourceSpan, matchRhs = rhs'} | rhs' <- shrinkLetRhs (matchRhs match)]
+    <> [match {matchSourceSpan = noSourceSpan, matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
 
 -- | Shrink an RHS within let/where/TH contexts.
 shrinkLetRhs :: Rhs Expr -> [Rhs Expr]
@@ -736,28 +736,28 @@ shrinkLetRhs rhs =
   case rhs of
     UnguardedRhs _ expr mWhere ->
       [rhs' | ds <- maybe [] pure mWhere, rhs' <- whereValueRhss ds]
-        <> [UnguardedRhs [] expr Nothing | isJust mWhere]
-        <> [UnguardedRhs [] expr' mWhere | expr' <- shrinkExpr expr]
-        <> [UnguardedRhs [] expr (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
+        <> [UnguardedRhs noSourceSpan expr Nothing | isJust mWhere]
+        <> [UnguardedRhs noSourceSpan expr' mWhere | expr' <- shrinkExpr expr]
+        <> [UnguardedRhs noSourceSpan expr (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
     GuardedRhss _ rhss mWhere ->
       -- Collapse to unguarded using the first guard's body
-      [UnguardedRhs [] (guardedRhsBody firstRhs) Nothing | firstRhs : _ <- [rhss]]
-        <> [GuardedRhss [] rhss Nothing | isJust mWhere]
-        <> [GuardedRhss [] rhss' mWhere | rhss' <- shrinkList shrinkGuardedRhs rhss, not (null rhss')]
-        <> [GuardedRhss [] rhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
+      [UnguardedRhs noSourceSpan (guardedRhsBody firstRhs) Nothing | firstRhs : _ <- [rhss]]
+        <> [GuardedRhss noSourceSpan rhss Nothing | isJust mWhere]
+        <> [GuardedRhss noSourceSpan rhss' mWhere | rhss' <- shrinkList shrinkGuardedRhs rhss, not (null rhss')]
+        <> [GuardedRhss noSourceSpan rhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
 
 shrinkCmdRhs :: Rhs Cmd -> [Rhs Cmd]
 shrinkCmdRhs rhs =
   case rhs of
     UnguardedRhs _ body mWhere ->
-      [UnguardedRhs [] body Nothing | isJust mWhere]
-        <> [UnguardedRhs [] body' mWhere | body' <- shrinkCmd body]
-        <> [UnguardedRhs [] body (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
+      [UnguardedRhs noSourceSpan body Nothing | isJust mWhere]
+        <> [UnguardedRhs noSourceSpan body' mWhere | body' <- shrinkCmd body]
+        <> [UnguardedRhs noSourceSpan body (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
     GuardedRhss _ rhss mWhere ->
-      [UnguardedRhs [] (guardedRhsBody firstRhs) Nothing | firstRhs : _ <- [rhss]]
-        <> [GuardedRhss [] rhss Nothing | isJust mWhere]
-        <> [GuardedRhss [] rhss' mWhere | rhss' <- shrinkList shrinkCmdGuardedRhs rhss, not (null rhss')]
-        <> [GuardedRhss [] rhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
+      [UnguardedRhs noSourceSpan (guardedRhsBody firstRhs) Nothing | firstRhs : _ <- [rhss]]
+        <> [GuardedRhss noSourceSpan rhss Nothing | isJust mWhere]
+        <> [GuardedRhss noSourceSpan rhss' mWhere | rhss' <- shrinkList shrinkCmdGuardedRhs rhss, not (null rhss')]
+        <> [GuardedRhss noSourceSpan rhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkDecls ds, not (null ds')]
 
 whereValueRhss :: [Decl] -> [Rhs Expr]
 whereValueRhss decls =
@@ -926,14 +926,14 @@ simpleLetDecl =
     ( PatternBind
         NoMultiplicityTag
         (PVar (mkUnqualifiedName NameVarId "a"))
-        (UnguardedRhs [] simpleUnitExpr Nothing)
+        (UnguardedRhs noSourceSpan simpleUnitExpr Nothing)
     )
 
 isSimpleLetTarget :: [Decl] -> Expr -> Bool
 isSimpleLetTarget decls body =
   body == simpleUnitExpr
     && case decls of
-      [DeclValue (PatternBind NoMultiplicityTag pat (UnguardedRhs [] expr Nothing))] ->
+      [DeclValue (PatternBind NoMultiplicityTag pat (UnguardedRhs noSourceSpan expr Nothing))] ->
         expr == simpleUnitExpr && isSimpleLetPattern pat
       _ -> False
 

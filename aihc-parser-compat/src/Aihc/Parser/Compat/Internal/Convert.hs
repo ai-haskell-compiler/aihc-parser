@@ -278,7 +278,7 @@ splitGadtResultType ty =
     A.TParen inner -> splitGadtResultType inner
     A.TFun arrow lhs rhs ->
       let (args, resultTy) = splitGadtResultType rhs
-       in ((A.BangType [] [] False False lhs, arrow) : args, resultTy)
+       in ((A.BangType A.noSourceSpan [] False False lhs, arrow) : args, resultTy)
     _ -> ([], ty)
 
 toGadtResultType :: HsConDeclGADTDetails GhcPs -> A.Type -> LHsType GhcPs
@@ -677,7 +677,7 @@ toGhcHsExpr expr =
     A.EQuasiQuote quoter body -> HsUntypedSplice noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
     A.EIf cond yes no -> HsIf noAnn (toGhcLHsExpr cond) (toGhcLHsExpr yes) (toGhcLHsExpr no)
     A.EMultiWayIf rhss -> HsMultiIf noAnn (nonEmpty (map toGRHS rhss))
-    A.ELambdaPats pats body -> HsLam noAnn LamSingle (matchGroup (LamAlt LamSingle) [match (LamAlt LamSingle) pats (A.UnguardedRhs [] body Nothing)])
+    A.ELambdaPats pats body -> HsLam noAnn LamSingle (matchGroup (LamAlt LamSingle) [match (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
     A.ELambdaCase alts -> HsLam noAnn LamCase (matchGroup (LamAlt LamCase) (map (caseAltMatchWith (LamAlt LamCase)) alts))
     A.ELambdaCases alts -> HsLam noAnn LamCases (matchGroup (LamAlt LamCases) (map (lambdaCasesAltMatchWith (LamAlt LamCases)) alts))
     A.EInfix lhs op rhs -> OpApp noExtField (toGhcLHsExpr lhs) (operatorExpr op) (toGhcLHsExpr rhs)
@@ -1251,7 +1251,7 @@ declBindSig decl =
     A.DeclValue value -> ([lA (valueBind value)], [])
     A.DeclImplicitParam name expr whereDecls -> ([lA (implicitParamBind name expr whereDecls)], [])
     A.DeclTypeSig names ty -> ([], [lA (TypeSig noAnn (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigWcType ty))])
-    A.DeclSplice expr -> ([lA (PatBind noExtField (lA (SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr)))) (HsUnannotated EpPatBind) (grhss (A.UnguardedRhs [] (A.EVar "undefined") Nothing)))], [])
+    A.DeclSplice expr -> ([lA (PatBind noExtField (lA (SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr)))) (HsUnannotated EpPatBind) (grhss (A.UnguardedRhs A.noSourceSpan (A.EVar "undefined") Nothing)))], [])
     _ -> ([], [])
 
 valueBind :: A.ValueDecl -> HsBind GhcPs
@@ -1285,7 +1285,7 @@ implicitParamBind name expr whereDecls =
         (lA funName)
         ( matchGroup
             (FunRhs (lA funName) Prefix NoSrcStrict noAnn)
-            [match (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [] (A.UnguardedRhs [] expr whereDecls)]
+            [match (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [] (A.UnguardedRhs A.noSourceSpan expr whereDecls)]
         )
 
 varPatName :: A.Pattern -> Maybe A.UnqualifiedName
@@ -1373,7 +1373,7 @@ toHsCmd cmd =
     A.CmdIf cond yes no -> HsCmdIf noAnn noSyntaxExpr (toGhcLHsExpr cond) (toLHsCmd yes) (toLHsCmd no)
     A.CmdCase scrut alts -> HsCmdCase noAnn (toGhcLHsExpr scrut) (cmdMatchGroup CaseAlt (map cmdCaseAltMatch alts))
     A.CmdLet decls body -> HsCmdLet noAnn (localBinds decls) (toLHsCmd body)
-    A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup (LamAlt LamSingle) [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs [] body Nothing)])
+    A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup (LamAlt LamSingle) [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
     A.CmdApp fun arg -> HsCmdApp noExtField (toLHsCmd fun) (toGhcLHsExpr arg)
     A.CmdPar inner -> HsCmdPar parAnn (toLHsCmd inner)
 

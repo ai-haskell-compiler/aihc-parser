@@ -170,7 +170,7 @@ multiWayIfAlternative = withSpan $ do
   body <- exprParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsSourceSpan = [span'],
+      { guardedRhsSourceSpan = span',
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
@@ -817,7 +817,7 @@ unguardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
   rhsArrowTok arrowKind
   body <- region (rhsContextText arrowKind) bodyParser
   whereDecls <- MP.optional whereClauseParser
-  pure (\span' -> UnguardedRhs [span'] body whereDecls)
+  pure (\span' -> UnguardedRhs span' body whereDecls)
 
 rhsContextText :: RhsArrowKind -> Text
 rhsContextText RhsArrowCase = "while parsing case alternative right-hand side"
@@ -827,7 +827,7 @@ guardedRhssParserWithBodyParser :: RhsArrowKind -> TokParser body -> TokParser (
 guardedRhssParserWithBodyParser arrowKind bodyParser = withSpan $ do
   grhss <- MP.some (guardedRhsParserWithBodyParser arrowKind bodyParser)
   whereDecls <- MP.optional whereClauseParser
-  pure (\span' -> GuardedRhss [span'] grhss whereDecls)
+  pure (\span' -> GuardedRhss span' grhss whereDecls)
 
 guardedRhsParserWithBodyParser :: RhsArrowKind -> TokParser body -> TokParser (GuardedRhs body)
 guardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
@@ -837,7 +837,7 @@ guardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
   body <- bodyParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsSourceSpan = [span'],
+      { guardedRhsSourceSpan = span',
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
@@ -883,7 +883,7 @@ caseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" rhsParser
   pure $ \span' ->
     CaseAlt
-      { caseAltSourceSpan = [span'],
+      { caseAltSourceSpan = span',
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -894,7 +894,7 @@ lambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" rhsParser
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltSourceSpan = [span'],
+      { lambdaCaseAltSourceSpan = span',
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }
@@ -1027,15 +1027,17 @@ parenExprParser = withSpanAnn EAnn $ do
           expectedTok closeTok
           pure (EParen (ESectionR op rhs))
 
-        reservedAtSectionOperatorParser = do
-          expectedTok TkReservedAt
-          pure (qualifyName Nothing (mkUnqualifiedName NameVarSym "@"))
+        reservedAtSectionOperatorParser =
+          tokenSatisfy "@" $ \tok ->
+            case lexTokenKind tok of
+              TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+              _ -> Nothing
 
         arrowSectionOperatorParser =
           tokenSatisfy "operator" $ \tok ->
             case lexTokenKind tok of
-              TkArrowTail -> Just (qualifyName Nothing (mkUnqualifiedName NameVarSym "-<"))
-              TkDoubleArrowTail -> Just (qualifyName Nothing (mkUnqualifiedName NameVarSym "-<<"))
+              TkArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<")
+              TkDoubleArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<<")
               _ -> Nothing
 
     finishBoxed closeTok mFirst = do
@@ -1255,7 +1257,7 @@ compTransformCaseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     CaseAlt
-      { caseAltSourceSpan = [span'],
+      { caseAltSourceSpan = span',
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -1266,7 +1268,7 @@ compTransformLambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltSourceSpan = [span'],
+      { lambdaCaseAltSourceSpan = span',
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }
@@ -1370,14 +1372,14 @@ localTypeSigDeclsParser =
       "local typed bindings with '=' or guards require exactly one binder"
 
 localFunctionDeclParser :: TokParser Decl
-localFunctionDeclParser = withSpanAnn DeclAnn $ do
+localFunctionDeclParser = withSpan $ do
   -- Only the head can require a retry as a pattern binding. A failed body
   -- must not cause the same nested declarations to be parsed again.
   (headForm, name, pats) <- MP.try $ do
     headParts <- functionHeadParserWith patParser apatParser
     lookAhead (expectedTok TkReservedEquals <|> expectedTok TkReservedPipe)
     pure headParts
-  functionBindDecl headForm name pats <$> equationRhsParser
+  (\rhs span' -> DeclAnn span' (functionBindDecl span' headForm name pats rhs)) <$> equationRhsParser
 
 localPatternDeclParser :: TokParser Decl
 localPatternDeclParser = withSpanAnn DeclAnn $ do

@@ -25,7 +25,7 @@ instance Arbitrary Module where
     decls <- vectorOf n arbitrary
     pure $
       Module
-        { moduleSourceSpan = [],
+        { moduleSourceSpan = noSourceSpan,
           moduleHead = mHead,
           moduleLanguagePragmas = [],
           moduleImports = imports,
@@ -63,7 +63,7 @@ genModuleHead = do
   warningText <- frequency [(4, pure Nothing), (1, Just <$> genWarningPragma)]
   pure $
     ModuleHead
-      { moduleHeadSourceSpan = [],
+      { moduleHeadSourceSpan = noSourceSpan,
         moduleHeadName = name,
         moduleHeadWarningPragma = warningText,
         moduleHeadExports = exports
@@ -201,7 +201,7 @@ instance Arbitrary IEBundledNamespace where
 
 instance Arbitrary ImportSpec where
   arbitrary =
-    ImportSpec []
+    ImportSpec noSourceSpan
       <$> arbitrary
       <*> genImportItems
 
@@ -297,7 +297,7 @@ instance Arbitrary ImportDecl where
     spec <- genMaybeImportSpec
     pure $
       ImportDecl
-        { importDeclSourceSpan = [],
+        { importDeclSourceSpan = noSourceSpan,
           importDeclLevel = Nothing,
           importDeclPackage = Nothing,
           importDeclSourcePragma = Nothing,

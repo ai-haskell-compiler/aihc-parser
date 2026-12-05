@@ -11,9 +11,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** The AST no longer has dynamic annotations. The `Annotation`
   type is removed. Each annotation wrapper constructor (for example `EAnn`,
   `TAnn`, `PAnn`, and `DeclAnn`) now holds a `SourceSpan`. Each annotation
-  list field is now a `[SourceSpan]`, and its name ends in `SourceSpan`
-  instead of `Anns`. For example, `nameAnns` is now `nameSourceSpan` and
-  `moduleAnns` is now `moduleSourceSpan`.
+  list field is now one `SourceSpan`, and its name ends in `SourceSpan`
+  instead of `Anns`. For example, `nameAnns :: [Annotation]` is now
+  `nameSourceSpan :: SourceSpan`, and `moduleAnns` is now
+  `moduleSourceSpan`. The span fields of `UnguardedRhs` and `GuardedRhss`
+  are also one `SourceSpan` now.
+- The parser gives a source span to each node that has a span
+  field. Before, some nodes had no span: a `Match` of a function binding,
+  each constructor argument of a `type data` declaration, and the names
+  `@`, `-<`, `-<<`, and `':` in some positions.
+- Add `noSourceSpan`, the span of syntax that does not come from a source
+  file. `mkName`, `mkUnqualifiedName`, and the `IsString` instances of `Name`
+  and `UnqualifiedName` use it. `stripAnnotations` now replaces each source
+  span with `noSourceSpan`.
 - **Breaking:** `mkAnnotation`, `mkSpanAnnotation`, and `fromAnnotation` are
   removed. Use the `SourceSpan` value directly.
 - **Breaking:** Two AST values are equal only if their source spans are

@@ -612,11 +612,11 @@ constructorInfixOperatorNameParser =
 
 mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
 mkUnqualifiedNameAt tok ty txt =
-  UnqualifiedName ty txt [lexTokenSpan tok]
+  UnqualifiedName ty txt (lexTokenSpan tok)
 
 mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
 mkNameAt tok qualifier ty txt =
-  Name qualifier ty txt [lexTokenSpan tok]
+  Name qualifier ty txt (lexTokenSpan tok)
 
 nameToUnqualified :: Name -> UnqualifiedName
 nameToUnqualified name =
@@ -937,10 +937,9 @@ contextItemParserWith typeParser typeAtomParser =
             Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
           TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op, Unpromoted)
           _ -> Nothing
-    promotedInfixOperatorParser = do
-      expectedTok (TkVarSym "'")
-      expectedTok TkReservedColon
-      pure (qualifyName Nothing (mkUnqualifiedName NameConSym ":"), Promoted)
+    promotedInfixOperatorParser =
+      withSpanAnn (\span' () -> (Name Nothing NameConSym ":" span', Promoted)) $
+        expectedTok (TkVarSym "'") *> expectedTok TkReservedColon
 
 contextItemsParserWith :: TokParser Type -> TokParser Type -> TokParser [Type]
 contextItemsParserWith typeParser typeAtomParser =
@@ -1149,26 +1148,28 @@ functionBinderNameParser =
           TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
           _ -> Nothing
 
-functionBindValue :: MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> ValueDecl
-functionBindValue _headForm name [] rhs =
+-- | Make a value binding. The span is the span of the whole equation. It
+-- becomes the span of the 'Match' of a function binding.
+functionBindValue :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> ValueDecl
+functionBindValue _span _headForm name [] rhs =
   -- Zero-argument bindings (e.g. @x = 5@, @x | g = 5@) are pattern bindings,
   -- not function bindings. 'FunctionBind' is reserved for declarations with
   -- at least one argument pattern.
   PatternBind NoMultiplicityTag (PVar name) rhs
-functionBindValue headForm name pats rhs =
+functionBindValue span' headForm name pats rhs =
   FunctionBind
     name
     [ Match
-        { matchSourceSpan = [],
+        { matchSourceSpan = span',
           matchHeadForm = headForm,
           matchPats = pats,
           matchRhs = rhs
         }
     ]
 
-functionBindDecl :: MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
-functionBindDecl headForm name pats rhs =
-  DeclValue (functionBindValue headForm name pats rhs)
+functionBindDecl :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
+functionBindDecl span' headForm name pats rhs =
+  DeclValue (functionBindValue span' headForm name pats rhs)
 
 isModuleName :: Text -> Bool
 isModuleName name =

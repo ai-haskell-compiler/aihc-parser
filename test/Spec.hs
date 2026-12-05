@@ -280,6 +280,7 @@ buildTests = do
             testCase "parse errors without a token are located at the parser offset" test_parseErrorOffsetSpan,
             testCase "shrunk class default pattern binds make progress" test_shrunkClassDefaultPatternBindMakesProgress,
             testCase "parsed binders carry source spans" test_parsedBindersCarrySourceSpans,
+            testCase "function binding matches carry the equation span" test_functionMatchesCarryEquationSpan,
             testCase "every top-level declaration carries a source span" test_everyTopLevelDeclarationCarriesSourceSpan,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
@@ -620,6 +621,36 @@ test_hashLineDirectivePreservesLayout =
         assertBool ("expected no parse errors, got: " <> show errs) (null errs)
         assertEqual "expected two declarations" 2 (length (moduleDecls modu))
 
+test_functionMatchesCarryEquationSpan :: Assertion
+test_functionMatchesCarryEquationSpan =
+  let source =
+        T.unlines
+          [ "f x = x",
+            "g = let h y = y in h",
+            "instance C T where m z = z"
+          ]
+      (errs, modu) = parseModule defaultConfig source
+      assertMatchSpan label equationSpan matches =
+        case matches of
+          [Match {matchSourceSpan}] -> do
+            assertBool (label <> ": expected a source span, got noSourceSpan") (matchSourceSpan /= noSourceSpan)
+            assertEqual (label <> ": match span") equationSpan matchSourceSpan
+          other -> assertFailure (label <> ": expected one match, got: " <> show other)
+   in do
+        assertBool ("expected no parse errors, got: " <> show errs) (null errs)
+        case moduleDecls modu of
+          [ DeclAnn topSpan (DeclValue (FunctionBind _ topMatches)),
+            DeclAnn _ (DeclValue (PatternBind _ _ (UnguardedRhs _ letExpr _))),
+            DeclAnn _ (DeclInstance InstanceDecl {instanceDeclItems = [InstanceItemAnn itemSpan (InstanceItemBind (FunctionBind _ itemMatches))]})
+            ] -> do
+              assertMatchSpan "top-level function" topSpan topMatches
+              assertMatchSpan "instance method" itemSpan itemMatches
+              case peelExprAnn letExpr of
+                ELetDecls [DeclAnn localSpan (DeclValue (FunctionBind _ localMatches))] _ ->
+                  assertMatchSpan "local function" localSpan localMatches
+                other -> assertFailure ("expected a let expression with one function, got: " <> show other)
+          other -> assertFailure ("unexpected declarations: " <> show other)
+
 test_parsedBindersCarrySourceSpans :: Assertion
 test_parsedBindersCarrySourceSpans =
   let source =
@@ -792,9 +823,10 @@ assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine
 
 assertUnqualifiedNameSpan :: String -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
 assertUnqualifiedNameSpan label expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
-  case unqualifiedNameSourceSpan name of
-    span' : _ -> assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
-    [] -> assertFailure ("expected SourceSpan for " <> label <> ", got none")
+  let span' = unqualifiedNameSourceSpan name
+   in do
+        assertBool ("expected SourceSpan for " <> label <> ", got noSourceSpan") (span' /= noSourceSpan)
+        assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
 
 assertReadRoundTrip :: (Eq a, Read a, Show a) => String -> [a] -> Assertion
 assertReadRoundTrip label =
@@ -928,7 +960,7 @@ test_shrunkStandaloneKindSignaturesShrinkBinderKinds =
               { forallTelescopeVisibility = ForallInvisible,
                 forallTelescopeBinders =
                   [ TyVarBinder
-                      []
+                      noSourceSpan
                       "a"
                       (Just (TVar (mkUnqualifiedName NameVarId "\985\5115####")))
                       TyVarBSpecified
@@ -954,11 +986,11 @@ test_shrunkModuleHeaderWithoutWarningMakesProgress =
   where
     modu =
       Module
-        { moduleSourceSpan = [],
+        { moduleSourceSpan = noSourceSpan,
           moduleHead =
             Just
               ModuleHead
-                { moduleHeadSourceSpan = [],
+                { moduleHeadSourceSpan = noSourceSpan,
                   moduleHeadName = "A",
                   moduleHeadWarningPragma = Nothing,
                   moduleHeadExports = Nothing
@@ -984,7 +1016,7 @@ test_shrunkClassDefaultPatternBindMakesProgress =
                   ( PatternBind
                       NoMultiplicityTag
                       (PVar (mkUnqualifiedName NameVarId "x"))
-                      (UnguardedRhs [] (EList []) Nothing)
+                      (UnguardedRhs noSourceSpan (EList []) Nothing)
                   )
               ]
           }
@@ -996,7 +1028,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
   where
     modu =
       Module
-        { moduleSourceSpan = [],
+        { moduleSourceSpan = noSourceSpan,
           moduleHead = Nothing,
           moduleLanguagePragmas = [],
           moduleImports = [],
@@ -1005,7 +1037,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
                 ( PatternBind
                     NoMultiplicityTag
                     (PVar (mkUnqualifiedName NameVarId "a"))
-                    (UnguardedRhs [] (EProc PWildcard command) Nothing)
+                    (UnguardedRhs noSourceSpan (EProc PWildcard command) Nothing)
                 )
             ]
         }
@@ -1018,7 +1050,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
                 ( PatternBind
                     NoMultiplicityTag
                     (PVar (mkUnqualifiedName NameVarId "x"))
-                    (UnguardedRhs [] (ETuple Unboxed []) Nothing)
+                    (UnguardedRhs noSourceSpan (ETuple Unboxed []) Nothing)
                 )
             ]
             (EInt 846 TIntHash "846#")
@@ -1034,7 +1066,7 @@ test_shrunkWildcardPatternBindsDoNotCycle =
         ( PatternBind
             NoMultiplicityTag
             PWildcard
-            (UnguardedRhs [] (EList []) Nothing)
+            (UnguardedRhs noSourceSpan (EList []) Nothing)
         )
 
 test_shrunkInfixExprLeftOperandsDoNotCycle :: Assertion
@@ -1074,7 +1106,7 @@ test_shrunkLetExpressionsDoNotCycleThroughSimpleLets =
             ( PatternBind
                 NoMultiplicityTag
                 (PVar (mkUnqualifiedName NameVarId "a"))
-                (UnguardedRhs [] (ETuple Boxed []) Nothing)
+                (UnguardedRhs noSourceSpan (ETuple Boxed []) Nothing)
             )
         ]
         (EList [])
@@ -1090,7 +1122,7 @@ test_shrunkWildcardLetExpressionsDoNotCycleThroughSimpleLets =
             ( PatternBind
                 NoMultiplicityTag
                 PWildcard
-                (UnguardedRhs [] (EList []) Nothing)
+                (UnguardedRhs noSourceSpan (EList []) Nothing)
             )
         ]
         (EList [])
@@ -1771,7 +1803,7 @@ test_commandLambdaRhsBeforeFollowingInfixParens = do
           ( PatternBind
               NoMultiplicityTag
               PWildcard
-              (UnguardedRhs [] (EProc PWildcard command) Nothing)
+              (UnguardedRhs noSourceSpan (EProc PWildcard command) Nothing)
           )
       rendered = renderPretty decl
   case validateParser "<test>" GHC2024Edition (map EnableExtension requiredExtensions) rendered of
@@ -2189,7 +2221,7 @@ test_standaloneKindSignatureForallBodyKindSigParens = do
                 { forallTelescopeVisibility = ForallInvisible,
                   forallTelescopeBinders =
                     [ TyVarBinder
-                        []
+                        noSourceSpan
                         "a"
                         (Just TWildcard)
                         TyVarBSpecified
