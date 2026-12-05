@@ -149,10 +149,12 @@ endsWithTypeSig = \case
   _ -> False
 
 -- | Check whether an expression needs parenthesization before a record dot.
--- Qualified variables (e.g., @A.x@), ambiguous TH name quotes, TH splices
+-- Qualified constructors (e.g., @A.B@), ambiguous TH name quotes, TH splices
 -- (@$x@, @$$x@), primitive literals, MagicHash literals, and identifiers ending in @#@ all
 -- need parens to prevent ambiguity:
--- - Qualified names: @A.x.field@ looks like the qualified name @A.x.field@
+-- - Qualified constructors: @A.B.field@ is the qualified name @A.B.field@.
+--   Qualified variables are safe: as in GHC, @A.x.field@ is @A.x@, then
+--   field access with @.field@.
 -- - TH quotes: @'M.x.field@ looks like quoting the qualified name @M.x.field@
 -- - TH splices: @$x.field@ and @$$x.field@ parse as a splice followed by an
 --   unexpected @.@
@@ -205,7 +207,9 @@ nameNeedsParensBeforeDot name =
   T.isSuffixOf "#" (nameText name)
     || ( isJust (nameQualifier name)
            && case nameType name of
-             NameVarId -> True
+             -- A qualifier segment comes only after a conid segment, thus
+             -- @A.x.field@ lexes as @A.x@, then @.field@.
+             NameVarId -> False
              NameConId -> True
              NameVarSym -> False
              NameConSym -> False
@@ -1182,8 +1186,8 @@ addExprParensPrec prec expr =
     ERecordUpd base fields ->
       ERecordUpd (addExprParensPrec 3 base) [field {recordFieldValue = addExprParens (recordFieldValue field)} | field <- fields]
     EGetField base field ->
-      -- Qualified names (A.a) must be parenthesized because A.a.field would be
-      -- parsed as the qualified name A.a.field rather than field access on A.a.
+      -- Qualified constructors (A.B) must be parenthesized because A.B.field
+      -- is the qualified name A.B.field rather than field access on A.B.
       let base' = addExprParensPrec 3 base
        in EGetField (wrapExpr (needsParensBeforeDotField base' field) base') field
     EGetFieldProjection {} -> EParen expr

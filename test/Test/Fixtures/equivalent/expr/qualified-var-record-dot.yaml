@@ -1,0 +1,6 @@
+extensions: [OverloadedRecordDot]
+equivalent:
+  - A.a.a
+  - (A.a).a
+status: pass
+reason: a qualifier segment comes only after a conid segment, thus A.a.a is field access on A.a
