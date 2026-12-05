@@ -28,7 +28,11 @@ where
 import Aihc.Cpp qualified as Cpp
 import Aihc.Hackage.Cpp qualified as HackageCpp
 import Aihc.Hackage.Util qualified as HU
-import Aihc.Parser qualified as Aihc
+import Aihc.Parser.Bench.Prepare
+  ( ParseResult (..),
+    parsePrepared,
+    prepareSourceAndExtensions,
+  )
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -42,7 +46,7 @@ import Aihc.Parser.Syntax
 import Aihc.Parser.Syntax qualified as AihcSyntax
 import Aihc.Parser.Token (readModuleHeaderExtensions)
 import Aihc.Parser.Token qualified as AihcToken
-import Control.DeepSeq (NFData (..), deepseq)
+import Control.DeepSeq (deepseq)
 import Control.Monad (mplus)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -55,7 +59,6 @@ import GHC.Data.EnumSet qualified as EnumSet
 import GHC.Data.FastString (mkFastString)
 import GHC.Data.StringBuffer (stringToStringBuffer)
 import GHC.Driver.Session qualified as DynFlags
-import GHC.Generics (Generic)
 import GHC.LanguageExtensions.Type qualified as GHC
 import GHC.Parser (parseModule)
 import GHC.Parser.Lexer
@@ -73,16 +76,6 @@ import Language.Haskell.Exts qualified as HSE
 import System.FilePath (normalise, takeDirectory, (</>))
 import Text.Read (readMaybe)
 
--- | Result of attempting to parse a file.
-data ParseResult
-  = ParseSuccess
-  | ParseFailure !String
-  deriving (Eq, Show, Generic)
-
-instance NFData ParseResult where
-  rnf ParseSuccess = ()
-  rnf (ParseFailure s) = rnf s
-
 --------------------------------------------------------------------------------
 -- Parsing with explicit extensions from cabal files
 --------------------------------------------------------------------------------
@@ -96,11 +89,7 @@ parseWithAihcExts = parseWithAihcExtsWithCpp False
 parseWithAihcExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
 parseWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
-      config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
-      (errs, m) = Aihc.parseModule config preprocessedSource
-   in if null errs
-        then m `seq` ParseSuccess
-        else ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
+   in parsePrepared extensions preprocessedSource
 
 -- | Lex with aihc-parser using extensions from cabal file (lexer-only mode).
 -- Handles CPP preprocessing if CPP extension is enabled.
@@ -180,37 +169,12 @@ parseWithGhcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName 
 -- 2. If CPP is enabled and noCpp is False, preprocess the source
 -- 3. Re-scan the (possibly preprocessed) source for final LANGUAGE pragmas
 prepareSourceAndExtensionsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> (Text, [AihcSyntax.Extension])
-prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps rawSource =
-  let -- Strip the BOM and, for .lhs files, the literate markup, exactly as
-      -- GHC's unlit pass does before the preprocessor sees the file.
-      source = HU.normalizeSourceForParser filePath rawSource
-      -- Convert cabal extension names to settings
-      cabalSettings = mapMaybe (parseExtensionSettingName . T.pack) cabalExts
-      -- Get initial extensions from LANGUAGE pragmas (before CPP)
-      initialHeaderSettings = readModuleHeaderExtensions source
-      -- Combine to check if CPP is enabled
-      initialSettings = cabalSettings <> initialHeaderSettings
-      -- Determine the language edition: LANGUAGE pragmas override cabal language
-      headerEdition = editionFromExtensionSettings initialSettings
-      cabalEdition = langName >>= parseLanguageEdition . T.pack
-      initialEdition = headerEdition `mplus` cabalEdition
-      -- Get base extensions for the edition, defaulting to Haskell98 per Cabal spec
-      baseExts = languageEditionExtensions (fromMaybe Haskell98Edition initialEdition)
-      initialExtensions = foldr applyExtensionSetting baseExts initialSettings
-      cppEnabled = CPP `elem` initialExtensions
-      -- Preprocess if CPP is enabled and noCpp is False
-      preprocessedSource =
-        if cppEnabled && not noCpp
-          then runCppWithIncludes includeMap filePath cppOptions deps source
-          else source
-      -- Re-scan for extensions after preprocessing (CPP can affect LANGUAGE pragmas)
-      finalHeaderSettings = readModuleHeaderExtensions preprocessedSource
-      finalSettings = cabalSettings <> finalHeaderSettings
-      finalEdition = editionFromExtensionSettings finalSettings `mplus` (langName >>= parseLanguageEdition . T.pack)
-      -- Get base extensions for the edition, defaulting to Haskell98 per Cabal spec
-      finalBaseExts = languageEditionExtensions (fromMaybe Haskell98Edition finalEdition)
-      finalExtensions = foldr applyExtensionSetting finalBaseExts finalSettings
-   in (preprocessedSource, finalExtensions)
+prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps =
+  prepareSourceAndExtensions
+    (if noCpp then Nothing else Just (runCppWithIncludes includeMap filePath cppOptions deps))
+    filePath
+    cabalExts
+    langName
 
 -- | Run CPP preprocessor on source, resolving includes from the provided map.
 -- Include paths not found in the map are treated as missing.

@@ -97,6 +97,11 @@ Run `just benchmarks` (or `nix run .#generate-benchmarks`) to measure again and
 write a new `BENCHMARKS.md`. The tool downloads the snapshot packages, so the
 first run takes a long time.
 
+The report also measures `aihc-parser` compiled by AIHC. The tool gets a
+pinned AIHC release, and AIHC compiles `tooling/aihc-parser-bench-aihc` with
+its dependencies from Hackage. The release exists for macOS on ARM64 and
+Linux on AMD64 only. On other systems, the report does not have this row.
+
 For optimisation work, `just bench-aihc-base` (or `nix run .#bench-aihc-base`)
 is the short inner loop. Each iteration scans `core-libs/aihc-base` from the
 `aihc` repository for its 263 Haskell files, reads them, parses them, and

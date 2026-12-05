@@ -1,11 +1,17 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module Test.ParserBenchReport
   ( parserBenchReportTests,
   )
 where
 
+import Aihc.Parser.Bench.CorpusFile (CorpusEntry (..), decodeCorpus, encodeCorpus)
 import Aihc.Parser.Bench.Report (ParserResult (..), renderParserRatioRow)
+import Data.ByteString.Lazy qualified as LBS
+import Data.Text qualified as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, testCase)
+import Test.Tasty.QuickCheck (testProperty, (===))
 
 parserBenchReportTests :: TestTree
 parserBenchReportTests =
@@ -30,5 +36,23 @@ parserBenchReportTests =
         assertEqual
           "report row"
           "| AIHC | `0.020x` | `0.0050x` | `0.0004x` |"
-          (renderParserRatioRow ghc aihc)
+          (renderParserRatioRow ghc aihc),
+      testCase "reads back the corpus file that it writes" $ do
+        let entries =
+              [ CorpusEntry "src/A.hs" (Just "GHC2021") ["CPP", "LambdaCase"] "module A where\nx = 1\n",
+                CorpusEntry "B.lhs" Nothing [] "> main = putStrLn \"\955 10:20\"\n",
+                CorpusEntry "" Nothing [""] ""
+              ]
+        assertEqual
+          "decoded corpus"
+          (Right entries)
+          (decodeCorpus (LBS.toStrict (encodeCorpus entries))),
+      testProperty "round-trips arbitrary corpus entries" $ \fields ->
+        let entries =
+              [ CorpusEntry path language extensions (T.pack source)
+              | (path, language, extensions, source) <- fields
+              ]
+         in decodeCorpus (LBS.toStrict (encodeCorpus entries)) === Right entries,
+      testCase "rejects a file without the corpus header" $
+        assertEqual "decoded corpus" (Left "the file is not a benchmark corpus") (decodeCorpus "module A where\n")
     ]

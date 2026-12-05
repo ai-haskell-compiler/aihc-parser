@@ -24,6 +24,42 @@
       "aarch64-darwin"
     ];
     forAllSystems = nixpkgs.lib.genAttrs systems;
+    # The precompiled aihc executable of a GitHub release. The benchmark
+    # report uses it to compile aihc-parser with AIHC. The release has
+    # executables for two systems only. For each other system, the value is
+    # null, and the report has no AIHC-compiled row. The hashes come from the
+    # SHA256SUMS file of the release.
+    aihcRelease = pkgs: let
+      version = "0.3.3";
+      assets = {
+        aarch64-darwin = {
+          target = "apple-arm64";
+          hash = "sha256-42uwwJgBDBNqh07tV3mOOKLJfhOGLNiOghtzYrjgKNw=";
+        };
+        x86_64-linux = {
+          target = "linux-amd64";
+          hash = "sha256-hc8/+/YUQn+a9r4QGO1PZVmZF6yb30YLkodiOuHZD7w=";
+        };
+      };
+      asset = assets.${pkgs.stdenv.hostPlatform.system} or null;
+    in
+      if asset == null
+      then null
+      else
+        pkgs.stdenvNoCC.mkDerivation {
+          pname = "aihc-release";
+          inherit version;
+          src = pkgs.fetchurl {
+            url = "https://github.com/ai-haskell-compiler/aihc/releases/download/v${version}/aihc-${version}-${asset.target}.tar.gz";
+            inherit (asset) hash;
+          };
+          dontConfigure = true;
+          dontBuild = true;
+          dontFixup = true;
+          installPhase = ''
+            install -Dm755 aihc "$out/bin/aihc"
+          '';
+        };
     projectSource = pkgs:
       pkgs.lib.fileset.toSource {
         root = ./.;
@@ -48,6 +84,7 @@
         "aihc-hackage"
         "aihc-parser"
         "aihc-parser-bench"
+        "aihc-parser-bench-aihc"
         "aihc-parser-compat"
         "aihc-parser-tooling-common"
       ];
@@ -117,6 +154,9 @@
             aihc-parser-bench =
               hsLib.doCheck (withoutProfiling (mkSubpackage
                   "aihc-parser-bench" "tooling/aihc-parser-bench" ""));
+            aihc-parser-bench-aihc =
+              withoutProfiling (mkSubpackage
+                "aihc-parser-bench-aihc" "tooling/aihc-parser-bench-aihc" "");
             aihc-parser-compat =
               withoutProfiling (mkSubpackage
                 "aihc-parser-compat" "aihc-parser-compat" "");
@@ -140,6 +180,33 @@
       pkgs = import nixpkgs {inherit system;};
       hsPkgs = mkHsPkgs pkgs;
       benchExe = pkgs.lib.getExe' hsPkgs.aihc-parser-bench "aihc-parser-bench";
+      aihc = aihcRelease pkgs;
+      # Compile aihc-parser-bench-aihc with AIHC and give it to the report.
+      # AIHC gets the dependencies from Hackage, thus this step runs when the
+      # app runs, not in the Nix sandbox. AIHC writes aihc.lock into the
+      # package directory, thus the step uses a writable copy of the source.
+      aihcCompiledReportArgs =
+        if aihc == null
+        then ''
+          echo "No AIHC release for this system. The report has no AIHC-compiled row." >&2
+          aihc_args=()
+        ''
+        else ''
+          aihc_work=$(mktemp -d)
+          trap 'rm -rf "$aihc_work"' EXIT
+          mkdir -p "$aihc_work/workspace"
+          cp -R ${projectSource pkgs} "$aihc_work/workspace/aihc-parser"
+          chmod -R u+w "$aihc_work/workspace"
+          echo "Compiling aihc-parser-bench-aihc with AIHC ${aihc.version}..." >&2
+          TERM=dumb ${pkgs.lib.getExe' aihc "aihc"} build \
+            "$aihc_work/workspace/aihc-parser/tooling/aihc-parser-bench-aihc" \
+            --ignore-project \
+            --workspace "$aihc_work/workspace" \
+            --build-root "$aihc_work/build" \
+            -O2 \
+            --output "$aihc_work/bin" >&2
+          aihc_args=(--aihc-compiled-exe "$aihc_work/bin/aihc-parser-bench-aihc" --aihc-version ${aihc.version})
+        '';
       toolingExe = name: pkgs.lib.getExe' hsPkgs.aihc-parser-tooling-common name;
       mkProgressApp = name: description: {
         type = "app";
@@ -211,7 +278,8 @@
               echo "Run this app from the repository root." >&2
               exit 1
             }
-            exec ${benchExe} report "$@"
+            ${aihcCompiledReportArgs}
+            ${benchExe} report "''${aihc_args[@]}" "$@"
           '';
         }}/bin/generate-benchmarks";
         meta.description = "Regenerate BENCHMARKS.md from a Stackage snapshot";
