@@ -25,7 +25,7 @@ instance Arbitrary Module where
     decls <- vectorOf n arbitrary
     pure $
       Module
-        { moduleAnns = [],
+        { moduleSourceSpan = [],
           moduleHead = mHead,
           moduleLanguagePragmas = [],
           moduleImports = imports,
@@ -63,7 +63,7 @@ genModuleHead = do
   warningText <- frequency [(4, pure Nothing), (1, Just <$> genWarningPragma)]
   pure $
     ModuleHead
-      { moduleHeadAnns = [],
+      { moduleHeadSourceSpan = [],
         moduleHeadName = name,
         moduleHeadWarningPragma = warningText,
         moduleHeadExports = exports
@@ -297,7 +297,7 @@ instance Arbitrary ImportDecl where
     spec <- genMaybeImportSpec
     pure $
       ImportDecl
-        { importDeclAnns = [],
+        { importDeclSourceSpan = [],
           importDeclLevel = Nothing,
           importDeclPackage = Nothing,
           importDeclSourcePragma = Nothing,

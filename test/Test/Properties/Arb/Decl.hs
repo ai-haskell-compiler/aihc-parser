@@ -94,7 +94,7 @@ genFunctionValueDecl = do
           ( FunctionBind
               name
               [ Match
-                  { matchAnns = [],
+                  { matchSourceSpan = [],
                     matchHeadForm = MatchHeadPrefix,
                     matchPats = pats,
                     matchRhs = rhs
@@ -109,7 +109,7 @@ genFunctionValueDecl = do
           ( FunctionBind
               name
               [ Match
-                  { matchAnns = [],
+                  { matchSourceSpan = [],
                     matchHeadForm = MatchHeadInfix,
                     matchPats = [lhsPat, rhsPat] <> extraPats,
                     matchRhs = rhs
@@ -226,7 +226,7 @@ genNonStrictBangType = do
   ty <- genType
   pure $
     BangType
-      { bangAnns = [],
+      { bangSourceSpan = [],
         bangPragmas = [],
         bangStrict = False,
         bangLazy = False,
@@ -400,7 +400,7 @@ genSimpleBangType = do
     NoAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = [],
             bangPragmas = pragmas,
             bangStrict = False,
             bangLazy = False,
@@ -409,7 +409,7 @@ genSimpleBangType = do
     StrictAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = [],
             bangPragmas = pragmas,
             bangStrict = True,
             bangLazy = False,
@@ -418,7 +418,7 @@ genSimpleBangType = do
     LazyAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = [],
             bangPragmas = pragmas,
             bangStrict = False,
             bangLazy = True,
@@ -634,7 +634,7 @@ genTypeFamilyInjectiveSig params = do
     TypeFamilyInjectiveSig
       result
       TypeFamilyInjectivity
-        { typeFamilyInjectivityAnns = [],
+        { typeFamilyInjectivitySourceSpan = [],
           typeFamilyInjectivityResult = resultName,
           typeFamilyInjectivityDetermined = determined
         }
@@ -657,7 +657,7 @@ genTypeFamilyEq headForm headType params = do
   forallVars <- frequency [(4, pure []), (1, smallList1 genSimpleTyVarBinder)]
   pure $
     TypeFamilyEq
-      { typeFamilyEqAnns = [],
+      { typeFamilyEqSourceSpan = [],
         typeFamilyEqForall = forallVars,
         typeFamilyEqHeadForm = headForm,
         typeFamilyEqLhs = lhs,
@@ -1124,7 +1124,7 @@ genRuleDecl = do
   rhs <- genExpr
   pure
     RuleDecl
-      { ruleAnns = [],
+      { ruleSourceSpan = [],
         ruleName = name,
         ruleActivation = activation,
         ruleTypeBinders = typeBinders,
@@ -1310,7 +1310,7 @@ shrinkValueDecl vd =
       ]
         <>
         -- Shrink multiple matches to a single match
-        [FunctionBind name [m {matchAnns = []}] | length matches > 1, m <- matches]
+        [FunctionBind name [m {matchSourceSpan = []}] | length matches > 1, m <- matches]
         -- Shrink the list of matches
         <> [FunctionBind name ms' | ms' <- shrinkList shrinkMatch matches, not (null ms')]
         -- Shrink the function name
@@ -1320,9 +1320,9 @@ shrinkValueDecl vd =
 shrinkMatch :: Match -> [Match]
 shrinkMatch match =
   -- Shrink the RHS
-  [match {matchAnns = [], matchRhs = rhs'} | rhs' <- shrinkRhs (matchRhs match)]
+  [match {matchSourceSpan = [], matchRhs = rhs'} | rhs' <- shrinkRhs (matchRhs match)]
     -- Shrink the patterns
-    <> [match {matchAnns = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
+    <> [match {matchSourceSpan = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
 
 -- ---------------------------------------------------------------------------
 -- Right-hand sides
@@ -1541,7 +1541,7 @@ shrinkClassDefaultDecl vd =
         <> [PatternBind multTag pat rhs' | rhs' <- shrinkRhs rhs]
         <> [PatternBind multTag pat' rhs | pat' <- shrinkPattern pat]
     FunctionBind name matches ->
-      [FunctionBind name [m {matchAnns = []}] | length matches > 1, m <- matches]
+      [FunctionBind name [m {matchSourceSpan = []}] | length matches > 1, m <- matches]
         <> [FunctionBind name ms' | ms' <- shrinkList shrinkMatch matches, not (null ms')]
         <> [FunctionBind name' matches | name' <- shrinkBinderName name]
 

@@ -792,7 +792,7 @@ assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine
 
 assertUnqualifiedNameSpan :: String -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
 assertUnqualifiedNameSpan label expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
-  case unqualifiedNameAnns name of
+  case unqualifiedNameSourceSpan name of
     span' : _ -> assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
     [] -> assertFailure ("expected SourceSpan for " <> label <> ", got none")
 
@@ -954,11 +954,11 @@ test_shrunkModuleHeaderWithoutWarningMakesProgress =
   where
     modu =
       Module
-        { moduleAnns = [],
+        { moduleSourceSpan = [],
           moduleHead =
             Just
               ModuleHead
-                { moduleHeadAnns = [],
+                { moduleHeadSourceSpan = [],
                   moduleHeadName = "A",
                   moduleHeadWarningPragma = Nothing,
                   moduleHeadExports = Nothing
@@ -996,7 +996,7 @@ test_shrunkArrowCommandInfixLhsModuleMakesProgress =
   where
     modu =
       Module
-        { moduleAnns = [],
+        { moduleSourceSpan = [],
           moduleHead = Nothing,
           moduleLanguagePragmas = [],
           moduleImports = [],

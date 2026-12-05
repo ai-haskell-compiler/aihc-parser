@@ -170,7 +170,7 @@ multiWayIfAlternative = withSpan $ do
   body <- exprParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsAnns = [span'],
+      { guardedRhsSourceSpan = [span'],
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
@@ -837,7 +837,7 @@ guardedRhsParserWithBodyParser arrowKind bodyParser = withSpan $ do
   body <- bodyParser
   pure $ \span' ->
     GuardedRhs
-      { guardedRhsAnns = [span'],
+      { guardedRhsSourceSpan = [span'],
         guardedRhsGuards = guards,
         guardedRhsBody = body
       }
@@ -883,7 +883,7 @@ caseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" rhsParser
   pure $ \span' ->
     CaseAlt
-      { caseAltAnns = [span'],
+      { caseAltSourceSpan = [span'],
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -894,7 +894,7 @@ lambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" rhsParser
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltAnns = [span'],
+      { lambdaCaseAltSourceSpan = [span'],
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }
@@ -1255,7 +1255,7 @@ compTransformCaseAltParser = withSpan $ do
   rhs <- region "while parsing case alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     CaseAlt
-      { caseAltAnns = [span'],
+      { caseAltSourceSpan = [span'],
         caseAltPattern = pat,
         caseAltRhs = rhs
       }
@@ -1266,7 +1266,7 @@ compTransformLambdaCaseAltParser = withSpan $ do
   rhs <- region "while parsing lambda-cases alternative" (caseRhsParserWithBodyParser compTransformExprParser)
   pure $ \span' ->
     LambdaCaseAlt
-      { lambdaCaseAltAnns = [span'],
+      { lambdaCaseAltSourceSpan = [span'],
         lambdaCaseAltPats = pats,
         lambdaCaseAltRhs = rhs
       }

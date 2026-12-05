@@ -863,7 +863,7 @@ data Name = Name
     -- | The local name (e.g., @\"map\"@, @\".+.\"@)
     nameText :: Text,
     -- | Source spans of this name occurrence.
-    nameAnns :: [SourceSpan]
+    nameSourceSpan :: [SourceSpan]
   }
   deriving (Eq, Show, Generic, NFData, Data)
 
@@ -872,7 +872,7 @@ data Name = Name
 data UnqualifiedName = UnqualifiedName
   { unqualifiedNameType :: NameType,
     unqualifiedNameText :: Text,
-    unqualifiedNameAnns :: [SourceSpan]
+    unqualifiedNameSourceSpan :: [SourceSpan]
   }
   deriving (Eq, Show, Generic, NFData, Data)
 
@@ -893,7 +893,7 @@ mkName qualifier ty txt = Name qualifier ty txt []
 
 qualifyName :: Maybe Text -> UnqualifiedName -> Name
 qualifyName qualifier name =
-  Name qualifier (unqualifiedNameType name) (unqualifiedNameText name) (unqualifiedNameAnns name)
+  Name qualifier (unqualifiedNameType name) (unqualifiedNameText name) (unqualifiedNameSourceSpan name)
 
 mkUnqualifiedName :: NameType -> Text -> UnqualifiedName
 mkUnqualifiedName ty txt = UnqualifiedName ty txt []
@@ -1046,7 +1046,7 @@ data Pragma = Pragma
 -- | A whole Haskell module.
 -- Example: @module M (x) where import Data.List; x = 1@.
 data Module = Module
-  { moduleAnns :: [SourceSpan],
+  { moduleSourceSpan :: [SourceSpan],
     moduleHead :: Maybe ModuleHead,
     moduleLanguagePragmas :: [ExtensionSetting],
     moduleImports :: [ImportDecl],
@@ -1057,7 +1057,7 @@ data Module = Module
 -- | The optional @module ... where@ header.
 -- Example: @module M (x, type T) where@.
 data ModuleHead = ModuleHead
-  { moduleHeadAnns :: [SourceSpan],
+  { moduleHeadSourceSpan :: [SourceSpan],
     moduleHeadName :: Text,
     moduleHeadWarningPragma :: Maybe Pragma,
     moduleHeadExports :: Maybe [ExportSpec]
@@ -1122,7 +1122,7 @@ data ExportSpec
 -- | A module import declaration.
 -- Example: @import qualified Data.Map as Map hiding (lookup)@.
 data ImportDecl = ImportDecl
-  { importDeclAnns :: [SourceSpan],
+  { importDeclSourceSpan :: [SourceSpan],
     importDeclLevel :: Maybe ImportLevel,
     importDeclPackage :: Maybe Text,
     importDeclSourcePragma :: Maybe Pragma,
@@ -1147,7 +1147,7 @@ data ImportLevel
 -- | An optional import list or hiding list.
 -- Examples: @(map, foldr)@ and @hiding (map)@.
 data ImportSpec = ImportSpec
-  { importSpecAnns :: [SourceSpan],
+  { importSpecSourceSpan :: [SourceSpan],
     importSpecHiding :: Bool,
     importSpecItems :: [ImportItem]
   }
@@ -1226,7 +1226,7 @@ data Decl
 -- | One rewrite rule of a @RULES@ pragma.
 -- Example: @"map/map" [2] forall f g xs. map f (map g xs) = map (f . g) xs@.
 data RuleDecl = RuleDecl
-  { ruleAnns :: [SourceSpan],
+  { ruleSourceSpan :: [SourceSpan],
     -- | The name in double quotes. It only identifies the rule in reports.
     ruleName :: Text,
     -- | The phase control after the name, such as @[2]@ or @[~2]@.
@@ -1257,7 +1257,7 @@ data RuleActivation
 -- | One pattern variable of a rule, bound by @forall@.
 -- Examples: @xs@ and @(g :: forall b. (a -> b -> b) -> b -> b)@.
 data RuleBinder = RuleBinder
-  { ruleBinderAnns :: [SourceSpan],
+  { ruleBinderSourceSpan :: [SourceSpan],
     ruleBinderName :: UnqualifiedName,
     ruleBinderType :: Maybe Type
   }
@@ -1290,7 +1290,7 @@ data ValueDecl
 -- | One equation of a function or pattern synonym.
 -- Examples: @f x = x@ and @x :+: y = z@.
 data Match = Match
-  { matchAnns :: [SourceSpan],
+  { matchSourceSpan :: [SourceSpan],
     matchHeadForm :: MatchHeadForm,
     matchPats :: [Pattern],
     matchRhs :: Rhs Expr
@@ -1347,7 +1347,7 @@ data Rhs body
 -- | One guarded branch.
 -- Example: @| x > 0 = x@.
 data GuardedRhs body = GuardedRhs
-  { guardedRhsAnns :: [SourceSpan],
+  { guardedRhsSourceSpan :: [SourceSpan],
     guardedRhsGuards :: [GuardQualifier],
     guardedRhsBody :: body
   }
@@ -1656,7 +1656,7 @@ data TyVarBVisibility
 -- | One type-variable binder.
 -- Examples: @a@, @(a :: Type)@, @{a}@, and @@k@.
 data TyVarBinder = TyVarBinder
-  { tyVarBinderAnns :: [SourceSpan],
+  { tyVarBinderSourceSpan :: [SourceSpan],
     tyVarBinderName :: Text,
     -- | Optional kind annotation. Examples: @(a :: Type)@ and @{a :: Type}@.
     tyVarBinderKind :: Maybe Type,
@@ -1803,7 +1803,7 @@ data TypeFamilyResultSig
 -- | The injectivity annotation in a type family result signature.
 -- Example: @r -> a b@ in @type family F a b = r | r -> a b@.
 data TypeFamilyInjectivity = TypeFamilyInjectivity
-  { typeFamilyInjectivityAnns :: [SourceSpan],
+  { typeFamilyInjectivitySourceSpan :: [SourceSpan],
     typeFamilyInjectivityResult :: Text,
     typeFamilyInjectivityDetermined :: [Text]
   }
@@ -1812,7 +1812,7 @@ data TypeFamilyInjectivity = TypeFamilyInjectivity
 -- | One equation in a closed type family: @[forall binders.] LhsType = RhsType@
 -- Example: @forall a. F [a] = Maybe a@.
 data TypeFamilyEq = TypeFamilyEq
-  { typeFamilyEqAnns :: [SourceSpan],
+  { typeFamilyEqSourceSpan :: [SourceSpan],
     typeFamilyEqForall :: [TyVarBinder],
     typeFamilyEqHeadForm :: TypeHeadForm,
     typeFamilyEqLhs :: Type,
@@ -1928,7 +1928,7 @@ gadtBodyResultType body =
 -- | A field or constructor argument type with strictness/laziness markers.
 -- Examples: @a@, @!a@, @~a@, and @{-# UNPACK #-} !Int@.
 data BangType = BangType
-  { bangAnns :: [SourceSpan],
+  { bangSourceSpan :: [SourceSpan],
     bangPragmas :: [Pragma],
     bangStrict :: Bool,
     bangLazy :: Bool,
@@ -1939,7 +1939,7 @@ data BangType = BangType
 -- | A record field declaration.
 -- Example: @x, y :: Int@ in @data T = MkT { x, y :: Int }@.
 data FieldDecl = FieldDecl
-  { fieldAnns :: [SourceSpan],
+  { fieldSourceSpan :: [SourceSpan],
     fieldNames :: [UnqualifiedName],
     -- | Optional multiplicity annotation, e.g. @x %'Many :: a@.
     fieldMultiplicity :: Maybe Type,
@@ -1992,7 +1992,7 @@ data ClassDecl = ClassDecl
 -- | A functional dependency.
 -- Example: @a -> b@ in @class C a b | a -> b@.
 data FunctionalDependency = FunctionalDependency
-  { functionalDependencyAnns :: [SourceSpan],
+  { functionalDependencySourceSpan :: [SourceSpan],
     functionalDependencyDeterminers :: [Text],
     functionalDependencyDetermined :: [Text]
   }
@@ -2267,7 +2267,7 @@ peelExprAnn x = x
 -- | One @case@ or @\case@ alternative.
 -- Example: @Just x -> x@.
 data CaseAlt body = CaseAlt
-  { caseAltAnns :: [SourceSpan],
+  { caseAltSourceSpan :: [SourceSpan],
     caseAltPattern :: Pattern,
     caseAltRhs :: Rhs body
   }
@@ -2276,7 +2276,7 @@ data CaseAlt body = CaseAlt
 -- | One multi-argument @\cases@ alternative.
 -- Example: @Just x y -> x + y@.
 data LambdaCaseAlt = LambdaCaseAlt
-  { lambdaCaseAltAnns :: [SourceSpan],
+  { lambdaCaseAltSourceSpan :: [SourceSpan],
     lambdaCaseAltPats :: [Pattern],
     lambdaCaseAltRhs :: Rhs Expr
   }
@@ -2396,7 +2396,7 @@ peelArithSeqAnn s = s
 -- | Recursively strip all annotations from an AST value.
 --
 -- Removes annotation wrapper constructors (e.g. 'EAnn', 'TAnn', 'PAnn',
--- 'DeclAnn') and replaces annotation lists with @[]@.  The traversal is
+-- 'DeclAnn') and replaces source span lists with @[]@.  The traversal is
 -- bottom-up: children are stripped before their parent, so nested annotation
 -- wrappers are fully removed.
 stripAnnotations :: (Data a) => a -> a
@@ -2483,10 +2483,10 @@ stripAnnotations x = applyStrip (gmapT stripAnnotations x)
     sCmd c = c
 
     sName :: Name -> Name
-    sName name = name {nameAnns = []}
+    sName name = name {nameSourceSpan = []}
 
     sUnqualifiedName :: UnqualifiedName -> UnqualifiedName
-    sUnqualifiedName name = name {unqualifiedNameAnns = []}
+    sUnqualifiedName name = name {unqualifiedNameSourceSpan = []}
 
     sExportSpec :: ExportSpec -> ExportSpec
     sExportSpec (ExportAnn _ e) = e

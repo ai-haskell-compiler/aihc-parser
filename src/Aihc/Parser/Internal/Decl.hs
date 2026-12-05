@@ -201,7 +201,7 @@ ruleDeclParser = withSpan $ do
   rhs <- region "while parsing rule right-hand side" exprParser
   pure $ \span' ->
     RuleDecl
-      { ruleAnns = [span'],
+      { ruleSourceSpan = [span'],
         ruleName = name,
         ruleActivation = activation,
         ruleTypeBinders = typeBinders,
@@ -271,7 +271,7 @@ ruleBinderNameParser =
 ruleBinderToTyVarBinder :: RuleBinder -> TyVarBinder
 ruleBinderToTyVarBinder binder =
   TyVarBinder
-    { tyVarBinderAnns = ruleBinderAnns binder,
+    { tyVarBinderSourceSpan = ruleBinderSourceSpan binder,
       tyVarBinderName = unqualifiedNameText (ruleBinderName binder),
       tyVarBinderKind = ruleBinderType binder,
       tyVarBinderSpecificity = TyVarBSpecified,
@@ -463,7 +463,7 @@ typeFamilyInjectivityParser = withSpan $ do
   determined <- MP.some lowerIdentifierParser
   pure $ \span' ->
     TypeFamilyInjectivity
-      { typeFamilyInjectivityAnns = [span'],
+      { typeFamilyInjectivitySourceSpan = [span'],
         typeFamilyInjectivityResult = result,
         typeFamilyInjectivityDetermined = determined
       }
@@ -490,7 +490,7 @@ typeFamilyEqParser = withSpan $ do
   rhs <- typeParser
   pure $ \span' ->
     TypeFamilyEq
-      { typeFamilyEqAnns = [span'],
+      { typeFamilyEqSourceSpan = [span'],
         typeFamilyEqForall = forallBinders,
         typeFamilyEqHeadForm = headForm,
         typeFamilyEqLhs = lhs,
@@ -837,7 +837,7 @@ classFundepParser = withSpan $ do
   determines <- MP.many lowerIdentifierParser
   pure $ \span' ->
     FunctionalDependency
-      { functionalDependencyAnns = [span'],
+      { functionalDependencySourceSpan = [span'],
         functionalDependencyDeterminers = determinedBy,
         functionalDependencyDetermined = determines
       }
@@ -1664,7 +1664,7 @@ recordFieldDeclParser = withSpan $ do
   fieldTy <- recordFieldBangTypeParser
   pure $ \span' ->
     FieldDecl
-      { fieldAnns = [span'],
+      { fieldSourceSpan = [span'],
         fieldNames = names,
         fieldMultiplicity = mMult,
         fieldType = fieldTy
@@ -1696,7 +1696,7 @@ bangTypeParserWith typeP = withSpan $ do
   ty <- typeP
   pure $ \span' ->
     BangType
-      { bangAnns = [span'],
+      { bangSourceSpan = [span'],
         bangPragmas = pragmas,
         bangStrict = strict,
         bangLazy = isLazy,
@@ -1859,7 +1859,7 @@ patSynWhereMatch = withSpan $ do
   rhs <- equationRhsParser
   pure $ \span' ->
     Match
-      { matchAnns = [span'],
+      { matchSourceSpan = [span'],
         matchHeadForm = headForm,
         matchPats = pats,
         matchRhs = rhs

@@ -192,7 +192,7 @@ parseModuleWith prepare cfg input =
     Left bundle ->
       ( parseErrorBundleToSpannedText sourceName errorStream bundle,
         Module
-          { moduleAnns = [],
+          { moduleSourceSpan = [],
             moduleHead = Nothing,
             moduleLanguagePragmas = [],
             moduleImports = [],

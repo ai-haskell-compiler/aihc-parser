@@ -171,7 +171,7 @@ forceModuleHeader p =
 -- | Phase two: everything the header phase left alone, plus the parse errors.
 forceModuleBody :: ParsedModule -> ()
 forceModuleBody p =
-  rnf (moduleAnns tree) `seq`
+  rnf (moduleSourceSpan tree) `seq`
     rnf (moduleLanguagePragmas tree) `seq`
       rnf (moduleDecls tree) `seq`
         rnf (parsedErrors p)

@@ -620,7 +620,7 @@ mkNameAt tok qualifier ty txt =
 
 nameToUnqualified :: Name -> UnqualifiedName
 nameToUnqualified name =
-  UnqualifiedName (nameType name) (nameText name) (nameAnns name)
+  UnqualifiedName (nameType name) (nameText name) (nameSourceSpan name)
 
 stringTextParser :: TokParser Text
 stringTextParser =
@@ -1159,7 +1159,7 @@ functionBindValue headForm name pats rhs =
   FunctionBind
     name
     [ Match
-        { matchAnns = [],
+        { matchSourceSpan = [],
           matchHeadForm = headForm,
           matchPats = pats,
           matchRhs = rhs

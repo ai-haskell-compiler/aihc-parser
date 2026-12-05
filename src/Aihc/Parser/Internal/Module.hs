@@ -62,7 +62,7 @@ moduleParser = do
   let moduleSpan = consumedSpan inputStart startInput startOffset (MP.stateInput finalState) (MP.stateOffset finalState)
   pure
     Module
-      { moduleAnns = [moduleSpan],
+      { moduleSourceSpan = [moduleSpan],
         moduleHead = mHeader,
         moduleLanguagePragmas = concat languagePragmas,
         moduleImports = imports,

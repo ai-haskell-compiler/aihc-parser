@@ -716,7 +716,7 @@ shrinkLetDecl decl =
       ]
         <>
         -- Shrink multiple matches to a single match
-        [DeclValue (FunctionBind name [m {matchAnns = []}]) | length matches > 1, m <- matches]
+        [DeclValue (FunctionBind name [m {matchSourceSpan = []}]) | length matches > 1, m <- matches]
         -- Shrink individual matches
         <> [DeclValue (FunctionBind name ms') | ms' <- shrinkList shrinkLetMatch matches, not (null ms')]
         <> [DeclValue (FunctionBind name' matches) | name' <- shrinkUnqualifiedName name]
@@ -727,8 +727,8 @@ shrinkLetDecl decl =
 -- | Shrink a match clause within let/where/TH contexts.
 shrinkLetMatch :: Match -> [Match]
 shrinkLetMatch match =
-  [match {matchAnns = [], matchRhs = rhs'} | rhs' <- shrinkLetRhs (matchRhs match)]
-    <> [match {matchAnns = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
+  [match {matchSourceSpan = [], matchRhs = rhs'} | rhs' <- shrinkLetRhs (matchRhs match)]
+    <> [match {matchSourceSpan = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
 
 -- | Shrink an RHS within let/where/TH contexts.
 shrinkLetRhs :: Rhs Expr -> [Rhs Expr]

@@ -11,8 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** The AST no longer has dynamic annotations. The `Annotation`
   type is removed. Each annotation wrapper constructor (for example `EAnn`,
   `TAnn`, `PAnn`, and `DeclAnn`) now holds a `SourceSpan`. Each annotation
-  list field (for example `nameAnns` and `moduleAnns`) is now a
-  `[SourceSpan]`.
+  list field is now a `[SourceSpan]`, and its name ends in `SourceSpan`
+  instead of `Anns`. For example, `nameAnns` is now `nameSourceSpan` and
+  `moduleAnns` is now `moduleSourceSpan`.
 - **Breaking:** `mkAnnotation`, `mkSpanAnnotation`, and `fromAnnotation` are
   removed. Use the `SourceSpan` value directly.
 - **Breaking:** Two AST values are equal only if their source spans are
