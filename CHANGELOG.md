@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   file, with their layout states. Thus a tree that a caller kept without
   forcing its spans used much more memory than the tree itself. The module
   span (`moduleSourceSpan`) kept all the tokens of the file. The span stays
-  lazy, and the parser does not do more work.
+  lazy. The parser allocates about 1% more.
 
 ## [8.0.0.0] - 2026-12-06
 
