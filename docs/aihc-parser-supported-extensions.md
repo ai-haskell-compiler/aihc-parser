@@ -36,7 +36,7 @@
 | ForeignFunctionInterface  |   🟢    | 40/40         |
 | FunctionalDependencies    |   🟢    | 7/7           |
 | GADTSyntax                |   🟢    | 11/11         |
-| GADTs                     |   🟢    | 15/15         |
+| GADTs                     |   🟢    | 17/17         |
 | GHC2021                   |   🟢    | 44/44         |
 | GHCForeignImportPrim      |   🟢    | 1/1           |
 | Haskell2010               |   🟢    | 17/17         |
@@ -61,7 +61,7 @@
 | NumericUnderscores        |   🟢    | 4/4           |
 | OverlappingInstances      |   🟢    | 1/1           |
 | OverloadedLabels          |   🟢    | 6/6           |
-| OverloadedRecordDot       |   🟢    | 8/8           |
+| OverloadedRecordDot       |   🟢    | 9/9           |
 | PackageImports            |   🟢    | 6/6           |
 | ParallelListComp          |   🟢    | 3/3           |
 | PartialTypeSignatures     |   🟢    | 22/22         |
@@ -89,7 +89,7 @@
 | TypeAbstractions          |   🟢    | 5/5           |
 | TypeApplications          |   🟢    | 15/15         |
 | TypeData                  |   🟢    | 1/1           |
-| TypeFamilies              |   🟢    | 61/61         |
+| TypeFamilies              |   🟢    | 63/63         |
 | TypeFamilyDependencies    |   🟢    | 4/4           |
 | TypeOperators             |   🟢    | 71/71         |
 | UnboxedSums               |   🟢    | 13/13         |
