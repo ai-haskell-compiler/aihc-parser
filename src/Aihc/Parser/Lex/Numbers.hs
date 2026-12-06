@@ -11,7 +11,7 @@ module Aihc.Parser.Lex.Numbers
 where
 
 import Aihc.Parser.Lex.Types
-import Aihc.Parser.Syntax (Extension (ExtendedLiterals, MagicHash, NumericUnderscores), FloatType (..), NumericType (..))
+import Aihc.Parser.Syntax.Core (Extension (ExtendedLiterals, MagicHash, NumericUnderscores), FloatType (..), NumericType (..))
 import Data.Char (digitToInt, isAsciiLower, isAsciiUpper, isDigit, isHexDigit, isOctDigit)
 import Data.Maybe (fromMaybe)
 import Data.Ratio ((%))

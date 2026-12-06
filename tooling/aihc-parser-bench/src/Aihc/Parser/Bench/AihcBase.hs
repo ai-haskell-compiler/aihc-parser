@@ -48,6 +48,7 @@ import Aihc.Parser.Bench.Benchmark
   )
 import Aihc.Parser.Bench.CLI (AihcBaseOptions (..))
 import Aihc.Parser.Bench.Parsers (prepareSourceAndExtensionsWithCpp)
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Syntax
   ( Module (..),
     SourceSpan,
@@ -171,7 +172,7 @@ forceModuleHeader p =
 -- | Phase two: everything the header phase left alone, plus the parse errors.
 forceModuleBody :: ParsedModule -> ()
 forceModuleBody p =
-  rnf (moduleAnns tree) `seq`
+  rnf (moduleSourceSpan tree) `seq`
     rnf (moduleLanguagePragmas tree) `seq`
       rnf (moduleDecls tree) `seq`
         rnf (parsedErrors p)

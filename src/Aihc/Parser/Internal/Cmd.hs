@@ -10,7 +10,7 @@ import Aihc.Parser.Internal.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Expr (atomExprParser, caseRhsParserWithBodyParser, cmdArrAppLhsParser, exprParser, parseLetDeclsParser, parseLetDeclsStmtParser)
 import Aihc.Parser.Internal.Pattern (apatParser, caseAltPatternParser, patternParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), mkFoundToken)
 import Text.Megaparsec ((<|>))
 import Text.Megaparsec qualified as MP
@@ -90,13 +90,13 @@ cmdArrTailParser = do
 
 -- | Parse a command do-block: @do { cstmt ; ... }@
 cmdDoParser :: TokParser Cmd
-cmdDoParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
+cmdDoParser = withSpanAnn CmdSourceSpan $ do
   expectedTok TkKeywordDo
   CmdDo <$> bracedSemiSep1 cmdStmtParser
 
 -- | Parse a command if-then-else: @if exp then cmd else cmd@
 cmdIfParser :: TokParser Cmd
-cmdIfParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
+cmdIfParser = withSpanAnn CmdSourceSpan $ do
   expectedTok TkKeywordIf
   cond <- exprParser
   skipSemicolons
@@ -108,7 +108,7 @@ cmdIfParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
 
 -- | Parse a command case: @case exp of { calts }@
 cmdCaseParser :: TokParser Cmd
-cmdCaseParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
+cmdCaseParser = withSpanAnn CmdSourceSpan $ do
   expectedTok TkKeywordCase
   scrut <- region "while parsing case scrutinee" exprParser
   expectedTok TkKeywordOf
@@ -119,18 +119,18 @@ cmdCaseAltParser :: TokParser (CaseAlt Cmd)
 cmdCaseAltParser = withSpan $ do
   pat <- caseAltPatternParser
   rhs <- caseRhsParserWithBodyParser cmdParser
-  pure (\span' -> CaseAlt [mkSpanAnnotation span'] pat rhs)
+  pure (\span' -> CaseAlt span' pat rhs)
 
 -- | Parse a command let: @let decls in cmd@
 cmdLetParser :: TokParser Cmd
-cmdLetParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
+cmdLetParser = withSpanAnn CmdSourceSpan $ do
   decls <- parseLetDeclsParser
   expectedTok TkKeywordIn
   CmdLet decls <$> cmdParser
 
 -- | Parse a command lambda: @\\pats -> cmd@
 cmdLamParser :: TokParser Cmd
-cmdLamParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
+cmdLamParser = withSpanAnn CmdSourceSpan $ do
   expectedTok TkReservedBackslash
   pats <- MP.some apatParser
   expectedTok TkReservedRightArrow
@@ -139,7 +139,7 @@ cmdLamParser = withSpanAnn (CmdAnn . mkSpanAnnotation) $ do
 -- | Parse a parenthesised command: @( cmd )@
 cmdParenParser :: TokParser Cmd
 cmdParenParser =
-  withSpanAnn (CmdAnn . mkSpanAnnotation) $
+  withSpanAnn CmdSourceSpan $
     CmdPar <$> parens cmdParser
 
 -- | Parse a do-statement in command context (arrow do).
@@ -171,7 +171,7 @@ startsWithPatternBind =
 -- | Parse a command do-statement: @cmd@ or @pat <- cmd@.
 -- Uses the expression-first approach: parse as expression, check for @<-@.
 cmdBindOrBodyStmtParser :: TokParser (DoStmt Cmd)
-cmdBindOrBodyStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
+cmdBindOrBodyStmtParser = withSpanAnn DoSourceSpan $ do
   -- Arrow tails (-<, -<<) belong to the command level, not the expression.
   expr <- exprParser
   hasArrow <- optionalTok TkReservedLeftArrow
@@ -195,7 +195,7 @@ cmdBindOrBodyStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
 -- | Parse a command bind statement where the pattern is unambiguously a
 -- pattern (starts with !, ~, or x@).
 cmdBindStmtParser :: TokParser (DoStmt Cmd)
-cmdBindStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
+cmdBindStmtParser = withSpanAnn DoSourceSpan $ do
   pat <- patternParser
   expectedTok TkReservedLeftArrow
   cmd <- region "while parsing '<-' binding" cmdParser
@@ -204,17 +204,17 @@ cmdBindStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
 -- | Parse a body-only command statement (fallback from cmdStmtParser).
 cmdBodyStmtParser :: TokParser (DoStmt Cmd)
 cmdBodyStmtParser =
-  withSpanAnn (DoAnn . mkSpanAnnotation) $
+  withSpanAnn DoSourceSpan $
     DoExpr <$> cmdParser
 
 -- | Parse a command let-statement: @let decls@
 cmdLetStmtParser :: TokParser (DoStmt Cmd)
 cmdLetStmtParser =
-  withSpanAnn (DoAnn . mkSpanAnnotation) $
+  withSpanAnn DoSourceSpan $
     DoLetDecls <$> parseLetDeclsStmtParser
 
 -- | Parse a command rec-statement: @rec { cstmts }@
 cmdRecStmtParser :: TokParser (DoStmt Cmd)
-cmdRecStmtParser = withSpanAnn (DoAnn . mkSpanAnnotation) $ do
+cmdRecStmtParser = withSpanAnn DoSourceSpan $ do
   expectedTok TkKeywordRec
   DoRecStmt <$> bracedSemiSep1 cmdStmtParser

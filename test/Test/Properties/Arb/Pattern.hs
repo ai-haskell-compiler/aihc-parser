@@ -194,7 +194,7 @@ shrinkPattern :: Pattern -> [Pattern]
 shrinkPattern pat =
   [PWildcard | pat /= PWildcard]
     <> case pat of
-      PAnn _ sub -> shrinkPattern sub
+      PSourceSpan _ sub -> shrinkPattern sub
       PVar name ->
         [PVar shrunk | shrunk <- shrinkUnqualifiedName name]
       PTypeBinder binder -> [PTypeBinder binder' | binder' <- shrinkTyVarBinder binder]
@@ -290,14 +290,14 @@ shrinkField field =
 
 shrinkLiteral :: Literal -> [Literal]
 shrinkLiteral lit =
-  case peelLiteralAnn lit of
+  case peelLiteralSourceSpan lit of
     LitInt value _ _ -> [mkIntLiteral shrunk | shrunk <- shrinkIntegral value]
     LitFloat value _ _ -> [mkFloatLiteral shrunk | shrunk <- shrinkFloat value, shrunk >= 0]
     LitChar c _ -> [mkCharLiteral shrunk | shrunk <- shrink c]
     LitCharHash c _ -> [LitCharHash shrunk (T.pack (show shrunk) <> "#") | shrunk <- shrink c]
     LitString txt _ -> [mkStringLiteral (T.pack shrunk) | shrunk <- shrink (T.unpack txt)]
     LitStringHash txt _ -> [LitStringHash (T.pack shrunk) (T.pack (show shrunk) <> "#") | shrunk <- shrink (T.unpack txt)]
-    LitAnn {} -> error "unreachable"
+    LitSourceSpan {} -> error "unreachable"
 
 shrinkNumericLiteral :: Literal -> [Literal]
 shrinkNumericLiteral lit =

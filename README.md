@@ -56,6 +56,30 @@ syntax is accepted and whether `aihc-parser` builds the same AST that GHC does.
 For the current support overview, see
 [aihc-parser-supported-extensions.md](docs/aihc-parser-supported-extensions.md).
 
+## Optional Instances
+
+The `Data`, `Generic`, and `NFData` instances take a long time to compile, so
+the main library does not include them. They are in public sublibraries:
+
+| Sublibrary            | Module                          | Instances                                               |
+| --------------------- | ------------------------------- | ------------------------------------------------------- |
+| `aihc-parser:data`    | `Aihc.Parser.Instances.Data`    | `Data` for the AST and `LexTokenKind`                   |
+| `aihc-parser:generic` | `Aihc.Parser.Instances.Generic` | `Generic` for the AST, the tokens, and the parser types |
+| `aihc-parser:nfdata`  | `Aihc.Parser.Instances.NFData`  | `NFData` for the AST, the tokens, and the parser types  |
+
+To use the `NFData` instances, add the sublibrary to `build-depends`:
+
+```cabal
+build-depends:
+  aihc-parser:{aihc-parser, nfdata}
+```
+
+Then import the module to bring the instances into scope:
+
+```haskell
+import Aihc.Parser.Instances.NFData ()
+```
+
 ## Caveats
 
 `aihc-parser` is ready to try, but it has not had anything like GHC's years of

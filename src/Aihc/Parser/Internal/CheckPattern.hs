@@ -21,7 +21,7 @@ module Aihc.Parser.Internal.CheckPattern
 where
 
 import Aihc.Parser.Internal.Common (TokParser, isConLikeName, isExtensionEnabled, liftCheck, nameToUnqualified)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 
@@ -40,7 +40,7 @@ checkPattern expr = do
 -- interpreted as a valid pattern.
 checkPatternWith :: Bool -> Expr -> Either Text Pattern
 checkPatternWith nPlusK expr = case expr of
-  EAnn ann sub -> fmap (PAnn ann) (checkPattern' sub)
+  ESourceSpan ann sub -> fmap (PSourceSpan ann) (checkPattern' sub)
   EPragma pragma _ -> checkPragmaPattern pragma
   -- Variables and constructors
   EVar name
@@ -91,7 +91,7 @@ checkPatternWith nPlusK expr = case expr of
   EApp f x -> do
     fPat <- checkPattern' f
     xPat <- checkPattern' x
-    case peelPatternAnn fPat of
+    case peelPatternSourceSpan fPat of
       PCon name typeArgs args -> Right (PCon name typeArgs (args ++ [xPat]))
       PBuiltinCon con typeArgs args -> Right (PBuiltinCon con typeArgs (args ++ [xPat]))
       _ -> Left "invalid pattern: application of non-constructor"
@@ -136,7 +136,7 @@ checkPatternWith nPlusK expr = case expr of
   EGetFieldProjection {} -> Left "unexpected projection section in pattern"
   ETypeApp fun ty -> do
     funPat <- checkPattern' fun
-    case peelPatternAnn funPat of
+    case peelPatternSourceSpan funPat of
       PCon name typeArgs args -> Right (PCon name (typeArgs ++ [ty]) args)
       PBuiltinCon con typeArgs args -> Right (PBuiltinCon con (typeArgs ++ [ty]) args)
       _ -> Left "unexpected type application in pattern"
@@ -177,7 +177,7 @@ checkNegLitPattern :: Expr -> Either Text Pattern
 checkNegLitPattern inner = case inner of
   EInt n nt repr -> Right (PNegLit (LitInt n nt repr))
   EFloat x ft repr -> Right (PNegLit (LitFloat x ft repr))
-  EAnn ann sub -> fmap (PAnn ann) (checkNegLitPattern sub)
+  ESourceSpan ann sub -> fmap (PSourceSpan ann) (checkNegLitPattern sub)
   _ -> Left "negation in pattern requires a numeric literal"
 
 -- | Try to interpret @l op r@ as an n+k pattern such as @n+1@.
@@ -195,7 +195,7 @@ nPlusKPattern l op r
   where
     nPlusKVar e =
       case e of
-        EAnn _ sub -> nPlusKVar sub
+        ESourceSpan _ sub -> nPlusKVar sub
         EVar name
           | isNothing (nameQualifier name),
             nameType name == NameVarId,
@@ -204,7 +204,7 @@ nPlusKPattern l op r
         _ -> Nothing
     nPlusKLiteral e =
       case e of
-        EAnn ann sub -> LitAnn ann <$> nPlusKLiteral sub
+        ESourceSpan ann sub -> LitSourceSpan ann <$> nPlusKLiteral sub
         EInt n TInteger repr -> Just (LitInt n TInteger repr)
         _ -> Nothing
 

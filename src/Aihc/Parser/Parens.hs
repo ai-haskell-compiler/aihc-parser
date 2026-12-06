@@ -49,27 +49,27 @@ import Data.Text qualified as T
 -- | Wrap an expression in 'EParen' if the predicate holds, unless it is
 -- already parenthesised.
 wrapExpr :: Bool -> Expr -> Expr
-wrapExpr True (EAnn ann sub) = EAnn ann (wrapExpr True sub)
+wrapExpr True (ESourceSpan ann sub) = ESourceSpan ann (wrapExpr True sub)
 wrapExpr True e@EParen {} = e
 wrapExpr True e = EParen e
 wrapExpr False e = e
 
 wrapCmd :: Bool -> Cmd -> Cmd
-wrapCmd True (CmdAnn ann sub) = CmdAnn ann (wrapCmd True sub)
+wrapCmd True (CmdSourceSpan ann sub) = CmdSourceSpan ann (wrapCmd True sub)
 wrapCmd True c@CmdPar {} = c
 wrapCmd True c = CmdPar c
 wrapCmd False c = c
 
 -- | Wrap a pattern in 'PParen' if the predicate holds, unless already wrapped.
 wrapPat :: Bool -> Pattern -> Pattern
-wrapPat True (PAnn ann sub) = PAnn ann (wrapPat True sub)
+wrapPat True (PSourceSpan ann sub) = PSourceSpan ann (wrapPat True sub)
 wrapPat True p@PParen {} = p
 wrapPat True p = PParen p
 wrapPat False p = p
 
 -- | Wrap a type in 'TParen' if the predicate holds, unless already wrapped.
 wrapTy :: Bool -> Type -> Type
-wrapTy True (TAnn ann sub) = TAnn ann (wrapTy True sub)
+wrapTy True (TSourceSpan ann sub) = TSourceSpan ann (wrapTy True sub)
 wrapTy True t@TParen {} = t
 wrapTy True t = TParen t
 wrapTy False t = t
@@ -82,7 +82,7 @@ wrapTy False t = t
 -- parentheses as a function argument when BlockArguments is enabled.
 isBlockExpr :: Expr -> Bool
 isBlockExpr = \case
-  EAnn _ sub -> isBlockExpr sub
+  ESourceSpan _ sub -> isBlockExpr sub
   EIf {} -> True
   EMultiWayIf {} -> True
   ECase {} -> True
@@ -97,7 +97,7 @@ isBlockExpr = \case
 -- | Check if an expression is "greedy" - i.e., it could consume trailing syntax.
 isGreedyExpr :: Expr -> Bool
 isGreedyExpr = \case
-  EAnn _ sub -> isGreedyExpr sub
+  ESourceSpan _ sub -> isGreedyExpr sub
   ECase {} -> True
   EIf {} -> True
   EMultiWayIf {} -> True
@@ -117,7 +117,7 @@ isGreedyExpr = \case
 -- capture a trailing where clause.
 isOpenEnded :: Expr -> Bool
 isOpenEnded = \case
-  EAnn _ sub -> isOpenEnded sub
+  ESourceSpan _ sub -> isOpenEnded sub
   ECase _ alts -> not (null alts)
   EIf {} -> True
   EMultiWayIf {} -> True
@@ -133,7 +133,7 @@ isOpenEnded = \case
 -- | Does the pretty-printed form of an expression end with @:: Type@?
 endsWithTypeSig :: Expr -> Bool
 endsWithTypeSig = \case
-  EAnn _ sub -> endsWithTypeSig sub
+  ESourceSpan _ sub -> endsWithTypeSig sub
   ETypeSig {} -> True
   ELetDecls _ body -> endsWithTypeSig body
   ELambdaPats _ body -> endsWithTypeSig body
@@ -162,7 +162,7 @@ endsWithTypeSig = \case
 -- - MagicHash: @'c'#.field@ or @x#.field@ — the @#.@ merges into an operator
 needsParensBeforeDot :: Expr -> Bool
 needsParensBeforeDot = \case
-  EAnn _ sub -> needsParensBeforeDot sub
+  ESourceSpan _ sub -> needsParensBeforeDot sub
   ENegate inner -> startsWithPrimitiveLiteral inner
   EVar name -> nameNeedsParensBeforeDot name
   ETHSplice body -> spliceBodyNeedsParensBeforeDot body
@@ -186,7 +186,7 @@ needsParensBeforeDot = \case
 
 spliceBodyNeedsParensBeforeDot :: Expr -> Bool
 spliceBodyNeedsParensBeforeDot = \case
-  EAnn _ sub -> spliceBodyNeedsParensBeforeDot sub
+  ESourceSpan _ sub -> spliceBodyNeedsParensBeforeDot sub
   EVar name ->
     T.isSuffixOf "#" (nameText name)
       || ( isJust (nameQualifier name)
@@ -217,7 +217,7 @@ nameNeedsParensBeforeDot name =
 
 thNameQuoteNeedsParensBeforeDot :: Expr -> Bool
 thNameQuoteNeedsParensBeforeDot = \case
-  EAnn _ sub -> thNameQuoteNeedsParensBeforeDot sub
+  ESourceSpan _ sub -> thNameQuoteNeedsParensBeforeDot sub
   EVar name ->
     T.isSuffixOf "#" (nameText name)
       || ( isJust (nameQualifier name)
@@ -231,7 +231,7 @@ thNameQuoteNeedsParensBeforeDot = \case
 
 thTypeNameQuoteNeedsParensBeforeDot :: Type -> Bool
 thTypeNameQuoteNeedsParensBeforeDot = \case
-  TAnn _ sub -> thTypeNameQuoteNeedsParensBeforeDot sub
+  TSourceSpan _ sub -> thTypeNameQuoteNeedsParensBeforeDot sub
   TCon name _ ->
     case nameType name of
       NameVarSym -> False
@@ -245,7 +245,7 @@ thTypeNameQuoteNeedsParensBeforeDot = \case
 -- | Check whether an expression's pretty-printed form starts with a block form.
 startsWithBlockExpr :: Expr -> Bool
 startsWithBlockExpr = \case
-  EAnn _ sub -> startsWithBlockExpr sub
+  ESourceSpan _ sub -> startsWithBlockExpr sub
   EInfix lhs _ _ -> startsWithBlockExpr lhs
   EApp fn _ -> startsWithBlockExpr fn
   ERecordUpd base _ -> startsWithBlockExpr base
@@ -261,7 +261,7 @@ startsWithBlockExpr = \case
 startsWithPrimitiveLiteral :: Expr -> Bool
 startsWithPrimitiveLiteral = go
   where
-    go (EAnn _ sub) = go sub
+    go (ESourceSpan _ sub) = go sub
     go (EInt _ nt _) = nt /= TInteger
     go (EFloat _ ft _) = ft /= TFractional
     go (EApp fn _) = go fn
@@ -286,7 +286,7 @@ data ExprCtx
   | CtxGuarded
 
 needsExprParens :: ExprCtx -> Expr -> Bool
-needsExprParens ctx (EAnn _ sub) = needsExprParens ctx sub
+needsExprParens ctx (ESourceSpan _ sub) = needsExprParens ctx sub
 needsExprParens ctx expr =
   case ctx of
     CtxInfixRhs protectOpenEnded ->
@@ -373,9 +373,9 @@ exprCtxPrec ctx expr =
       | otherwise -> 3
     CtxSectionRhs -> 0
     CtxTypeSigBody
-      | ECase {} <- peelExprAnn expr -> 0
-      | EMultiWayIf {} <- peelExprAnn expr -> 0
-      | EDo {} <- peelExprAnn expr -> 0
+      | ECase {} <- peelExprSourceSpan expr -> 0
+      | EMultiWayIf {} <- peelExprSourceSpan expr -> 0
+      | EDo {} <- peelExprSourceSpan expr -> 0
       | otherwise -> 1
     CtxGuarded -> 0
 
@@ -383,7 +383,7 @@ exprCtxPrec ctx expr =
 -- RHS from reassociating with the section operator.
 addSectionLhsParens :: Expr -> Expr
 addSectionLhsParens expr =
-  case peelExprAnn expr of
+  case peelExprSourceSpan expr of
     EInfix lhs op rhs ->
       EInfix
         (addExprParensIn CtxInfixLhs lhs)
@@ -395,7 +395,7 @@ addSectionLhsParens expr =
     _ -> addExprParensPrec 1 expr
   where
     addSectionInfixRhsParens rhs =
-      case peelExprAnn rhs of
+      case peelExprSourceSpan rhs of
         EInfix {} -> wrapExpr True (addSectionLhsParens rhs)
         _ | isOpenEnded rhs -> wrapExpr True (addExprParens rhs)
         _ -> addExprParensIn (CtxInfixRhs False) rhs
@@ -418,7 +418,7 @@ data TypeCtx
   | CtxKindSig
 
 needsTypeParens :: TypeCtx -> Type -> Bool
-needsTypeParens ctx (TAnn _ sub) = needsTypeParens ctx sub
+needsTypeParens ctx (TSourceSpan _ sub) = needsTypeParens ctx sub
 needsTypeParens ctx ty =
   case ctx of
     CtxTypeFunArg ->
@@ -547,7 +547,7 @@ data GuardArrow = GuardArrow | GuardEquals
 
 guardExprNeedsParensWith :: (Type -> Bool) -> GuardArrow -> Expr -> Bool
 guardExprNeedsParensWith typeSigNeedsParens arrow = \case
-  EAnn _ sub -> guardExprNeedsParensWith typeSigNeedsParens arrow sub
+  ESourceSpan _ sub -> guardExprNeedsParensWith typeSigNeedsParens arrow sub
   ETypeSig _ ty ->
     case arrow of
       GuardArrow -> typeSigNeedsParens ty
@@ -562,7 +562,7 @@ guardExprNeedsParensWith typeSigNeedsParens arrow = \case
 trailingTypeSigNeedsParens :: (Type -> Bool) -> Expr -> Bool
 trailingTypeSigNeedsParens typeSigNeedsParens expr =
   case expr of
-    EAnn _ sub -> trailingTypeSigNeedsParens typeSigNeedsParens sub
+    ESourceSpan _ sub -> trailingTypeSigNeedsParens typeSigNeedsParens sub
     ETypeSig _ ty -> typeSigNeedsParens ty
     ELetDecls _ body -> trailingTypeSigNeedsParens typeSigNeedsParens body
     ELambdaPats _ body -> trailingTypeSigNeedsParens typeSigNeedsParens body
@@ -575,7 +575,7 @@ trailingTypeSigNeedsParens typeSigNeedsParens expr =
 typeHasFunctionArrow :: Type -> Bool
 typeHasFunctionArrow ty =
   case ty of
-    TAnn _ sub -> typeHasFunctionArrow sub
+    TSourceSpan _ sub -> typeHasFunctionArrow sub
     TParen sub -> typeHasFunctionArrow sub
     TForall _ inner -> typeHasFunctionArrow inner
     TContext _ inner -> typeHasFunctionArrow inner
@@ -589,10 +589,10 @@ typeHasFunctionArrow ty =
 
 -- | Parenthesise an entire module.
 --
--- >>> shorthand $ addModuleParens (Module [] Nothing [] [] [DeclTypeSig ["f"] (TKindSig TWildcard TWildcard)])
+-- >>> shorthand $ addModuleParens (Module noSourceSpan Nothing [] [] [DeclTypeSig ["f"] (TKindSig TWildcard TWildcard)])
 -- Module {[DeclTypeSig ["f"] (TParen (TKindSig (TWildcard) (TWildcard)))]}
 --
--- >>> shorthand $ addModuleParens (Module [] Nothing [] [] [DeclTypeSig ["f"] (TCon "Int" Unpromoted)])
+-- >>> shorthand $ addModuleParens (Module noSourceSpan Nothing [] [] [DeclTypeSig ["f"] (TCon "Int" Unpromoted)])
 -- Module {[DeclTypeSig ["f"] (TCon "Int")]}
 addModuleParens :: Module -> Module
 addModuleParens modu =
@@ -614,7 +614,7 @@ addModuleParens modu =
 addDeclParens :: Decl -> Decl
 addDeclParens decl =
   case decl of
-    DeclAnn ann sub -> DeclAnn ann (addDeclParens sub)
+    DeclSourceSpan ann sub -> DeclSourceSpan ann (addDeclParens sub)
     DeclValue vdecl -> DeclValue (addValueDeclParens vdecl)
     DeclImplicitParam name body whereDecls ->
       DeclImplicitParam name (addExprParens body) (fmap (map addDeclParens) whereDecls)
@@ -670,7 +670,7 @@ addValueDeclParens vdecl =
 addPatternBindLhsParens :: Pattern -> Rhs Expr -> Pattern
 addPatternBindLhsParens pat rhs =
   case pat of
-    PAnn ann sub -> PAnn ann (addPatternBindLhsParens sub rhs)
+    PSourceSpan ann sub -> PSourceSpan ann (addPatternBindLhsParens sub rhs)
     PTypeSig inner ty ->
       wrapPat
         (typedPatternBindLhsNeedsParens inner)
@@ -681,7 +681,7 @@ addPatternBindLhsParens pat rhs =
     _ -> wrapLeadingNPlusK (addPatternParens pat)
 
 typedPatternBindLhsNeedsParens :: Pattern -> Bool
-typedPatternBindLhsNeedsParens (PAnn _ sub) = typedPatternBindLhsNeedsParens sub
+typedPatternBindLhsNeedsParens (PSourceSpan _ sub) = typedPatternBindLhsNeedsParens sub
 typedPatternBindLhsNeedsParens (PCon name typeArgs args) =
   not (null typeArgs) || not (null args) || isNothing (nameQualifier name)
 -- An unapplied built-in constructor already carries its own delimiters, so
@@ -739,7 +739,7 @@ addGuardQualifiersParens arrow quals =
 addGuardQualifierParens :: GuardArrow -> Bool -> GuardQualifier -> GuardQualifier
 addGuardQualifierParens arrow isLast qual =
   case qual of
-    GuardAnn ann inner -> GuardAnn ann (addGuardQualifierParens arrow isLast inner)
+    GuardSourceSpan ann inner -> GuardSourceSpan ann (addGuardQualifierParens arrow isLast inner)
     GuardExpr expr -> GuardExpr (addGuardExprParens arrow expr)
     GuardPat pat expr -> GuardPat (addPatternParens pat) (addPatternGuardExprParens arrow isLast expr)
     GuardLet decls -> GuardLet (map addDeclParens decls)
@@ -810,7 +810,7 @@ addDerivingStrategyParens strategy =
 addDataConDeclParens :: DataConDecl -> DataConDecl
 addDataConDeclParens con =
   case con of
-    DataConAnn ann inner -> DataConAnn ann (addDataConDeclParens inner)
+    DataConSourceSpan ann inner -> DataConSourceSpan ann (addDataConDeclParens inner)
     PrefixCon forallVars constraints name fields ->
       PrefixCon (map addTyVarBinderParens forallVars) (addContextConstraints constraints) name (map addPrefixConBangTypeParens fields)
     InfixCon forallVars constraints lhs op rhs ->
@@ -842,7 +842,7 @@ addBangTypeParens bt =
 -- when the type's rendering starts with a symbol character that would fuse
 -- with the ! or ~ to form a single operator token.
 bangTypeNeedsPrefixParens :: Type -> Bool
-bangTypeNeedsPrefixParens (TAnn _ sub) = bangTypeNeedsPrefixParens sub
+bangTypeNeedsPrefixParens (TSourceSpan _ sub) = bangTypeNeedsPrefixParens sub
 bangTypeNeedsPrefixParens (TParen _) = False
 bangTypeNeedsPrefixParens TStar {} = True
 bangTypeNeedsPrefixParens (TCon _ Promoted) = True
@@ -895,7 +895,7 @@ addInfixConBangTypeParens bt =
 -- data-con parsers are tried before the infix parser, so the remaining types
 -- must be parenthesized to prevent ambiguity.
 infixConOperandNeedsParens :: Type -> Bool
-infixConOperandNeedsParens (TAnn _ sub) = infixConOperandNeedsParens sub
+infixConOperandNeedsParens (TSourceSpan _ sub) = infixConOperandNeedsParens sub
 infixConOperandNeedsParens (TParen _) = False
 infixConOperandNeedsParens (TTuple Boxed _ _) = False
 infixConOperandNeedsParens (TTuple Unboxed _ _) = False
@@ -910,7 +910,7 @@ infixConOperandNeedsParens (TTypeApp f _) = infixConOperandNeedsParens f
 infixConOperandNeedsParens _ = False
 
 prefixConBangTypeNeedsParens :: Type -> Bool
-prefixConBangTypeNeedsParens (TAnn _ sub) = prefixConBangTypeNeedsParens sub
+prefixConBangTypeNeedsParens (TSourceSpan _ sub) = prefixConBangTypeNeedsParens sub
 prefixConBangTypeNeedsParens TImplicitParam {} = True
 prefixConBangTypeNeedsParens _ = False
 
@@ -966,7 +966,7 @@ addClassDeclParens decl =
 addClassItemParens :: ClassDeclItem -> ClassDeclItem
 addClassItemParens item =
   case item of
-    ClassItemAnn ann sub -> ClassItemAnn ann (addClassItemParens sub)
+    ClassItemSourceSpan ann sub -> ClassItemSourceSpan ann (addClassItemParens sub)
     ClassItemTypeSig names ty -> ClassItemTypeSig names (addSignatureTypeParens ty)
     ClassItemDefaultSig name ty -> ClassItemDefaultSig name (addSignatureTypeParens ty)
     ClassItemFixity {} -> item
@@ -987,7 +987,7 @@ addInstanceDeclParens decl =
 addInstanceItemParens :: InstanceDeclItem -> InstanceDeclItem
 addInstanceItemParens item =
   case item of
-    InstanceItemAnn ann inner -> InstanceItemAnn ann (addInstanceItemParens inner)
+    InstanceItemSourceSpan ann inner -> InstanceItemSourceSpan ann (addInstanceItemParens inner)
     InstanceItemBind vdecl -> InstanceItemBind (addValueDeclParens vdecl)
     InstanceItemTypeSig names ty -> InstanceItemTypeSig names (addSignatureTypeParens ty)
     InstanceItemFixity {} -> item
@@ -1050,9 +1050,9 @@ addTypeFamilyLhsParens headForm ty =
   case headForm of
     TypeHeadPrefix -> addSignatureTypeParens ty
     TypeHeadInfix ->
-      case peelTypeAnn ty of
+      case peelTypeSourceSpan ty of
         TApp l r ->
-          case peelTypeAnn l of
+          case peelTypeSourceSpan l of
             TApp op lhs ->
               TApp
                 (TApp (addSignatureTypeParens op) (addTypeIn CtxTypeFamilyOperand lhs))
@@ -1074,7 +1074,7 @@ addDataFamilyInstParens dfi =
 
 addDataFamilyInstHeadParens :: Bool -> Type -> Type
 addDataFamilyInstHeadParens followedByKindSig ty =
-  case (followedByKindSig, peelTypeAnn ty) of
+  case (followedByKindSig, peelTypeSourceSpan ty) of
     (True, TImplicitParam {}) -> wrapTy True (addSignatureTypeParens ty)
     _ -> addSignatureTypeParens ty
 
@@ -1102,7 +1102,7 @@ addExprParensIn ctx expr =
 flattenApps :: Expr -> (Expr, [Expr])
 flattenApps = go []
   where
-    go args (EAnn _ x) = go args x
+    go args (ESourceSpan _ x) = go args x
     go args (EApp fn arg) = go (arg : args) fn
     go args root = (root, args)
 
@@ -1196,7 +1196,7 @@ addExprParensPrec prec expr =
     EParen inner ->
       -- If inner is a section or projection, addExprParens(inner) already produces EParen(section/projection).
       -- Delegating avoids double-wrapping and maintains idempotency.
-      case peelExprAnn inner of
+      case peelExprSourceSpan inner of
         ESectionL {} -> addExprParens inner
         ESectionR {} -> addExprParens inner
         EGetFieldProjection {} -> addExprParens inner
@@ -1214,10 +1214,10 @@ addExprParensPrec prec expr =
       -- EPragma is transparent w.r.t. precedence: wrapping decisions are made
       -- by the outer context via needsExprParens, not by a self-prec check.
       EPragma pragma (addExprParens inner)
-    EAnn ann sub -> EAnn ann (addExprParensPrec prec sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addExprParensPrec prec sub)
   where
     isTypeSig :: Expr -> Bool
-    isTypeSig (EAnn _ sub) = isTypeSig sub
+    isTypeSig (ESourceSpan _ sub) = isTypeSig sub
     isTypeSig (ETypeSig {}) = True
     isTypeSig _ = False
 
@@ -1256,14 +1256,14 @@ withStaticRoot root args addRoot addArgs =
     Nothing -> foldl EApp (addRoot root) (addArgs args)
   where
     splitStaticRoot = \case
-      EAnn ann sub -> first (EAnn ann .) <$> splitStaticRoot sub
+      ESourceSpan ann sub -> first (ESourceSpan ann .) <$> splitStaticRoot sub
       EStatic body -> Just (EStatic, body)
       _ -> Nothing
 
 addSpliceBodyParens :: Expr -> Expr
 addSpliceBodyParens body =
   case body of
-    EAnn ann sub -> EAnn ann (addSpliceBodyParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addSpliceBodyParens sub)
     -- Bare variable names, including qualified names like $A.a, use the
     -- compact splice syntax. Symbolic names still render with their own
     -- operator parentheses, e.g. $(A.+).
@@ -1277,7 +1277,7 @@ addSpliceBodyParens body =
     -- A body that was already parenthesized keeps exactly one wrapper for
     -- sections/projections, whose addExprParens result is itself an EParen.
     EParen inner ->
-      case peelExprAnn inner of
+      case peelExprSourceSpan inner of
         ESectionL {} -> addExprParens inner
         ESectionR {} -> addExprParens inner
         EGetFieldProjection {} -> addExprParens inner
@@ -1293,7 +1293,7 @@ needsParensBeforeDotField base field =
 hexIntegerLiteralDotNeedsParens :: Expr -> Name -> Bool
 hexIntegerLiteralDotNeedsParens expr field =
   case expr of
-    EAnn _ sub -> hexIntegerLiteralDotNeedsParens sub field
+    ESourceSpan _ sub -> hexIntegerLiteralDotNeedsParens sub field
     EInt _ TInteger repr -> isHexIntegerLiteral repr && fieldStartsWithHexDigit field
     _ -> False
   where
@@ -1306,7 +1306,7 @@ hexIntegerLiteralDotNeedsParens expr field =
 
 addNegateParens :: Expr -> Expr
 addNegateParens inner =
-  case peelExprAnn inner of
+  case peelExprSourceSpan inner of
     -- `-(518# {}).a` and similar forms must keep the field access grouped;
     -- otherwise `-518# {}.a` is lexed as a negative primitive literal record update.
     EGetField base _ | startsWithPrimitiveLiteral base -> wrapExpr True (addExprParens inner)
@@ -1322,14 +1322,14 @@ addNegateParens inner =
 
 isBareNegateOperand :: Expr -> Bool
 isBareNegateOperand = \case
-  EAnn _ sub -> isBareNegateOperand sub
+  ESourceSpan _ sub -> isBareNegateOperand sub
   EProc {} -> True
   expr -> isBlockExpr expr
 
 addTypeSigBodyParens :: Expr -> Expr
 addTypeSigBodyParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addTypeSigBodyParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addTypeSigBodyParens sub)
     ELambdaCase alts -> ELambdaCase (map addCaseAltParens alts)
     ELambdaCases alts -> ELambdaCases (map addLambdaCaseAltParens alts)
     _ -> addExprParensIn CtxTypeSigBody expr
@@ -1337,20 +1337,20 @@ addTypeSigBodyParens expr =
 addDelimitedExprParens :: Expr -> Expr
 addDelimitedExprParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addDelimitedExprParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addDelimitedExprParens sub)
     ETypeSig inner ty -> ETypeSig (addDelimitedTypeSigBodyParens inner) (addSignatureTypeParens ty)
     _ -> addExprParens expr
 
 addDelimitedTypeSigBodyParens :: Expr -> Expr
 addDelimitedTypeSigBodyParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addDelimitedTypeSigBodyParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addDelimitedTypeSigBodyParens sub)
     _ -> addTypeSigBodyParens expr
 
 addDoTypeSigBodyParens :: Expr -> Expr
 addDoTypeSigBodyParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addDoTypeSigBodyParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addDoTypeSigBodyParens sub)
     EMultiWayIf {} -> wrapExpr True (addExprParens expr)
     _ -> addTypeSigBodyParens expr
 
@@ -1360,7 +1360,7 @@ addCaseAltParens (CaseAlt sp pat rhs) =
 
 addCaseAltPatternParens :: Pattern -> Pattern
 addCaseAltPatternParens pat@(PTypeSig {}) = wrapPat True (addPatternParens pat)
-addCaseAltPatternParens (PAnn ann sub) = PAnn ann (addCaseAltPatternParens sub)
+addCaseAltPatternParens (PSourceSpan ann sub) = PSourceSpan ann (addCaseAltPatternParens sub)
 addCaseAltPatternParens pat = addPatternParens pat
 
 addLambdaCaseAltParens :: LambdaCaseAlt -> LambdaCaseAlt
@@ -1382,7 +1382,7 @@ addCaseAltRhsParens rhs =
 addDoStmtParens :: DoStmt Expr -> DoStmt Expr
 addDoStmtParens stmt =
   case stmt of
-    DoAnn ann inner -> DoAnn ann (addDoStmtParens inner)
+    DoSourceSpan ann inner -> DoSourceSpan ann (addDoStmtParens inner)
     DoBind pat e -> DoBind (addPatternParens pat) (addDoExprParens e)
     DoLetDecls decls -> DoLetDecls (map addDeclParens decls)
     DoExpr e -> DoExpr (addDoExprParens e)
@@ -1391,14 +1391,14 @@ addDoStmtParens stmt =
 addDoExprParens :: Expr -> Expr
 addDoExprParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addDoExprParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addDoExprParens sub)
     ETypeSig inner ty -> ETypeSig (addDoTypeSigBodyParens inner) (addSignatureTypeParens ty)
     _ -> addExprParens expr
 
 addCompStmtParens :: CompStmt -> CompStmt
 addCompStmtParens stmt =
   case stmt of
-    CompAnn ann inner -> CompAnn ann (addCompStmtParens inner)
+    CompSourceSpan ann inner -> CompSourceSpan ann (addCompStmtParens inner)
     CompGen pat e -> CompGen (addPatternParens pat) (addExprParens e)
     CompGuard e -> CompGuard (addExprParens e)
     CompLetDecls decls -> CompLetDecls (map addDeclParens decls)
@@ -1430,7 +1430,7 @@ addCompTransformExprParens expr =
 -- can consume the trailing keyword as part of a body, application, or type.
 needsCompTransformParens :: Expr -> Bool
 needsCompTransformParens = \case
-  EAnn _ sub -> needsCompTransformParens sub
+  ESourceSpan _ sub -> needsCompTransformParens sub
   -- Transform-list contextual parsers terminate an if-expression before the
   -- following @by@ or @using@ keyword. Parenthesizing it is not only
   -- unnecessary: GHC preserves the grouping in its parsed fingerprint.
@@ -1454,7 +1454,7 @@ needsCompTransformParens = \case
 
 needsCompTransformInfixRhsParens :: Expr -> Bool
 needsCompTransformInfixRhsParens = \case
-  EAnn _ sub -> needsCompTransformInfixRhsParens sub
+  ESourceSpan _ sub -> needsCompTransformInfixRhsParens sub
   EPragma _ inner -> needsCompTransformInfixRhsParens inner
   -- TransformListComp has a contextual lambda-case parser whose alternatives
   -- stop before the following transform keyword.
@@ -1465,7 +1465,7 @@ needsCompTransformInfixRhsParens = \case
 addArithSeqParens :: ArithSeq -> ArithSeq
 addArithSeqParens seqInfo =
   case seqInfo of
-    ArithSeqAnn ann inner -> ArithSeqAnn ann (addArithSeqParens inner)
+    ArithSeqSourceSpan ann inner -> ArithSeqSourceSpan ann (addArithSeqParens inner)
     ArithSeqFrom fromE -> ArithSeqFrom (addExprParens fromE)
     ArithSeqFromThen fromE thenE -> ArithSeqFromThen (addExprParens fromE) (addExprParens thenE)
     ArithSeqFromTo fromE toE -> ArithSeqFromTo (addExprParens fromE) (addExprParens toE)
@@ -1478,7 +1478,7 @@ addTopLevelInfixLhsParens _prec = addInfixLhsParens
 addInfixLhsParens :: Expr -> Expr
 addInfixLhsParens expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addInfixLhsParens sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addInfixLhsParens sub)
     EInfix lhs op rhs ->
       EInfix
         (addInfixLhsParens lhs)
@@ -1489,7 +1489,7 @@ addInfixLhsParens expr =
 addInfixRhsParens :: Bool -> Expr -> Expr
 addInfixRhsParens protectOpenEnded expr =
   case expr of
-    EAnn ann sub -> EAnn ann (addInfixRhsParens protectOpenEnded sub)
+    ESourceSpan ann sub -> ESourceSpan ann (addInfixRhsParens protectOpenEnded sub)
     EInfix lhs op rhs ->
       EInfix
         (addInfixLhsParens lhs)
@@ -1499,7 +1499,7 @@ addInfixRhsParens protectOpenEnded expr =
 
 absorbsFollowingInfix :: Expr -> Bool
 absorbsFollowingInfix = \case
-  EAnn _ sub -> absorbsFollowingInfix sub
+  ESourceSpan _ sub -> absorbsFollowingInfix sub
   EIf {} -> True
   ELambdaPats {} -> True
   ELetDecls {} -> True
@@ -1535,7 +1535,7 @@ addTypeParens :: Type -> Type
 addTypeParens = addTypeTopLevelParens
 
 addTypeTopLevelParens :: Type -> Type
-addTypeTopLevelParens (TAnn ann sub) = TAnn ann (addTypeTopLevelParens sub)
+addTypeTopLevelParens (TSourceSpan ann sub) = TSourceSpan ann (addTypeTopLevelParens sub)
 addTypeTopLevelParens (TImplicitParam name inner) =
   TImplicitParam name (addImplicitParamBodyParens inner)
 addTypeTopLevelParens (TKindSig ty kind) = TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty) (addTypeTopLevelParens kind)
@@ -1550,7 +1550,7 @@ addTypeTopLevelParens (TParen inner) =
 addTypeTopLevelParens ty = addSignatureTypeParens ty
 
 addStandaloneKindSigParens :: Type -> Type
-addStandaloneKindSigParens (TAnn ann sub) = TAnn ann (addStandaloneKindSigParens sub)
+addStandaloneKindSigParens (TSourceSpan ann sub) = TSourceSpan ann (addStandaloneKindSigParens sub)
 addStandaloneKindSigParens (TForall telescope inner) =
   TForall
     (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
@@ -1565,7 +1565,7 @@ addSignatureTypeParensShared :: TypeCtx -> Int -> Type -> Type
 addSignatureTypeParensShared ctx prec ty =
   let atom = addSignatureTypeParensShared CtxTypeAtom
    in case ty of
-        TAnn ann sub -> TAnn ann (addSignatureTypeParensShared ctx prec sub)
+        TSourceSpan ann sub -> TSourceSpan ann (addSignatureTypeParensShared ctx prec sub)
         TVar {} -> ty
         TCon name promoted -> TCon name promoted
         TBuiltinCon {} -> ty
@@ -1627,7 +1627,7 @@ addTyVarBinderParens tvb =
 -- however, @forall a. forall b. t :: k@ preserves the nested forall body and
 -- does not need an extra TParen.
 addForallBodyParens :: Type -> Type
-addForallBodyParens (TAnn ann sub) = TAnn ann (addForallBodyParens sub)
+addForallBodyParens (TSourceSpan ann sub) = TSourceSpan ann (addForallBodyParens sub)
 addForallBodyParens (TKindSig ty kind)
   | typeStartsWithForall ty =
       TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty) (addSignatureTypeParensShared CtxTypeAtom 0 kind)
@@ -1635,13 +1635,13 @@ addForallBodyParens ty@(TForall {}) = addSignatureTypeParensShared CtxTypeAtom 0
 addForallBodyParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 
 typeStartsWithForall :: Type -> Bool
-typeStartsWithForall (TAnn _ sub) = typeStartsWithForall sub
+typeStartsWithForall (TSourceSpan _ sub) = typeStartsWithForall sub
 typeStartsWithForall TForall {} = True
 typeStartsWithForall _ = False
 
 -- | Process the body of a TImplicitParam.
 addImplicitParamBodyParens :: Type -> Type
-addImplicitParamBodyParens (TAnn ann sub) = TAnn ann (addImplicitParamBodyParens sub)
+addImplicitParamBodyParens (TSourceSpan ann sub) = TSourceSpan ann (addImplicitParamBodyParens sub)
 addImplicitParamBodyParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 
 -- | Process the body to the right of a constraint arrow in a top-level type
@@ -1649,7 +1649,7 @@ addImplicitParamBodyParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 -- @type X = C => T :: K@ parses like @type X = (C => T) :: K@.
 -- Parenthesize inner kind signatures to preserve @C => (T :: K)@.
 addContextBodyParens :: Type -> Type
-addContextBodyParens (TAnn ann sub) = TAnn ann (addContextBodyParens sub)
+addContextBodyParens (TSourceSpan ann sub) = TSourceSpan ann (addContextBodyParens sub)
 addContextBodyParens ty =
   case ty of
     TForall telescope inner ->
@@ -1671,7 +1671,7 @@ addSignatureTypeParensInner :: Type -> Type
 addSignatureTypeParensInner = addTypeDelimitedParens
 
 addTypeDelimitedParens :: Type -> Type
-addTypeDelimitedParens (TAnn ann sub) = TAnn ann (addTypeDelimitedParens sub)
+addTypeDelimitedParens (TSourceSpan ann sub) = TSourceSpan ann (addTypeDelimitedParens sub)
 addTypeDelimitedParens (TImplicitParam name inner) =
   TImplicitParam name (addImplicitParamBodyParens inner)
 addTypeDelimitedParens (TKindSig ty kind) =
@@ -1701,13 +1701,13 @@ addTypeDelimitedParens (TParen inner) =
 addTypeDelimitedParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 
 addTypeInExplicitParenParens :: Type -> Type
-addTypeInExplicitParenParens (TAnn ann sub) = TAnn ann (addTypeInExplicitParenParens sub)
+addTypeInExplicitParenParens (TSourceSpan ann sub) = TSourceSpan ann (addTypeInExplicitParenParens sub)
 addTypeInExplicitParenParens (TKindSig ty kind) =
   TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty) (addSignatureTypeParensShared CtxTypeAtom 0 kind)
 addTypeInExplicitParenParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 
 addContextConstraintDelimitedParens :: Type -> Type
-addContextConstraintDelimitedParens (TAnn ann sub) = TAnn ann (addContextConstraintDelimitedParens sub)
+addContextConstraintDelimitedParens (TSourceSpan ann sub) = TSourceSpan ann (addContextConstraintDelimitedParens sub)
 addContextConstraintDelimitedParens (TImplicitParam name inner) =
   TImplicitParam name (addImplicitParamBodyParens inner)
 addContextConstraintDelimitedParens (TInfix lhs op promoted rhs) =
@@ -1738,8 +1738,8 @@ addContextConstraintSingle = addSignatureTypeParens
 addContextConstraintMulti :: Type -> Type
 addContextConstraintMulti ty =
   case ty of
-    TAnn ann sub ->
-      TAnn ann (addContextConstraintMulti sub)
+    TSourceSpan ann sub ->
+      TSourceSpan ann (addContextConstraintMulti sub)
     TKindSig ty' kind ->
       -- In multi-constraint context, TKindSig doesn't need wrapping
       TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty') (addSignatureTypeParensShared CtxTypeAtom 0 kind)
@@ -1762,7 +1762,7 @@ addContextConstraintMulti ty =
 addPatternParens :: Pattern -> Pattern
 addPatternParens pat =
   case pat of
-    PAnn sp sub -> PAnn sp (addPatternParens sub)
+    PSourceSpan sp sub -> PSourceSpan sp (addPatternParens sub)
     PVar {} -> pat
     PTypeBinder binder -> PTypeBinder (addTyVarBinderParens binder)
     PTypeSyntax form ty -> PTypeSyntax form (addSignatureTypeParens ty)
@@ -1796,7 +1796,7 @@ addPatternParens pat =
 wrapLeadingNPlusK :: Pattern -> Pattern
 wrapLeadingNPlusK pat =
   case pat of
-    PAnn ann sub -> PAnn ann (wrapLeadingNPlusK sub)
+    PSourceSpan ann sub -> PSourceSpan ann (wrapLeadingNPlusK sub)
     PNPlusK {} -> wrapPat True pat
     PInfix lhs op rhs -> PInfix (wrapLeadingNPlusK lhs) op rhs
     _ -> pat
@@ -1808,7 +1808,7 @@ addPatternInDelimited = addPatternInDelimitedWith True
 
 addPatternInDelimitedWith :: Bool -> Pattern -> Pattern
 addPatternInDelimitedWith allowLayoutTypeSig pat =
-  case peelPatternAnn pat of
+  case peelPatternSourceSpan pat of
     PView viewExpr inner ->
       PView
         ((if allowLayoutTypeSig then addViewExprParensAllowLayoutTypeSig else addViewExprParens) viewExpr)
@@ -1829,7 +1829,7 @@ addPatternInRecordField = addPatternInDelimitedWith True
 addTHPatQuoteParens :: Pattern -> Pattern
 addTHPatQuoteParens pat =
   let pat' = addPatternParens pat
-   in case peelPatternAnn pat' of
+   in case peelPatternSourceSpan pat' of
         PTypeSig {} -> wrapPat True pat'
         _ -> pat'
 
@@ -1838,7 +1838,7 @@ addTHPatQuoteParens pat =
 addPatternViewInnerParens :: Pattern -> Pattern
 addPatternViewInnerParens pat =
   case pat of
-    PAnn sp sub -> PAnn sp (addPatternViewInnerParens sub)
+    PSourceSpan sp sub -> PSourceSpan sp (addPatternViewInnerParens sub)
     PView viewExpr inner ->
       PView (addViewExprParens viewExpr) (addPatternViewInnerParens inner)
     _ -> addPatternParens pat
@@ -1878,7 +1878,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
     --   f (([] (if | [] -> [] :: T)) -> p) = ()
     addViewExprBodyParens e =
       case e of
-        EAnn ann sub -> EAnn ann (addViewExprBodyParens sub)
+        ESourceSpan ann sub -> ESourceSpan ann (addViewExprBodyParens sub)
         EInfix {} -> addViewExprInfixParens e
         EApp {} -> addViewExprAppChainParens e
         EStatic {} -> addViewExprAppChainParens e
@@ -1886,7 +1886,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
 
     addViewExprInfixParens e =
       case e of
-        EAnn ann sub -> EAnn ann (addViewExprInfixParens sub)
+        ESourceSpan ann sub -> ESourceSpan ann (addViewExprInfixParens sub)
         EInfix lhs op rhs ->
           EInfix
             (addViewExprInfixLhsParens lhs)
@@ -1896,7 +1896,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
 
     addViewExprInfixLhsParens e =
       case e of
-        EAnn ann sub -> EAnn ann (addViewExprInfixLhsParens sub)
+        ESourceSpan ann sub -> ESourceSpan ann (addViewExprInfixLhsParens sub)
         EInfix lhs op rhs ->
           EInfix
             (addViewExprInfixLhsParens lhs)
@@ -1925,7 +1925,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
         && (isLast || not (viewExprBlockArgAbsorbsFollowingAppArg arg))
 
     viewExprBlockArgAbsorbsFollowingAppArg arg =
-      case peelExprAnn arg of
+      case peelExprSourceSpan arg of
         EIf {} -> True
         ELambdaPats {} -> True
         ELetDecls {} -> True
@@ -1933,7 +1933,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
         _ -> False
 
     viewExprInfixLhsCanStayBare e =
-      case peelExprAnn e of
+      case peelExprSourceSpan e of
         EApp {} ->
           case reverse (snd (flattenApps e)) of
             arg : _ -> viewExprBlockArgCanPrecedeInfixOp arg
@@ -1941,7 +1941,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
         _ -> False
 
     viewExprBlockArgCanPrecedeInfixOp arg =
-      case peelExprAnn arg of
+      case peelExprSourceSpan arg of
         EMultiWayIf {} -> not (endsWithTypeSig arg)
         _ -> False
 
@@ -1956,12 +1956,12 @@ addViewExprParensWith allowLayoutTypeSig expr =
       allowLayoutTypeSig && isBareViewExprBlock e && not (classicIfTypeSigNeedsParens e)
 
     isTypeSyntaxExpr e =
-      case peelExprAnn e of
+      case peelExprSourceSpan e of
         ETypeSyntax {} -> True
         _ -> False
 
     isBareViewExprBlock e =
-      case peelExprAnn e of
+      case peelExprSourceSpan e of
         ECase {} -> True
         EIf {} -> True
         EMultiWayIf {} -> True
@@ -1970,19 +1970,19 @@ addViewExprParensWith allowLayoutTypeSig expr =
         _ -> False
 
     classicIfTypeSigNeedsParens e =
-      case peelExprAnn e of
+      case peelExprSourceSpan e of
         EIf _ _ no -> elseBranchHasDirectTypeSig no
         _ -> False
 
     elseBranchHasDirectTypeSig branch =
-      case peelExprAnn branch of
+      case peelExprSourceSpan branch of
         ETypeSig {} -> True
         _ -> False
 
 addPatternAtomParens :: Pattern -> Pattern
 addPatternAtomParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addPatternAtomParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addPatternAtomParens sub)
     PVar {} -> addPatternParens pat
     PTypeBinder {} -> addPatternParens pat
     PTypeSyntax {} -> addPatternParens pat
@@ -2016,7 +2016,7 @@ addPatternAtomParens pat =
 addPatternInfixOperandParens :: Pattern -> Pattern
 addPatternInfixOperandParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addPatternInfixOperandParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addPatternInfixOperandParens sub)
     PNegLit _ -> addPatternParens pat
     -- The left operand of an infix pattern can be an n+k pattern, as in
     -- @n + 1 : xs@.
@@ -2032,7 +2032,7 @@ addPatternInfixOperandParens pat =
 addPatternInfixRhsOperandParens :: Pattern -> Pattern
 addPatternInfixRhsOperandParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addPatternInfixRhsOperandParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addPatternInfixRhsOperandParens sub)
     -- Negative literal patterns are pat10/lpat forms, so they can appear
     -- directly as either operand of an infix pattern.
     PNegLit {} -> addPatternParens pat
@@ -2059,7 +2059,7 @@ addArrowBndrPatternParens pat = addPatternParens pat
 addFunctionHeadPatternAtomParens :: Pattern -> Pattern
 addFunctionHeadPatternAtomParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addFunctionHeadPatternAtomParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addFunctionHeadPatternAtomParens sub)
     PParen (PTypeSig inner@(PVar {}) ty) ->
       PParen (PTypeSig (addPatternInfixOperandParens inner) (addSignatureTypeParens ty))
     PNegLit {} -> wrapPat True (addPatternParens pat)
@@ -2079,7 +2079,7 @@ addFunctionHeadPatternAtomParens pat =
 addInfixFunctionHeadPatternAtomParens :: Pattern -> Pattern
 addInfixFunctionHeadPatternAtomParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addInfixFunctionHeadPatternAtomParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addInfixFunctionHeadPatternAtomParens sub)
     -- Infix function heads use infix-pattern operand grammar, where negative
     -- literal patterns do not require apat parentheses.
     PNegLit {} -> addPatternParens pat
@@ -2099,7 +2099,7 @@ addInfixFunctionHeadPatternAtomParens pat =
 addPatternAtomStrictParens :: Pattern -> Pattern
 addPatternAtomStrictParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addPatternAtomStrictParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addPatternAtomStrictParens sub)
     PNegLit {} -> wrapPat True (addPatternParens pat)
     PTypeSyntax {} -> wrapPat True (addPatternParens pat)
     PCon _ (_ : _) [] -> wrapPat True (addPatternParens pat)
@@ -2118,7 +2118,7 @@ addPatternAtomStrictParens pat =
 addApatParens :: Pattern -> Pattern
 addApatParens pat =
   case pat of
-    PAnn ann sub -> PAnn ann (addApatParens sub)
+    PSourceSpan ann sub -> PSourceSpan ann (addApatParens sub)
     PAs name inner -> PAs name (addApatParens inner)
     _ -> addPatternAtomStrictParens pat
 
@@ -2136,7 +2136,7 @@ addCmdParens = addCmdParensIn CtxCmdTop
 addCmdParensIn :: CmdCtx -> Cmd -> Cmd
 addCmdParensIn ctx cmd =
   case cmd of
-    CmdAnn ann inner -> CmdAnn ann (addCmdParensIn ctx inner)
+    CmdSourceSpan ann inner -> CmdSourceSpan ann (addCmdParensIn ctx inner)
     CmdArrApp lhs appTy rhs ->
       CmdArrApp (addCmdArrAppLhsParens lhs) appTy (addCmdArrAppRhsParens ctx rhs)
     CmdInfix l op r ->
@@ -2158,7 +2158,7 @@ addCmdParensIn ctx cmd =
   where
     addCmdInfixLhsParens inner =
       case inner of
-        CmdAnn ann sub -> CmdAnn ann (addCmdInfixLhsParens sub)
+        CmdSourceSpan ann sub -> CmdSourceSpan ann (addCmdInfixLhsParens sub)
         CmdInfix l op r ->
           CmdInfix
             (addCmdInfixLhsParens l)
@@ -2169,7 +2169,7 @@ addCmdParensIn ctx cmd =
     addCmdInfixRhsParens protectFollowingInfix inner =
       let inner' = addCmdParens inner
        in wrapCmd
-            ( case peelCmdAnn inner' of
+            ( case peelCmdSourceSpan inner' of
                 CmdArrApp {} -> True
                 CmdInfix {} -> True
                 _ -> protectFollowingInfix && cmdAbsorbsFollowingInfix inner'
@@ -2177,7 +2177,7 @@ addCmdParensIn ctx cmd =
             inner'
 
     wrapCmdInfixLhs inner =
-      case peelCmdAnn inner of
+      case peelCmdSourceSpan inner of
         CmdArrApp {} -> CmdPar inner
         CmdIf {} -> CmdPar inner
         CmdLet {} -> CmdPar inner
@@ -2185,7 +2185,7 @@ addCmdParensIn ctx cmd =
         _ -> inner
 
     cmdAbsorbsFollowingInfix inner =
-      case peelCmdAnn inner of
+      case peelCmdSourceSpan inner of
         CmdLam {} -> True
         CmdLet {} -> True
         CmdIf {} -> True
@@ -2210,7 +2210,7 @@ cmdArrAppLhsNeedsParens expr =
 -- can stay bare before ordinary expression suffixes like @::@ or @\@-type apps.
 endsWithCmdLayoutTail :: Expr -> Bool
 endsWithCmdLayoutTail = \case
-  EAnn _ sub -> endsWithCmdLayoutTail sub
+  ESourceSpan _ sub -> endsWithCmdLayoutTail sub
   expr | endsWithCmdLayoutBlock expr -> True
   EInfix _ _ rhs -> endsWithCmdLayoutTail rhs
   ENegate inner -> endsWithCmdLayoutTail inner
@@ -2221,7 +2221,7 @@ endsWithCmdLayoutTail = \case
 
 endsWithCmdLayoutBlock :: Expr -> Bool
 endsWithCmdLayoutBlock = \case
-  EAnn _ sub -> endsWithCmdLayoutBlock sub
+  ESourceSpan _ sub -> endsWithCmdLayoutBlock sub
   EDo {} -> True
   ELambdaCase {} -> True
   ELambdaCases {} -> True
@@ -2241,14 +2241,14 @@ addCmdArrAppRhsParens ctx rhs =
 addCmdDoStmtParens :: DoStmt Cmd -> DoStmt Cmd
 addCmdDoStmtParens stmt =
   case stmt of
-    DoAnn ann inner -> DoAnn ann (addCmdDoStmtParens inner)
+    DoSourceSpan ann inner -> DoSourceSpan ann (addCmdDoStmtParens inner)
     DoBind pat cmd' -> DoBind (addPatternParens pat) (addCmdParensIn CtxCmdDoStmt cmd')
     DoLetDecls decls -> DoLetDecls (map addDeclParens decls)
     DoExpr cmd' -> DoExpr (wrapCmd (isLetCmd cmd') (addCmdParensIn CtxCmdDoStmt cmd'))
     DoRecStmt stmts -> DoRecStmt (map addCmdDoStmtParens stmts)
   where
     isLetCmd CmdLet {} = True
-    isLetCmd (CmdAnn _ sub) = isLetCmd sub
+    isLetCmd (CmdSourceSpan _ sub) = isLetCmd sub
     isLetCmd _ = False
 
 addCmdCaseAltParens :: CaseAlt Cmd -> CaseAlt Cmd

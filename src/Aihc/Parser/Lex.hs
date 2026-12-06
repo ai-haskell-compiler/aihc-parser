@@ -69,7 +69,7 @@ import Aihc.Parser.Lex.Trivia
     tryConsumeLineDirective,
   )
 import Aihc.Parser.Lex.Types
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Control.Applicative ((<|>))
 import Data.Char (GeneralCategory (..), generalCategory, isAscii, isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.Maybe (fromMaybe, isJust)

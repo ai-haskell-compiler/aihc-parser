@@ -94,7 +94,7 @@ module Aihc.Parser.Internal.Common
 where
 
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, setTokStreamPendingPragmas, sourcePosSpan, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
@@ -612,15 +612,15 @@ constructorInfixOperatorNameParser =
 
 mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
 mkUnqualifiedNameAt tok ty txt =
-  UnqualifiedName ty txt [mkSpanAnnotation (lexTokenSpan tok)]
+  UnqualifiedName ty txt (lexTokenSpan tok)
 
 mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
 mkNameAt tok qualifier ty txt =
-  Name qualifier ty txt [mkSpanAnnotation (lexTokenSpan tok)]
+  Name qualifier ty txt (lexTokenSpan tok)
 
 nameToUnqualified :: Name -> UnqualifiedName
 nameToUnqualified name =
-  UnqualifiedName (nameType name) (nameText name) (nameAnns name)
+  UnqualifiedName (nameType name) (nameText name) (nameSourceSpan name)
 
 stringTextParser :: TokParser Text
 stringTextParser =
@@ -712,7 +712,7 @@ parens parser = expectedTok TkSpecialLParen *> parser <* expectedTok TkSpecialRP
 braces :: TokParser a -> TokParser a
 braces parser = expectedTok TkSpecialLBrace *> parser <* closeAndExpectRBrace
 
--- | Parse a delimited construct with an annotation wrapper.
+-- | Parse a delimited construct with a source span wrapper.
 -- Used for Template Haskell quotes: @open body close@.
 thQuoteParser :: (SourceSpan -> c -> c) -> LexTokenKind -> LexTokenKind -> TokParser a -> (a -> c) -> TokParser c
 thQuoteParser ann openTok closeTok bodyParser ctor =
@@ -786,7 +786,7 @@ layoutSemiSep1 parser = do
 
 contextItemParserWith :: TokParser Type -> TokParser Type -> TokParser Type
 contextItemParserWith typeParser typeAtomParser =
-  withSpanAnn (TAnn . mkSpanAnnotation) $
+  withSpanAnn TSourceSpan $
     MP.try parenthesizedContextItemParser <|> MP.try kindSigContextItemParser <|> bareContextItemParser
   where
     bareContextItemParser =
@@ -895,7 +895,7 @@ contextItemParserWith typeParser typeAtomParser =
     applyConstraintAppArg fn (Left ty) = TTypeApp fn ty
     applyConstraintAppArg fn (Right ty) = TApp fn ty
     rejectBareConstraintImplicitParam ty =
-      case peelTypeAnn ty of
+      case peelTypeSourceSpan ty of
         TImplicitParam {} -> fail "implicit parameter type must be parenthesized"
         _ -> pure ty
     -- \| Parse a type expression that can appear as a kind annotation.
@@ -937,10 +937,9 @@ contextItemParserWith typeParser typeAtomParser =
             Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
           TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op, Unpromoted)
           _ -> Nothing
-    promotedInfixOperatorParser = do
-      expectedTok (TkVarSym "'")
-      expectedTok TkReservedColon
-      pure (qualifyName Nothing (mkUnqualifiedName NameConSym ":"), Promoted)
+    promotedInfixOperatorParser =
+      withSpanAnn (\span' () -> (Name Nothing NameConSym ":" span', Promoted)) $
+        expectedTok (TkVarSym "'") *> expectedTok TkReservedColon
 
 contextItemsParserWith :: TokParser Type -> TokParser Type -> TokParser [Type]
 contextItemsParserWith typeParser typeAtomParser =
@@ -957,7 +956,7 @@ contextItemsParserWith typeParser typeAtomParser =
     -- parenthesized list.
     annotateSingleItem sp items =
       case items of
-        [item] -> [typeAnnSpan sp item]
+        [item] -> [TSourceSpan sp item]
         _ -> items
     listContextItemParser =
       MP.try quantifiedContextItemParser <|> contextItemParserWith typeParser typeAtomParser
@@ -1129,7 +1128,7 @@ functionHeadParserWithBinder binderParser infixOpParser infixPatternParser prefi
     isNPlusKHead lhsPat op =
       unqualifiedNameType op == NameVarSym
         && unqualifiedNameText op == "+"
-        && case peelPatternAnn lhsPat of
+        && case peelPatternSourceSpan lhsPat of
           PVar var -> unqualifiedNameType var == NameVarId
           _ -> False
 
@@ -1149,26 +1148,28 @@ functionBinderNameParser =
           TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
           _ -> Nothing
 
-functionBindValue :: MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> ValueDecl
-functionBindValue _headForm name [] rhs =
+-- | Make a value binding. The span is the span of the whole equation. It
+-- becomes the span of the 'Match' of a function binding.
+functionBindValue :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> ValueDecl
+functionBindValue _span _headForm name [] rhs =
   -- Zero-argument bindings (e.g. @x = 5@, @x | g = 5@) are pattern bindings,
   -- not function bindings. 'FunctionBind' is reserved for declarations with
   -- at least one argument pattern.
   PatternBind NoMultiplicityTag (PVar name) rhs
-functionBindValue headForm name pats rhs =
+functionBindValue span' headForm name pats rhs =
   FunctionBind
     name
     [ Match
-        { matchAnns = [],
+        { matchSourceSpan = span',
           matchHeadForm = headForm,
           matchPats = pats,
           matchRhs = rhs
         }
     ]
 
-functionBindDecl :: MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
-functionBindDecl headForm name pats rhs =
-  DeclValue (functionBindValue headForm name pats rhs)
+functionBindDecl :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
+functionBindDecl span' headForm name pats rhs =
+  DeclValue (functionBindValue span' headForm name pats rhs)
 
 isModuleName :: Text -> Bool
 isModuleName name =
@@ -1195,7 +1196,7 @@ thAnyEnabled = do
   pure (thEnabled || thFullEnabled)
 
 asPatternParser :: TokParser Pattern -> TokParser Pattern
-asPatternParser bodyParser = withSpanAnn (PAnn . mkSpanAnnotation) $ do
+asPatternParser bodyParser = withSpanAnn PSourceSpan $ do
   name <- MP.try (binderNameParser <* expectedTok TkReservedAt)
   PAs name <$> bodyParser
 

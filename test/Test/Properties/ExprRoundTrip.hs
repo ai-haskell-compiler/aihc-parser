@@ -6,10 +6,12 @@ module Test.Properties.ExprRoundTrip
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addExprParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
+import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Expr ()
@@ -27,12 +29,12 @@ prop_exprPrettyRoundTrip :: Expr -> Property
 prop_exprPrettyRoundTrip expr =
   let parenthesized = addExprParens expr
       source = renderStrict (layoutPretty defaultLayoutOptions (pretty parenthesized))
-      expected = stripAnnotations parenthesized
-   in assertCtorCoverage ["EAnn"] expr $
+      expected = stripSourceSpans parenthesized
+   in assertCtorCoverage ["ESourceSpan"] expr $
         counterexample (T.unpack source) $
           case parseExpr exprConfig source of
             ParseErr err ->
               counterexample (formatParseErrors (parserSourceName exprConfig) (Just source) err) False
             ParseOk parsed ->
-              let actual = stripAnnotations parsed
+              let actual = stripSourceSpans parsed
                in counterexample ("expected: " <> show expected <> "\nactual: " <> show actual) (expected == actual)

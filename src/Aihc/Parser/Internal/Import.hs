@@ -12,7 +12,7 @@ where
 
 import Aihc.Parser.Internal.Common
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind, pattern TkVarAs, pattern TkVarHiding, pattern TkVarQualified, pattern TkVarSafe)
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), mkFoundToken)
 import Control.Monad (when)
 import Data.Char (isUpper)
@@ -37,7 +37,7 @@ moduleHeaderParser = withSpan $ do
   expectedTok TkKeywordWhere
   pure $ \span' ->
     ModuleHead
-      { moduleHeadAnns = [mkSpanAnnotation span'],
+      { moduleHeadSourceSpan = span',
         moduleHeadName = name,
         moduleHeadWarningPragma = mWarning,
         moduleHeadExports = exports
@@ -54,7 +54,7 @@ exportSpecListParser :: TokParser [ExportSpec]
 exportSpecListParser = parens $ exportSpecParser `sepEndByDiscard` expectedTok TkSpecialComma
 
 exportSpecParser :: TokParser ExportSpec
-exportSpecParser = withSpanAnn (ExportAnn . mkSpanAnnotation) $ do
+exportSpecParser = withSpanAnn ExportSourceSpan $ do
   mWarning <- MP.optional warningPragmaParser
   exportModuleParser mWarning <|> exportNameParser mWarning
 
@@ -172,7 +172,7 @@ importDeclParser = withSpan $ do
   let isQualified = preQualified || isJust postQualified
   pure $ \span' ->
     ImportDecl
-      { importDeclAnns = [mkSpanAnnotation span'],
+      { importDeclSourceSpan = span',
         importDeclLevel = importedLevel,
         importDeclPackage = importedPackage,
         importDeclSourcePragma = importedSource,
@@ -199,13 +199,13 @@ importSpecParser = withSpan $ do
   items <- parens $ importItemParser `sepEndByDiscard` expectedTok TkSpecialComma
   pure $ \span' ->
     ImportSpec
-      { importSpecAnns = [mkSpanAnnotation span'],
+      { importSpecSourceSpan = span',
         importSpecHiding = isHiding,
         importSpecItems = items
       }
 
 importItemParser :: TokParser ImportItem
-importItemParser = withSpanAnn (ImportAnn . mkSpanAnnotation) $ do
+importItemParser = withSpanAnn ImportSourceSpan $ do
   namespace <- MP.optional exportImportNamespaceParser
   itemName <- identifierUnqualifiedNameParser <|> parens importOperatorParser
   -- When there's no explicit namespace, we still need to try parsing members

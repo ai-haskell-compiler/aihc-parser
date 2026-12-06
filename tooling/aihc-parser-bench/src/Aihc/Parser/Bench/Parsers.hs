@@ -33,6 +33,7 @@ import Aihc.Parser.Bench.Prepare
     parsePrepared,
     prepareSourceAndExtensions,
   )
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),

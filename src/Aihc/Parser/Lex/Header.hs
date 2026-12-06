@@ -5,7 +5,7 @@ module Aihc.Parser.Lex.Header
 where
 
 import Aihc.Parser.Lex.Types
-import Aihc.Parser.Syntax
+import Aihc.Parser.Syntax.Core
 import Data.List qualified as List
 
 readModuleHeaderExtensionsFromTokens :: [LexToken] -> [ExtensionSetting]

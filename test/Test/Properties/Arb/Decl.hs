@@ -94,7 +94,7 @@ genFunctionValueDecl = do
           ( FunctionBind
               name
               [ Match
-                  { matchAnns = [],
+                  { matchSourceSpan = noSourceSpan,
                     matchHeadForm = MatchHeadPrefix,
                     matchPats = pats,
                     matchRhs = rhs
@@ -109,7 +109,7 @@ genFunctionValueDecl = do
           ( FunctionBind
               name
               [ Match
-                  { matchAnns = [],
+                  { matchSourceSpan = noSourceSpan,
                     matchHeadForm = MatchHeadInfix,
                     matchPats = [lhsPat, rhsPat] <> extraPats,
                     matchRhs = rhs
@@ -226,7 +226,7 @@ genNonStrictBangType = do
   ty <- genType
   pure $
     BangType
-      { bangAnns = [],
+      { bangSourceSpan = noSourceSpan,
         bangPragmas = [],
         bangStrict = False,
         bangLazy = False,
@@ -310,7 +310,7 @@ genDataConContext :: Gen [Type]
 genDataConContext = frequency [(4, pure []), (1, smallList1 genSimpleConstraint)]
 
 genFieldDecl :: Gen FieldDecl
-genFieldDecl = FieldDecl [] <$> smallList1 genVarUnqualifiedName <*> genFieldMultiplicity <*> genSimpleBangType
+genFieldDecl = FieldDecl noSourceSpan <$> smallList1 genVarUnqualifiedName <*> genFieldMultiplicity <*> genSimpleBangType
 
 genFieldMultiplicity :: Gen (Maybe Type)
 genFieldMultiplicity =
@@ -363,9 +363,9 @@ genGadtBangType = do
   let canAnnotate = typeStartsWithAlpha ty
   annotation <- if canAnnotate then elements [NoAnnotation, StrictAnnotation, LazyAnnotation] else pure NoAnnotation
   case annotation of
-    NoAnnotation -> pure $ BangType [] [] False False ty
-    StrictAnnotation -> pure $ BangType [] [] True False ty
-    LazyAnnotation -> pure $ BangType [] [] False True ty
+    NoAnnotation -> pure $ BangType noSourceSpan [] False False ty
+    StrictAnnotation -> pure $ BangType noSourceSpan [] True False ty
+    LazyAnnotation -> pure $ BangType noSourceSpan [] False True ty
   where
     typeStartsWithAlpha :: Type -> Bool
     typeStartsWithAlpha (TVar _) = True
@@ -390,7 +390,7 @@ genGadtFieldDecl :: Gen FieldDecl
 genGadtFieldDecl = do
   fieldNames <- smallList1 genVarUnqualifiedName
   multiplicity <- genFieldMultiplicity
-  FieldDecl [] fieldNames multiplicity . BangType [] [] False False <$> genType
+  FieldDecl noSourceSpan fieldNames multiplicity . BangType noSourceSpan [] False False <$> genType
 
 genSimpleBangType :: Gen BangType
 genSimpleBangType = do
@@ -400,7 +400,7 @@ genSimpleBangType = do
     NoAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = noSourceSpan,
             bangPragmas = pragmas,
             bangStrict = False,
             bangLazy = False,
@@ -409,7 +409,7 @@ genSimpleBangType = do
     StrictAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = noSourceSpan,
             bangPragmas = pragmas,
             bangStrict = True,
             bangLazy = False,
@@ -418,7 +418,7 @@ genSimpleBangType = do
     LazyAnnotation ->
       pure $
         BangType
-          { bangAnns = [],
+          { bangSourceSpan = noSourceSpan,
             bangPragmas = pragmas,
             bangStrict = False,
             bangLazy = True,
@@ -468,14 +468,14 @@ genNewtypePrefixCon :: Gen DataConDecl
 genNewtypePrefixCon = do
   conName <- genConUnqualifiedName
   ty <- genType
-  pure (PrefixCon [] [] conName [BangType [] [] False False ty])
+  pure (PrefixCon [] [] conName [BangType noSourceSpan [] False False ty])
 
 genNewtypeRecordCon :: Gen DataConDecl
 genNewtypeRecordCon = do
   conName <- genConUnqualifiedName
   fieldName <- genVarUnqualifiedName
   ty <- genType
-  pure (RecordCon [] [] conName [FieldDecl [] [fieldName] Nothing (BangType [] [] False False ty)])
+  pure (RecordCon [] [] conName [FieldDecl noSourceSpan [fieldName] Nothing (BangType noSourceSpan [] False False ty)])
 
 genDeclClass :: Gen Decl
 genDeclClass = do
@@ -500,7 +500,7 @@ genDeclClass = do
 genClassFundepsFromHead :: BinderHead UnqualifiedName -> [FunctionalDependency]
 genClassFundepsFromHead head' =
   case binderHeadTyVarNames head' of
-    determiner : determined : _ -> [FunctionalDependency [] [determiner] [determined]]
+    determiner : determined : _ -> [FunctionalDependency noSourceSpan [determiner] [determined]]
     _ -> []
 
 binderHeadTyVarNames :: BinderHead UnqualifiedName -> [Text]
@@ -634,14 +634,14 @@ genTypeFamilyInjectiveSig params = do
     TypeFamilyInjectiveSig
       result
       TypeFamilyInjectivity
-        { typeFamilyInjectivityAnns = [],
+        { typeFamilyInjectivitySourceSpan = noSourceSpan,
           typeFamilyInjectivityResult = resultName,
           typeFamilyInjectivityDetermined = determined
         }
 
 genResultTyVarBinder :: Gen TyVarBinder
 genResultTyVarBinder =
-  pure (TyVarBinder [] "r" Nothing TyVarBSpecified TyVarBVisible)
+  pure (TyVarBinder noSourceSpan "r" Nothing TyVarBSpecified TyVarBVisible)
 
 genTypeFamilyEquations :: TypeHeadForm -> Type -> [TyVarBinder] -> Gen (Maybe [TypeFamilyEq])
 genTypeFamilyEquations headForm headType params =
@@ -657,7 +657,7 @@ genTypeFamilyEq headForm headType params = do
   forallVars <- frequency [(4, pure []), (1, smallList1 genSimpleTyVarBinder)]
   pure $
     TypeFamilyEq
-      { typeFamilyEqAnns = [],
+      { typeFamilyEqSourceSpan = noSourceSpan,
         typeFamilyEqForall = forallVars,
         typeFamilyEqHeadForm = headForm,
         typeFamilyEqLhs = lhs,
@@ -832,7 +832,7 @@ isValidInstanceHeadType ty =
     TContext {} -> False
     TImplicitParam {} -> False
     TTypeApp {} -> False
-    TAnn _ inner -> isValidInstanceHeadType inner
+    TSourceSpan _ inner -> isValidInstanceHeadType inner
     _ -> True
 
 isInfixInstanceHeadType :: Type -> Bool
@@ -941,8 +941,8 @@ genDeclTypeFamilyDeclInfix = do
   name <- genConUnqualifiedName
   lhsName <- genVarId
   rhsName <- genVarId
-  let lhs = TyVarBinder [] lhsName Nothing TyVarBSpecified TyVarBVisible
-      rhs = TyVarBinder [] rhsName Nothing TyVarBSpecified TyVarBVisible
+  let lhs = TyVarBinder noSourceSpan lhsName Nothing TyVarBSpecified TyVarBVisible
+      rhs = TyVarBinder noSourceSpan rhsName Nothing TyVarBSpecified TyVarBVisible
       lhsType = TVar (mkUnqualifiedName NameVarId lhsName)
       rhsType = TVar (mkUnqualifiedName NameVarId rhsName)
       headType = TInfix lhsType (qualifyName Nothing name) Unpromoted rhsType
@@ -1124,7 +1124,7 @@ genRuleDecl = do
   rhs <- genExpr
   pure
     RuleDecl
-      { ruleAnns = [],
+      { ruleSourceSpan = noSourceSpan,
         ruleName = name,
         ruleActivation = activation,
         ruleTypeBinders = typeBinders,
@@ -1142,7 +1142,7 @@ genRuleActivation =
     ]
 
 genRuleBinder :: Gen RuleBinder
-genRuleBinder = RuleBinder [] . mkUnqualifiedName NameVarId <$> genVarId <*> optional genType
+genRuleBinder = RuleBinder noSourceSpan . mkUnqualifiedName NameVarId <$> genVarId <*> optional genType
 
 -- | A left-hand side is a variable applied to arguments, as GHC requires.
 genRuleLhs :: Gen Expr
@@ -1181,7 +1181,7 @@ genDeclStandaloneKindSig :: Gen Decl
 genDeclStandaloneKindSig = DeclStandaloneKindSig <$> genConUnqualifiedName <*> genType
 
 genSimpleTyVarBinder :: Gen TyVarBinder
-genSimpleTyVarBinder = TyVarBinder [] <$> genVarId <*> pure Nothing <*> pure TyVarBSpecified <*> pure TyVarBVisible
+genSimpleTyVarBinder = TyVarBinder noSourceSpan <$> genVarId <*> pure Nothing <*> pure TyVarBSpecified <*> pure TyVarBVisible
 
 -- | Generate simple type variable binders (0-2 params).
 genSimpleTyVarBinders :: Gen [TyVarBinder]
@@ -1241,7 +1241,7 @@ genSimpleConstraint =
 shrinkDecl :: Decl -> [Decl]
 shrinkDecl decl =
   case decl of
-    DeclAnn _ inner -> inner : shrinkDecl inner
+    DeclSourceSpan _ inner -> inner : shrinkDecl inner
     DeclValue vd -> map DeclValue (shrinkValueDecl vd)
     DeclImplicitParam name expr mWhere ->
       [DeclImplicitParam name expr' mWhere | expr' <- shrinkExpr expr]
@@ -1310,7 +1310,7 @@ shrinkValueDecl vd =
       ]
         <>
         -- Shrink multiple matches to a single match
-        [FunctionBind name [m {matchAnns = []}] | length matches > 1, m <- matches]
+        [FunctionBind name [m {matchSourceSpan = noSourceSpan}] | length matches > 1, m <- matches]
         -- Shrink the list of matches
         <> [FunctionBind name ms' | ms' <- shrinkList shrinkMatch matches, not (null ms')]
         -- Shrink the function name
@@ -1320,9 +1320,9 @@ shrinkValueDecl vd =
 shrinkMatch :: Match -> [Match]
 shrinkMatch match =
   -- Shrink the RHS
-  [match {matchAnns = [], matchRhs = rhs'} | rhs' <- shrinkRhs (matchRhs match)]
+  [match {matchSourceSpan = noSourceSpan, matchRhs = rhs'} | rhs' <- shrinkRhs (matchRhs match)]
     -- Shrink the patterns
-    <> [match {matchAnns = [], matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
+    <> [match {matchSourceSpan = noSourceSpan, matchPats = pats'} | pats' <- shrinkFunctionHeadPats (matchHeadForm match) (matchPats match)]
 
 -- ---------------------------------------------------------------------------
 -- Right-hand sides
@@ -1336,21 +1336,21 @@ shrinkRhs rhs =
     UnguardedRhs _ expr mWhere ->
       -- Hoist failing where-bound RHSs before shrinking the surrounding layout.
       whereValueRhss (fromMaybe [] mWhere)
-        <> [UnguardedRhs [] expr Nothing | isJust mWhere]
+        <> [UnguardedRhs noSourceSpan expr Nothing | isJust mWhere]
         -- Shrink the expression
-        <> [UnguardedRhs [] expr' mWhere | expr' <- shrinkExpr expr]
+        <> [UnguardedRhs noSourceSpan expr' mWhere | expr' <- shrinkExpr expr]
         -- Shrink the where clause
-        <> [UnguardedRhs [] expr (Just ds') | Just ds <- [mWhere], ds' <- shrinkWhereDecls ds]
+        <> [UnguardedRhs noSourceSpan expr (Just ds') | Just ds <- [mWhere], ds' <- shrinkWhereDecls ds]
     GuardedRhss _ grhss mWhere ->
       -- Collapse to unguarded keeping the where clause (try both with and without)
-      [UnguardedRhs [] (guardedRhsBody firstGrhs) mWhere | firstGrhs : _ <- [grhss]]
-        <> [UnguardedRhs [] (guardedRhsBody firstGrhs) Nothing | firstGrhs : _ <- [grhss]]
+      [UnguardedRhs noSourceSpan (guardedRhsBody firstGrhs) mWhere | firstGrhs : _ <- [grhss]]
+        <> [UnguardedRhs noSourceSpan (guardedRhsBody firstGrhs) Nothing | firstGrhs : _ <- [grhss]]
         -- Drop the where clause
-        <> [GuardedRhss [] grhss Nothing | isJust mWhere]
+        <> [GuardedRhss noSourceSpan grhss Nothing | isJust mWhere]
         -- Shrink the guard list (keep at least one)
-        <> [GuardedRhss [] grhss' mWhere | grhss' <- shrinkList shrinkGuardedRhs grhss, not (null grhss')]
+        <> [GuardedRhss noSourceSpan grhss' mWhere | grhss' <- shrinkList shrinkGuardedRhs grhss, not (null grhss')]
         -- Shrink the where clause
-        <> [GuardedRhss [] grhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkWhereDecls ds]
+        <> [GuardedRhss noSourceSpan grhss (Just ds') | Just ds <- [mWhere], ds' <- shrinkWhereDecls ds]
 
 isSimpleVarPattern :: Pattern -> Bool
 isSimpleVarPattern pat =
@@ -1435,7 +1435,7 @@ shrinkNewtypeDecl nd =
 shrinkDataConDecl :: DataConDecl -> [DataConDecl]
 shrinkDataConDecl con =
   case con of
-    DataConAnn _ inner -> inner : shrinkDataConDecl inner
+    DataConSourceSpan _ inner -> inner : shrinkDataConDecl inner
     PrefixCon forall' ctx name fields ->
       [PrefixCon forall' ctx name fields' | fields' <- shrinkList shrinkBangType fields]
         <> [PrefixCon forall' ctx name' fields | name' <- shrinkUnqualifiedName name]
@@ -1512,7 +1512,7 @@ shrinkClassDecl cd =
 shrinkClassDeclItem :: ClassDeclItem -> [ClassDeclItem]
 shrinkClassDeclItem item =
   case item of
-    ClassItemAnn _ inner -> inner : shrinkClassDeclItem inner
+    ClassItemSourceSpan _ inner -> inner : shrinkClassDeclItem inner
     ClassItemTypeSig names ty ->
       [ClassItemTypeSig names' ty | names' <- shrinkList shrinkBinderName names, not (null names')]
         <> [ClassItemTypeSig names ty' | ty' <- shrinkType ty]
@@ -1541,7 +1541,7 @@ shrinkClassDefaultDecl vd =
         <> [PatternBind multTag pat rhs' | rhs' <- shrinkRhs rhs]
         <> [PatternBind multTag pat' rhs | pat' <- shrinkPattern pat]
     FunctionBind name matches ->
-      [FunctionBind name [m {matchAnns = []}] | length matches > 1, m <- matches]
+      [FunctionBind name [m {matchSourceSpan = noSourceSpan}] | length matches > 1, m <- matches]
         <> [FunctionBind name ms' | ms' <- shrinkList shrinkMatch matches, not (null ms')]
         <> [FunctionBind name' matches | name' <- shrinkBinderName name]
 

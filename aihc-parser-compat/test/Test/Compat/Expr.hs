@@ -88,7 +88,7 @@ exprCompatTests =
           example "left section" (ESectionL (EVar "x") "+"),
           example "right section" (ESectionR "+" (EVar "x")),
           example "lambda" (ELambdaPats [PVar "x"] (EVar "x")),
-          example "lambda-case" (ELambdaCase [CaseAlt [] (PVar "x") (UnguardedRhs [] (EVar "x") Nothing)]),
+          example "lambda-case" (ELambdaCase [CaseAlt noSourceSpan (PVar "x") (UnguardedRhs noSourceSpan (EVar "x") Nothing)]),
           example "do" (EDo [DoExpr (EVar "x")] DoPlain),
           example "mdo" (EDo [DoExpr (EVar "x")] DoMdo),
           example "qualified do" (EDo [DoExpr (EVar "x")] (DoQualified "M")),

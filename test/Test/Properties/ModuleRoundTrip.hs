@@ -7,11 +7,12 @@ module Test.Properties.ModuleRoundTrip
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addModuleParens)
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Data.Text qualified as T
-import ParserValidation (validateParser)
+import ParserValidation (stripSourceSpans, validateParser)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.Properties.Arb.Module ()
@@ -27,8 +28,8 @@ prop_modulePrettyRoundTrip modu =
         case errs of
           [] ->
             counterexample ("Reparsed source:\n" <> T.unpack reparsedSource) $
-              let expected = stripAnnotations (addModuleParens modu)
-                  actual = stripAnnotations reparsed
+              let expected = stripSourceSpans (addModuleParens modu)
+                  actual = stripSourceSpans reparsed
                in counterexample ("Original AST:\n" <> show (shorthand expected) <> "\nActual AST:\n" <> show (shorthand actual)) (expected == actual)
           _ ->
             counterexample (formatParseErrors "<quickcheck>" (Just source) errs) False

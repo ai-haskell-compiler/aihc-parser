@@ -6,6 +6,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The AST no longer has dynamic annotations. The `Annotation`
+  type is removed, and the AST names no longer refer to annotations:
+  - Each wrapper constructor now holds a `SourceSpan`, and its name ends in
+    `SourceSpan` instead of `Ann`. For example, `EAnn` is now
+    `ESourceSpan`, `TAnn` is now `TSourceSpan`, and `DeclAnn` is now
+    `DeclSourceSpan`.
+  - Each `peel…Ann` function is now `peel…SourceSpan`. For example,
+    `peelExprAnn` is now `peelExprSourceSpan`.
+  - Each annotation list field is now one `SourceSpan`, and its name ends in
+    `SourceSpan` instead of `Anns`. For example, `nameAnns :: [Annotation]`
+    is now `nameSourceSpan :: SourceSpan`, and `moduleAnns` is now
+    `moduleSourceSpan`. The span fields of `UnguardedRhs` and `GuardedRhss`
+    are also one `SourceSpan` now.
+- **Breaking:** `mkAnnotation`, `mkSpanAnnotation`, `fromAnnotation`,
+  `typeAnnSpan`, and `literalAnnSpan` are removed. Use the `SourceSpan` value
+  or the wrapper constructor directly.
+- **Breaking:** `stripAnnotations` is removed.
+- **Breaking:** Two AST values are equal only if their source spans are
+  equal. Before, all annotations were equal.
+- The parser gives a source span to each node that has a span field. Before,
+  some nodes had no span: a `Match` of a function binding, each constructor
+  argument of a `type data` declaration, and the names `@`, `-<`, `-<<`, and
+  `':` in some positions.
+- Add `noSourceSpan`, the span of syntax that does not come from a source
+  file. `mkName`, `mkUnqualifiedName`, and the `IsString` instances of `Name`
+  and `UnqualifiedName` use it.
+- **Breaking:** The main library no longer has `Data`, `Generic`, and
+  `NFData` instances, and it no longer depends on `deepseq`. The instances
+  are in three new public sublibraries:
+  - `aihc-parser:data` (module `Aihc.Parser.Instances.Data`) has the `Data`
+    instances of the AST and of `LexTokenKind`.
+  - `aihc-parser:generic` (module `Aihc.Parser.Instances.Generic`) has the
+    `Generic` instances of the AST, the lexer tokens, and the parser types.
+  - `aihc-parser:nfdata` (module `Aihc.Parser.Instances.NFData`) has the
+    `NFData` instances of the AST, the lexer tokens, `ParseResult`, and the
+    other parser types.
+
+  To get the instances, add the sublibrary to `build-depends`, for example
+  `aihc-parser:{aihc-parser, nfdata}`, and import its module, for example
+  `import Aihc.Parser.Instances.NFData ()`.
+- Add `Aihc.Parser.Internal.Types`. It exports the constructors that the
+  instance sublibraries use. It is not part of the stable API.
+
 ### Fixed
 
 - The parser accepts a newtype family instance with GADT syntax, such as

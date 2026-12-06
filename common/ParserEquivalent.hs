@@ -33,6 +33,7 @@ import Aihc.Parser
     parseModule,
     parsePattern,
   )
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Shorthand (Shorthand (..))
 import Aihc.Parser.Syntax
   ( Decl,
@@ -44,7 +45,6 @@ import Aihc.Parser.Syntax
     editionFromExtensionSettings,
     effectiveExtensions,
     parseExtensionSettingName,
-    stripAnnotations,
   )
 import Data.Aeson ((.!=), (.:), (.:?))
 import Data.Aeson.Types (parseEither, withObject)
@@ -57,7 +57,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TIO
 import Data.Yaml qualified as Y
-import ParserValidation (stripParens)
+import ParserValidation (stripParens, stripSourceSpans)
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (addTrailingPathSeparator, normalise, takeDirectory, takeExtension, (</>))
 
@@ -293,7 +293,7 @@ equivalenceMismatchDetails (expectedIx, expected) (actualIx, actual) =
     <> ")"
 
 normalize :: (Data a) => a -> a
-normalize = stripParens . stripAnnotations
+normalize = stripParens . stripSourceSpans
 
 parserConfig :: EquivalentCase -> ParserConfig
 parserConfig meta =
