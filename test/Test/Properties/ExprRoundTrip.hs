@@ -6,6 +6,7 @@ module Test.Properties.ExprRoundTrip
 where
 
 import Aihc.Parser
+import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addExprParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Syntax

@@ -18,6 +18,8 @@ module Test.Properties.NoExceptions
   )
 where
 
+import Aihc.Parser.Instances.Data ()
+import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),

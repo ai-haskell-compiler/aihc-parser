@@ -1,7 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE DeriveAnyClass #-}
-{-# LANGUAGE DeriveDataTypeable #-}
-{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 
@@ -48,15 +45,12 @@ module Aihc.Parser.Lex.Types
   )
 where
 
-import Aihc.Parser.Syntax
-import Aihc.Parser.Syntax qualified as Syntax
-import Control.DeepSeq (NFData)
+import Aihc.Parser.Syntax.Core
+import Aihc.Parser.Syntax.Core qualified as Syntax
 import Data.Char (GeneralCategory (..), generalCategory, isAscii, isSpace, ord)
-import Data.Data (Data)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Unsafe qualified as TU
-import GHC.Generics (Generic)
 
 data LexTokenKind
   = -- Keywords (reserved identifiers per Haskell Report Section 2.4)
@@ -187,7 +181,7 @@ data LexTokenKind
   | TkBlockComment
   | TkError Text
   | TkEOF
-  deriving (Data, Eq, Ord, Show, Read, Generic, NFData)
+  deriving (Eq, Ord, Show, Read)
 
 pattern TkVarRole :: LexTokenKind
 pattern TkVarRole = TkVarId "role"
@@ -210,7 +204,7 @@ pattern TkVarSafe = TkVarId "safe"
 data TokenOrigin
   = FromSource
   | InsertedLayout
-  deriving (Eq, Ord, Show, Read, Generic, NFData)
+  deriving (Eq, Ord, Show, Read)
 
 data LexToken = LexToken
   { lexTokenKind :: !LexTokenKind,
@@ -219,7 +213,7 @@ data LexToken = LexToken
     lexTokenOrigin :: !TokenOrigin,
     lexTokenAtLineStart :: !Bool
   }
-  deriving (Eq, Ord, Show, Generic, NFData)
+  deriving (Eq, Ord, Show)
 
 newtype LexerEnv = LexerEnv
   { lexerExtensions :: ExtensionSet
