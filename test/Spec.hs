@@ -195,7 +195,7 @@ test_lazyDoesNotForceParser =
 
 test_lazyForcesParserWhenResultIsForced :: Assertion
 test_lazyForcesParserWhenResultIsForced =
-  case runParser (fst <$> lazy lazyExceptionParser) "<lazy-test>" (mkTokStreamFromTokens []) of
+  case runParser ((\(value, _, _) -> value) <$> lazy lazyExceptionParser) "<lazy-test>" (mkTokStreamFromTokens []) of
     Left bundle -> assertFailure (show bundle)
     Right value -> do
       result <- try (evaluate value) :: IO (Either ErrorCall ())
@@ -205,7 +205,7 @@ test_lazyForcesParserWhenResultIsForced =
 
 test_lazyPreservesErrors :: Assertion
 test_lazyPreservesErrors =
-  case runParser (snd <$> lazy lazyErrorParser) "<lazy-test>" (mkTokStreamFromTokens []) of
+  case runParser ((\(_, finalState, _) -> finalState) <$> lazy lazyErrorParser) "<lazy-test>" (mkTokStreamFromTokens []) of
     Left bundle -> assertFailure (show bundle)
     Right finalState -> assertEqual "error count" 1 (length (MP.stateParseErrors finalState))
   where

@@ -46,6 +46,10 @@ module Aihc.Parser.Internal.Common
     operatorTextParser,
     constructorInfixOperatorNameParser,
     stringTextParser,
+    SpanStart,
+    SpanEnd (..),
+    spanStartAt,
+    spanEndAt,
     consumedSpan,
     inputStartSpan,
     withSpan,
@@ -629,11 +633,42 @@ stringTextParser =
       TkString txt -> Just txt
       _ -> Nothing
 
--- | The span of the tokens consumed between two stream positions, each given
--- as the stream and its offset: from the first token at the start position to
--- the last token consumed before the end position. The result is lazy in both
--- positions, so a caller can attach the span of a deferred parse (see 'lazy')
--- without forcing that parse.
+-- | The start of a range of consumed tokens: the start of the input, the span
+-- of the next token, and the offset.
+--
+-- The fields are strict and hold no 'TokStream'. A stream refers to all the
+-- tokens after it, through the lazy raw token list and 'tokStreamNext'. Thus
+-- a span thunk that holds a stream keeps the remainder of the file alive
+-- until something forces the span.
+data SpanStart = SpanStart !MP.SourcePos !(Maybe SourceSpan) !Int
+
+-- | The end of a range of consumed tokens: the span of the last consumed
+-- token, and the offset. Like 'SpanStart', it holds no 'TokStream'.
+data SpanEnd = SpanEnd !(Maybe SourceSpan) !Int
+
+-- | The start of a range at a parser state.
+spanStartAt :: MP.State TokStream e -> SpanStart
+spanStartAt state =
+  SpanStart
+    (MP.pstateSourcePos (MP.statePosState state))
+    (strictMaybe (inputStartSpan (MP.stateInput state)))
+    (MP.stateOffset state)
+
+-- | The end of a range at a parser state.
+spanEndAt :: MP.State TokStream e -> SpanEnd
+spanEndAt state =
+  SpanEnd
+    (strictMaybe (lexTokenSpan <$> tokStreamPrevToken (MP.stateInput state)))
+    (MP.stateOffset state)
+
+strictMaybe :: Maybe a -> Maybe a
+strictMaybe (Just !value) = Just value
+strictMaybe Nothing = Nothing
+
+-- | The span of the tokens consumed between two positions: from the first
+-- token at the start position to the last token consumed before the end
+-- position. The result is lazy in both positions, so a caller can attach the
+-- span of a deferred parse (see 'lazy') without forcing that parse.
 --
 -- A parser that consumed nothing gets the zero-width span at the point where
 -- it stands. A stream with no tokens at all has no token to stand at; the
@@ -641,9 +676,9 @@ stringTextParser =
 -- stream built from an explicit token list can be empty. The span is then the
 -- zero-width span at the given start of the input, which the parser state
 -- knows along with the source name.
-consumedSpan :: MP.SourcePos -> TokStream -> Int -> TokStream -> Int -> SourceSpan
-consumedSpan inputStart startInput startOffset endInput endOffset =
-  case (inputStartSpan startInput, lexTokenSpan <$> tokStreamPrevToken endInput) of
+consumedSpan :: SpanStart -> SpanEnd -> SourceSpan
+consumedSpan (SpanStart inputStart startSpan startOffset) (SpanEnd endSpan endOffset) =
+  case (startSpan, endSpan) of
     (Just next, Just prev)
       | endOffset > startOffset -> mergeSourceSpans next prev
       | otherwise -> emptySpanAtStart next
@@ -668,19 +703,13 @@ consumedSpan inputStart startInput startOffset endInput endOffset =
 --
 -- The parser state is read once at each end, and the fields the span needs
 -- are taken out strictly, so the span thunk holds positions rather than the
--- state. The state's position state references the initial input, and holding
--- it would keep every token of the file alive until the tree is forced.
+-- state or the token stream. See 'SpanStart'.
 withSpanAnn :: (SourceSpan -> a -> b) -> TokParser a -> TokParser b
 withSpanAnn f parser = do
-  startState <- MP.getParserState
-  let !startInput = MP.stateInput startState
-      !startOffset = MP.stateOffset startState
-      !inputStart = MP.pstateSourcePos (MP.statePosState startState)
+  !start <- spanStartAt <$> MP.getParserState
   out <- parser
-  endState <- MP.getParserState
-  let !endInput = MP.stateInput endState
-      !endOffset = MP.stateOffset endState
-  pure (f (consumedSpan inputStart startInput startOffset endInput endOffset) out)
+  !end <- spanEndAt <$> MP.getParserState
+  pure (f (consumedSpan start end) out)
 {-# INLINE withSpanAnn #-}
 
 -- | Run a parser whose result takes the span of the consumed tokens.
@@ -1307,26 +1336,34 @@ drainParseErrors = do
 -- | Run a terminal parser from a copy of the current state when its result is
 -- demanded. The outer parser does not advance. Recovered errors are retained
 -- in the returned state; a complete failure returns 'mempty'.
-lazy :: (Monoid a) => TokParser a -> TokParser (a, MP.State TokStream ParserErrorComponent)
+--
+-- The result also gives the end of the deferred run as a 'SpanEnd'. The run
+-- makes it strictly, so a span that uses it does not hold the final state.
+-- The final state refers to the initial input of the parse, thus to all the
+-- tokens of the file.
+lazy :: (Monoid a) => TokParser a -> TokParser (a, MP.State TokStream ParserErrorComponent, SpanEnd)
 lazy parser = do
   initialState <- MP.getParserState
-  let ~(value, finalState) =
+  let ~(value, finalState, end) =
         case MP.runParser' captureResult initialState of
           (_, Right parsed) -> parsed
           (failedState, Left bundle) ->
-            ( mempty,
-              failedState
-                { MP.stateParseErrors =
-                    reverse (NE.toList (MPE.bundleErrors bundle))
-                }
-            )
-  pure (value, finalState)
+            let !failedEnd = spanEndAt failedState
+             in ( mempty,
+                  failedState
+                    { MP.stateParseErrors =
+                        reverse (NE.toList (MPE.bundleErrors bundle))
+                    },
+                  failedEnd
+                )
+  pure (value, finalState, end)
   where
     captureResult = do
       value <- parser
       finalState <- MP.getParserState
+      let !end = spanEndAt finalState
       MP.updateParserState (\state -> state {MP.stateParseErrors = []})
-      pure (value, finalState)
+      pure (value, finalState, end)
 
 -- | Non-consuming lookahead dispatch for optional context types.
 -- Uses scanning to probe for @=>@ at top bracket depth.

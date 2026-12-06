@@ -421,20 +421,14 @@ appExprParser = appExprParserWith atomOrRecordExprParser
 -- variants.  The caller chooses the @aexp@-like atom parser.
 appExprParserWith :: TokParser Expr -> TokParser Expr
 appExprParserWith atomParser = do
-  startState <- MP.getParserState
-  let !startInput = MP.stateInput startState
-      !startOffset = MP.stateOffset startState
-      !inputStart = MP.pstateSourcePos (MP.statePosState startState)
+  !start <- spanStartAt <$> MP.getParserState
   first <- headParser
   rest <- MP.many appArg
   case rest of
     [] -> pure first
     _ -> do
-      endState <- MP.getParserState
-      let !endInput = MP.stateInput endState
-          !endOffset = MP.stateOffset endState
-          appSpan = consumedSpan inputStart startInput startOffset endInput endOffset
-      pure (ESourceSpan appSpan (foldl applyArg first rest))
+      !end <- spanEndAt <$> MP.getParserState
+      pure (ESourceSpan (consumedSpan start end) (foldl applyArg first rest))
   where
     -- The lexer gives 'TkKeywordStatic' only when StaticPointers is on.
     headParser :: TokParser Expr
