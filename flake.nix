@@ -75,6 +75,35 @@
         // {
           aihcVersion = release.version;
         };
+    # The precompiled aihc of a release, with the tools that its builds
+    # need. aihc compiles C with clang and archives with the LLVM tools.
+    # Some Hackage packages have Happy, Alex, or hsc2hs sources. The tools
+    # are on the PATH of aihc only, so they do not replace the C compiler
+    # of the development shell. The value is null for a system that has no
+    # release.
+    aihcWithTools = pkgs: let
+      release = import "${aihc-nix}/scripts/nix/aihc-release.nix" pkgs;
+      tools = [
+        pkgs.llvmPackages.bintools
+        pkgs.llvmPackages.clang
+        pkgs.haskellPackages.happy
+        pkgs.haskellPackages.alex
+      ];
+    in
+      if release == null
+      then null
+      else
+        pkgs.symlinkJoin {
+          name = "aihc-with-tools-${release.version}";
+          paths = [release];
+          nativeBuildInputs = [pkgs.makeWrapper];
+          postBuild = ''
+            wrapProgram "$out/bin/aihc" \
+              --prefix PATH : ${pkgs.lib.makeBinPath tools} \
+              --set-default AIHC_HSC2HS ${pkgs.haskellPackages.hsc2hs}/bin/hsc2hs
+          '';
+          meta.mainProgram = "aihc";
+        };
     projectSource = pkgs:
       pkgs.lib.fileset.toSource {
         root = ./.;
@@ -352,19 +381,29 @@
 
     devShells = forAllSystems (system: let
       pkgs = import nixpkgs {inherit system;};
-      hsPkgs = mkHsPkgs pkgs;
+      aihcTool = aihcWithTools pkgs;
+      ciHsPkgs = pkgs.haskell.packages.ghc912;
     in {
+      # The compiler is GHC 9.12 from the `ghc912` package set of nixpkgs,
+      # and not the GHC of `mkHsPkgs`. The binary cache of nixpkgs has this
+      # package set and each tool here, so Nix builds nothing from source
+      # for this shell. The default GHC of nixpkgs is too old: the tests
+      # use MultilineStrings, which needs GHC 9.12. CI uses this shell and
+      # builds the Haskell packages with cabal.
       default = pkgs.mkShell {
-        packages = [
-          hsPkgs.ghc
-          pkgs.cabal-install
-          pkgs.just
-          pkgs.ormolu
-          pkgs.hlint
-          pkgs.haskellPackages.cabal-gild
-          pkgs.pkg-config
-          pkgs.zlib
-        ];
+        packages =
+          [
+            ciHsPkgs.ghc
+            pkgs.cabal-install
+            pkgs.just
+            pkgs.ormolu
+            pkgs.hlint
+            pkgs.haskellPackages.cabal-gild
+            ciHsPkgs.doctest
+            pkgs.pkg-config
+            pkgs.zlib
+          ]
+          ++ pkgs.lib.optional (aihcTool != null) aihcTool;
       };
     });
 
