@@ -215,6 +215,35 @@ test_lazyPreservesErrors =
 main :: IO ()
 main = buildTests >>= defaultMain
 
+test_operatorWhitespaceExtConflictWarnings :: Assertion
+test_operatorWhitespaceExtConflictWarnings =
+  mapM_
+    check
+    [ ("x = f $y", [(PrefixDollar, 7)]),
+      ("x = f $$y", [(PrefixDollarDollar, 7)]),
+      ("x = f %y", [(PrefixPercent, 7)]),
+      ("x = f $(y)", [(PrefixDollar, 7)]),
+      ("x = f {- c -}$y", [(PrefixDollar, 14)]),
+      ("x = f $y\ny = g $$z", [(PrefixDollar, 7), (PrefixDollarDollar, 7)]),
+      ("x = f $ y", []),
+      ("x = f$y", []),
+      ("x = (f)$y", []),
+      ("x = f $! y", []),
+      ("x = f % y", []),
+      ("{-# LANGUAGE TemplateHaskell #-}\nx = f $y", []),
+      ("{-# LANGUAGE LinearTypes #-}\nx :: a %m -> a\nx = undefined", [])
+    ]
+  where
+    check :: (Text, [(OperatorWhitespaceSymbol, Int)]) -> Assertion
+    check (source, expected) =
+      let (errs, warnings, _) = parseModuleWithWarnings defaultConfig source
+       in do
+            assertEqual ("parse errors of " <> T.unpack source) [] errs
+            assertEqual
+              ("warnings of " <> T.unpack source)
+              [(OperatorWhitespaceExtConflict symbol, column) | (symbol, column) <- expected]
+              [(parserWarningKind warning, sourceSpanStartCol (parserWarningSpan warning)) | warning <- warnings]
+
 buildTests :: IO TestTree
 buildTests = do
   parserGolden <- parserGoldenTests
@@ -239,6 +268,7 @@ buildTests = do
                 testCase "preserves errors from the lazy parser" test_lazyPreservesErrors
               ],
             testCase "preserves patterns in expression and binding positions" test_bindingPatternFallback,
+            testCase "warns for a prefix operator that an extension reads differently" test_operatorWhitespaceExtConflictWarnings,
             testCase "emits lexer error token for unterminated strings" test_unterminatedStringProducesErrorToken,
             testCase "emits lexer error token for unterminated block comments" test_unterminatedBlockCommentProducesErrorToken,
             testCase "applies hash line directives to subsequent tokens" test_hashLineDirectiveUpdatesSpan,

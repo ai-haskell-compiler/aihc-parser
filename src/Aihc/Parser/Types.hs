@@ -26,6 +26,11 @@ module Aihc.Parser.Types
     rebuildStream,
     sourcePosSpan,
     ParserConfig (..),
+    ParserWarning (..),
+    ParserWarningKind (..),
+    OperatorWhitespaceSymbol (..),
+    parserWarningFlag,
+    parserWarningMessage,
   )
 where
 
@@ -41,7 +46,8 @@ import Aihc.Parser.Lex
     readModuleHeaderExtensions,
     scanAllTokens,
   )
-import Aihc.Parser.Syntax.Core (Extension, ExtensionSet, SourceSpan, applyExtensionSettings, applyImpliedExtensions, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
+import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
+import Data.Char (isAlphaNum)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Text.Megaparsec qualified as MP
@@ -108,6 +114,9 @@ data TokStream = TokStream
     -- trace is 'Nothing' unless a caller enables it with
     -- 'enableTokStreamTrace', because a trace keeps every token alive.
     tokStreamTrace :: !(Maybe Trace),
+    -- | The warnings for the tokens that the parser took from this stream,
+    -- newest first.
+    tokStreamWarnings :: ![ParserWarning],
     -- | Memoized result of stepping this stream by one token. Lookahead and
     -- backtracking step the same position many times; sharing the successor
     -- means the layout transition for each raw token runs once.
@@ -174,6 +183,7 @@ mkTokStream sourceName exts input =
         (mkExtensionSet exts)
         False
         Nothing
+        []
 
 -- | Create a TokStream for parsing full modules (with module-body layout).
 -- Also bootstraps LANGUAGE pragma extensions from the module header.
@@ -189,6 +199,7 @@ mkTokStreamModule sourceName baseExts input =
         (mkExtensionSet effectiveExts)
         False
         Nothing
+        []
   where
     headerSettings = readModuleHeaderExtensions input
     effectiveExts = applyExtensionSettings (applyImpliedExtensions baseExts) headerSettings
@@ -207,6 +218,7 @@ mkTokStreamFromTokens toks =
         (mkExtensionSet [])
         False
         Nothing
+        []
 
 -- | Replace the layout state and buffer of a stream. The result is a fresh
 -- stream with a consistent memoized successor.
@@ -221,6 +233,7 @@ setTokStreamLayout layoutState buffer ts =
     (tokStreamExtensionSet ts)
     (tokStreamEOFEmitted ts)
     (tokStreamTrace ts)
+    (tokStreamWarnings ts)
 
 -- | Replace the pending hidden pragmas of a stream.
 setTokStreamPendingPragmas :: [Pragma] -> TokStream -> TokStream
@@ -234,6 +247,7 @@ setTokStreamPendingPragmas pendingPragmas ts =
     (tokStreamExtensionSet ts)
     (tokStreamEOFEmitted ts)
     (tokStreamTrace ts)
+    (tokStreamWarnings ts)
 
 -- | Start the trace of a stream. The trace then records each token that the
 -- parser takes. Use 'discardLastTraceEntry' to mark a token that the AST does
@@ -249,6 +263,7 @@ enableTokStreamTrace ts =
     (tokStreamExtensionSet ts)
     (tokStreamEOFEmitted ts)
     (Just (Trace 0 []))
+    (tokStreamWarnings ts)
 
 -- | Mark the newest trace entry as discarded. This has no effect when the
 -- trace is not enabled.
@@ -285,6 +300,7 @@ discardTraceRange start end ts =
             (tokStreamExtensionSet ts)
             (tokStreamEOFEmitted ts)
             (Just (Trace len (markRange entries)))
+            (tokStreamWarnings ts)
       where
         -- The entries are newest first, so position p is at index len - 1 - p.
         newest = len - min end len
@@ -296,8 +312,8 @@ discardTraceRange start end ts =
     _ -> ts
 
 -- | Build a stream whose memoized successor is computed from its fields.
-buildTokStream :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> TokStream
-buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace =
+buildTokStream :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
+buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace warnings =
   let ts =
         TokStream
           { tokStreamRawTokens = rawTokens,
@@ -308,6 +324,7 @@ buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSe
             tokStreamExtensionSet = extensionSet,
             tokStreamEOFEmitted = eofEmitted,
             tokStreamTrace = trace,
+            tokStreamWarnings = warnings,
             tokStreamNext = stepOne ts
           }
    in ts
@@ -315,13 +332,13 @@ buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSe
 -- | Advance through layout and hidden tokens until the stream is ready for
 -- 'stepOne'. Keeping the stream fields separate lets a token step normalize
 -- its successor without first allocating an intermediate 'TokStream'.
-normalizeTokStreamParts :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> TokStream
-normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace
+normalizeTokStreamParts :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
+normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace warnings
   | eofEmitted = finish rawTokens layoutState buffer pendingPragmas
   | otherwise = go rawTokens layoutState buffer pendingPragmas
   where
     finish rawTokens' layoutState' buffer' pendingPragmas' =
-      buildTokStream rawTokens' layoutState' buffer' pendingPragmas' prevToken extensionSet eofEmitted trace
+      buildTokStream rawTokens' layoutState' buffer' pendingPragmas' prevToken extensionSet eofEmitted trace warnings
 
     go rawTokens' layoutState' buffer' pendingPragmas' =
       case buffer' of
@@ -338,6 +355,106 @@ normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken ex
             rawTok : rawRest ->
               case layoutTransition layoutState' rawTok of
                 (allToks, laySt') -> go rawRest laySt' allToks pendingPragmas'
+
+-- | A warning of the parser. A warning does not change the parse result.
+data ParserWarning = ParserWarning
+  { parserWarningSpan :: !SourceSpan,
+    parserWarningKind :: !ParserWarningKind
+  }
+  deriving (Eq, Show)
+
+-- | The kind of a parser warning.
+newtype ParserWarningKind
+  = -- | An operator has no space after it, and an extension that is off
+    -- gives a different meaning to the operator in that position. GHC
+    -- reports this as @-Woperator-whitespace-ext-conflict@.
+    OperatorWhitespaceExtConflict OperatorWhitespaceSymbol
+  deriving (Eq, Show)
+
+-- | An operator that an extension reads in a different way when the operator
+-- is in a prefix position.
+data OperatorWhitespaceSymbol
+  = -- | @%x@ is a multiplicity annotation with @LinearTypes@.
+    PrefixPercent
+  | -- | @$x@ is an untyped splice with @TemplateHaskell@.
+    PrefixDollar
+  | -- | @$$x@ is a typed splice with @TemplateHaskell@.
+    PrefixDollarDollar
+  deriving (Eq, Show)
+
+-- | The name of the GHC warning flag for a warning, without @-W@.
+parserWarningFlag :: ParserWarningKind -> Text
+parserWarningFlag kind =
+  case kind of
+    OperatorWhitespaceExtConflict _ -> "operator-whitespace-ext-conflict"
+
+-- | The message of a warning.
+parserWarningMessage :: ParserWarningKind -> Text
+parserWarningMessage kind =
+  case kind of
+    OperatorWhitespaceExtConflict symbol ->
+      let (operator, meaning, extension) =
+            case symbol of
+              PrefixPercent -> ("%", "a multiplicity annotation", "LinearTypes")
+              PrefixDollar -> ("$", "an untyped splice", "TemplateHaskell")
+              PrefixDollarDollar -> ("$$", "a typed splice", "TemplateHaskell")
+       in "The prefix operator `"
+            <> operator
+            <> "` starts "
+            <> meaning
+            <> " when the "
+            <> extension
+            <> " extension is on. Put a space after the operator."
+
+-- | Add the warning for a token that the parser takes, if the token has one.
+-- The second list is the tokens of the buffer that follow the token.
+recordTokenWarning :: TokStream -> LexToken -> [LexToken] -> [ParserWarning]
+recordTokenWarning ts tok rest =
+  case operatorWhitespaceSymbol (tokStreamExtensionSet ts) tok of
+    Just symbol
+      | lexTokenOrigin tok == FromSource,
+        not (precededByClosingToken tok (tokStreamPrevToken ts)),
+        followedByOpeningToken tok (filter ((== FromSource) . lexTokenOrigin) rest <> tokStreamRawTokens ts) ->
+          ParserWarning (lexTokenSpan tok) (OperatorWhitespaceExtConflict symbol) : tokStreamWarnings ts
+    _ -> tokStreamWarnings ts
+
+-- | The operators that an extension reads in a different way in a prefix
+-- position, when that extension is off.
+operatorWhitespaceSymbol :: ExtensionSet -> LexToken -> Maybe OperatorWhitespaceSymbol
+operatorWhitespaceSymbol extensions tok =
+  case lexTokenKind tok of
+    TkPrefixPercent | linearTypesOff -> Just PrefixPercent
+    TkVarSym "%" | linearTypesOff -> Just PrefixPercent
+    TkVarSym "$" | templateHaskellOff -> Just PrefixDollar
+    TkVarSym "$$" | templateHaskellOff -> Just PrefixDollarDollar
+    _ -> Nothing
+  where
+    linearTypesOff = not (memberExtension LinearTypes extensions)
+    templateHaskellOff = not (memberExtension TemplateHaskell extensions || memberExtension TemplateHaskellQuotes extensions)
+
+-- | Whether the token before an operator touches the operator and ends an
+-- expression. The rule is the rule of GHC for a closing token. A comment or
+-- a pragma is not in the stream, so it shows as a gap between the tokens.
+precededByClosingToken :: LexToken -> Maybe LexToken -> Bool
+precededByClosingToken tok previous =
+  case previous of
+    Just prev
+      | lexTokenOrigin prev == FromSource,
+        sourceSpanEndOffset (lexTokenSpan prev) == sourceSpanStartOffset (lexTokenSpan tok),
+        Just (_, c) <- T.unsnoc (lexTokenText prev) ->
+          c == ')' || c == ']' || c == '"' || c == '\'' || c == '_' || c == '}' || c == '⟧' || c == '⦈' || isAlphaNum c
+    _ -> False
+
+-- | Whether the token after an operator touches the operator and starts an
+-- expression. The rule is the rule of GHC for an opening token.
+followedByOpeningToken :: LexToken -> [LexToken] -> Bool
+followedByOpeningToken tok following =
+  case following of
+    next : _
+      | sourceSpanStartOffset (lexTokenSpan next) == sourceSpanEndOffset (lexTokenSpan tok),
+        Just (c, _) <- T.uncons (lexTokenText next) ->
+          c == '(' || c == '[' || c == '"' || c == '\'' || c == '_' || c == '⟦' || c == '⦇' || isAlphaNum c || (c == '{' && not ("{-" `T.isPrefixOf` lexTokenText next))
+    _ -> False
 
 -- | Step one token from the stream. This is the core primitive used by all
 -- Stream methods; its result is memoized in 'tokStreamNext'.
@@ -382,6 +499,7 @@ stepOne ts
                   (tokStreamExtensionSet ts)
                   isEOF
                   (fmap (\(Trace len entries) -> Trace (len + 1) (TraceEntry tok False : entries)) (tokStreamTrace ts))
+                  (recordTokenWarning ts tok rest)
            in Just (tok, next)
         [] ->
           Nothing
@@ -434,7 +552,7 @@ runTokStreamParser parser sourceName ts =
               },
           MP.stateParseErrors = []
         }
-    detachedStream = buildTokStream [] (tokStreamLayoutState ts) [] [] Nothing (tokStreamExtensionSet ts) True Nothing
+    detachedStream = buildTokStream [] (tokStreamLayoutState ts) [] [] Nothing (tokStreamExtensionSet ts) True Nothing []
 
 instance Stream TokStream where
   type Token TokStream = LexToken

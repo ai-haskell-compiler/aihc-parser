@@ -7,6 +7,7 @@
 -- This is used by both 'Aihc.Parser' and 'Aihc.Parser.Internal.FromTokens'.
 module Aihc.Parser.Internal.Module
   ( moduleParser,
+    moduleParserWithWarnings,
   )
 where
 
@@ -25,7 +26,7 @@ import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Import (importDeclParser, languagePragmaParser, moduleHeaderParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
 import Aihc.Parser.Syntax.Core (Decl, ImportDecl, Module (..))
-import Aihc.Parser.Types (TokStream (..))
+import Aihc.Parser.Types (ParserWarning, TokStream (..))
 import Control.Monad (void, when)
 import Data.Maybe (isJust)
 import Text.Megaparsec qualified as MP
@@ -38,7 +39,13 @@ data RecoverParseStep a
 -- | Parse the header and imports now, leaving declarations, their errors, and
 -- the whole-module span suspended until the corresponding result is demanded.
 moduleParser :: TokParser Module
-moduleParser = do
+moduleParser = fst <$> moduleParserWithWarnings
+
+-- | Parse a module and give the warnings of the parser, in source order.
+-- The warning list is lazy. It forces the declarations when it is demanded,
+-- because the last token of the declarations can have a warning.
+moduleParserWithWarnings :: TokParser (Module, [ParserWarning])
+moduleParserWithWarnings = do
   startState <- MP.getParserState
   let !startInput = MP.stateInput startState
       !start = spanStartAt startState
@@ -64,13 +71,15 @@ moduleParser = do
   -- state or a token stream.
   let moduleSpan = consumedSpan start declsEnd
   pure
-    Module
-      { moduleSourceSpan = moduleSpan,
-        moduleHead = mHeader,
-        moduleLanguagePragmas = concat languagePragmas,
-        moduleImports = imports,
-        moduleDecls = decls
-      }
+    ( Module
+        { moduleSourceSpan = moduleSpan,
+          moduleHead = mHeader,
+          moduleLanguagePragmas = concat languagePragmas,
+          moduleImports = imports,
+          moduleDecls = decls
+        },
+      reverse (tokStreamWarnings (MP.stateInput finalState))
+    )
 
 importDeclsWithRecovery :: TokParser [ImportDecl]
 importDeclsWithRecovery = recoverDeclLike importDeclParser
