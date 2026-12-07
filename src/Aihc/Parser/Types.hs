@@ -27,10 +27,6 @@ module Aihc.Parser.Types
     sourcePosSpan,
     ParserConfig (..),
     ParserWarning (..),
-    ParserWarningKind (..),
-    OperatorWhitespaceSymbol (..),
-    parserWarningFlag,
-    parserWarningMessage,
   )
 where
 
@@ -357,18 +353,16 @@ normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken ex
                 (allToks, laySt') -> go rawRest laySt' allToks pendingPragmas'
 
 -- | A warning of the parser. A warning does not change the parse result.
+--
+-- The record has no type for the kind of the warning. Thus a new warning
+-- adds a flag name and does not change this API.
 data ParserWarning = ParserWarning
   { parserWarningSpan :: !SourceSpan,
-    parserWarningKind :: !ParserWarningKind
+    -- | The name of the GHC warning flag for the warning, without @-W@,
+    -- for example @operator-whitespace-ext-conflict@.
+    parserWarningFlag :: !Text,
+    parserWarningMessage :: !Text
   }
-  deriving (Eq, Show)
-
--- | The kind of a parser warning.
-newtype ParserWarningKind
-  = -- | An operator has no space after it, and an extension that is off
-    -- gives a different meaning to the operator in that position. GHC
-    -- reports this as @-Woperator-whitespace-ext-conflict@.
-    OperatorWhitespaceExtConflict OperatorWhitespaceSymbol
   deriving (Eq, Show)
 
 -- | An operator that an extension reads in a different way when the operator
@@ -380,31 +374,30 @@ data OperatorWhitespaceSymbol
     PrefixDollar
   | -- | @$$x@ is a typed splice with @TemplateHaskell@.
     PrefixDollarDollar
-  deriving (Eq, Show)
 
--- | The name of the GHC warning flag for a warning, without @-W@.
-parserWarningFlag :: ParserWarningKind -> Text
-parserWarningFlag kind =
-  case kind of
-    OperatorWhitespaceExtConflict _ -> "operator-whitespace-ext-conflict"
-
--- | The message of a warning.
-parserWarningMessage :: ParserWarningKind -> Text
-parserWarningMessage kind =
-  case kind of
-    OperatorWhitespaceExtConflict symbol ->
-      let (operator, meaning, extension) =
-            case symbol of
-              PrefixPercent -> ("%", "a multiplicity annotation", "LinearTypes")
-              PrefixDollar -> ("$", "an untyped splice", "TemplateHaskell")
-              PrefixDollarDollar -> ("$$", "a typed splice", "TemplateHaskell")
-       in "The prefix operator `"
-            <> operator
-            <> "` starts "
-            <> meaning
-            <> " when the "
-            <> extension
-            <> " extension is on. Put a space after the operator."
+-- | The warning for an operator that has no space after it, when an
+-- extension that is off gives a different meaning to the operator in that
+-- position. GHC reports this as @-Woperator-whitespace-ext-conflict@.
+operatorWhitespaceExtConflict :: SourceSpan -> OperatorWhitespaceSymbol -> ParserWarning
+operatorWhitespaceExtConflict warningSpan symbol =
+  ParserWarning
+    { parserWarningSpan = warningSpan,
+      parserWarningFlag = "operator-whitespace-ext-conflict",
+      parserWarningMessage =
+        "The prefix operator `"
+          <> operator
+          <> "` starts "
+          <> meaning
+          <> " when the "
+          <> extension
+          <> " extension is on. Put a space after the operator."
+    }
+  where
+    (operator, meaning, extension) =
+      case symbol of
+        PrefixPercent -> ("%", "a multiplicity annotation", "LinearTypes")
+        PrefixDollar -> ("$", "an untyped splice", "TemplateHaskell")
+        PrefixDollarDollar -> ("$$", "a typed splice", "TemplateHaskell")
 
 -- | Add the warning for a token that the parser takes, if the token has one.
 -- The second list is the tokens of the buffer that follow the token.
@@ -415,7 +408,7 @@ recordTokenWarning ts tok rest =
       | lexTokenOrigin tok == FromSource,
         not (precededByClosingToken tok (tokStreamPrevToken ts)),
         followedByOpeningToken tok (filter ((== FromSource) . lexTokenOrigin) rest <> tokStreamRawTokens ts) ->
-          ParserWarning (lexTokenSpan tok) (OperatorWhitespaceExtConflict symbol) : tokStreamWarnings ts
+          operatorWhitespaceExtConflict (lexTokenSpan tok) symbol : tokStreamWarnings ts
     _ -> tokStreamWarnings ts
 
 -- | The operators that an extension reads in a different way in a prefix

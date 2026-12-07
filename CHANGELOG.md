@@ -10,11 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `parseModuleWithWarnings` parses a module and also returns the warnings of
   the parser. `parseModule` does not change.
-- The new `ParserWarning` type holds the source span and the kind of a
-  warning. `parserWarningFlag` gives the name of the GHC warning flag, and
-  `parserWarningMessage` gives the message.
-- The first warning kind is `OperatorWhitespaceExtConflict`, which is
-  `-Woperator-whitespace-ext-conflict` in GHC. The parser gives it for a
+- The new `ParserWarning` record holds the source span of a warning, the
+  name of its GHC warning flag, and its message. The record has no type for
+  the kind of the warning, so a new warning does not change the API.
+- The first warning has the flag `operator-whitespace-ext-conflict`, which
+  is `-Woperator-whitespace-ext-conflict` in GHC. The parser gives it for a
   prefix `$x` or `$$x` when `TemplateHaskell` and `TemplateHaskellQuotes`
   are off, and for a prefix `%x` when `LinearTypes` is off.
 

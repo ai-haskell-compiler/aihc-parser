@@ -24,10 +24,6 @@ module Aihc.Parser
 
     -- * Parser warnings
     ParserWarning (..),
-    ParserWarningKind (..),
-    OperatorWhitespaceSymbol (..),
-    parserWarningFlag,
-    parserWarningMessage,
 
     -- * Parse results
     ParseResult (..),
@@ -165,8 +161,8 @@ parseModule cfg input =
 -- source order. The list is empty when the parser cannot recover from an
 -- error.
 --
--- >>> case parseModuleWithWarnings defaultConfig "x = f $y" of { (_, warnings, _) -> map parserWarningKind warnings }
--- [OperatorWhitespaceExtConflict PrefixDollar]
+-- >>> case parseModuleWithWarnings defaultConfig "x = f $y" of { (_, warnings, _) -> map parserWarningFlag warnings }
+-- ["operator-whitespace-ext-conflict"]
 parseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module)
 parseModuleWithWarnings cfg input =
   let (errs, modu, _, warnings) = parseModuleWith id cfg input
