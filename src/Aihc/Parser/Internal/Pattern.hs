@@ -18,7 +18,7 @@ import {-# SOURCE #-} Aihc.Parser.Internal.Expr (atomExprParser, exprParser)
 import Aihc.Parser.Internal.Type (typeParser)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Syntax.Core
-import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), mkFoundToken)
+import Aihc.Parser.Types (ParserErrorComponent (..), mkFoundToken)
 import Text.Megaparsec (anySingle, lookAhead, (<|>))
 import Text.Megaparsec qualified as MP
 
@@ -346,9 +346,10 @@ varOrConPatternParser = do
     Just nextTok
       | isConLikeName name && lexTokenKind nextTok == TkSpecialLBrace -> do
           (fields, hasWildcard) <- braces recordPatternFieldListParser
-          endInput <- MP.getInput
+          -- Take the last span out of the stream now. See 'SpanEnd'.
+          SpanEnd endSpan _ <- spanEndAt <$> MP.getParserState
           let startSpan = lexTokenSpan tok
-              recordSpan = maybe startSpan (mergeSourceSpans startSpan . lexTokenSpan) (tokStreamPrevToken endInput)
+              recordSpan = maybe startSpan (mergeSourceSpans startSpan) endSpan
           pure (PSourceSpan recordSpan (PRecord name fields hasWildcard))
     _ ->
       pure $

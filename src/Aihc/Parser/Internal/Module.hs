@@ -19,6 +19,7 @@ import Aihc.Parser.Internal.Common
     lazy,
     optionalTok,
     skipSemicolons,
+    spanStartAt,
   )
 import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Import (importDeclParser, languagePragmaParser, moduleHeaderParser)
@@ -40,13 +41,12 @@ moduleParser :: TokParser Module
 moduleParser = do
   startState <- MP.getParserState
   let !startInput = MP.stateInput startState
-      !startOffset = MP.stateOffset startState
-      !inputStart = MP.pstateSourcePos (MP.statePosState startState)
+      !start = spanStartAt startState
   languagePragmas <- MP.many (languagePragmaParser <* skipSemicolons)
   mHeader <- MP.optional (moduleHeaderParser <* skipSemicolons)
   expectedTok TkSpecialLBrace
   imports <- importDeclsWithRecovery
-  (decls, finalState) <-
+  (decls, finalState, declsEnd) <-
     lazy
       ( declsWithRecovery
           <* skipSemicolons
@@ -59,7 +59,10 @@ moduleParser = do
   -- forces the declarations, so only a traced parse does it.
   when (isJust (tokStreamTrace startInput)) $
     MP.updateParserState (\state -> state {MP.stateInput = MP.stateInput finalState})
-  let moduleSpan = consumedSpan inputStart startInput startOffset (MP.stateInput finalState) (MP.stateOffset finalState)
+  -- The span is lazy in the end of the declarations, so it does not force
+  -- their parse. It holds only 'start' and 'declsEnd', and not a parser
+  -- state or a token stream.
+  let moduleSpan = consumedSpan start declsEnd
   pure
     Module
       { moduleSourceSpan = moduleSpan,

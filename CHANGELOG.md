@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A source span that the parser did not force no longer keeps the token
+  stream alive. Before, each unforced span held the remaining tokens of the
+  file, with their layout states. Thus a tree that a caller kept without
+  forcing its spans used much more memory than the tree itself. The module
+  span (`moduleSourceSpan`) kept all the tokens of the file. The span stays
+  lazy. The parser allocates about 1% more.
+
 ## [8.0.0.0] - 2026-12-06
 
 ### Changed
