@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   prefix `$x` or `$$x` when `TemplateHaskell` and `TemplateHaskellQuotes`
   are off, and for a prefix `%x` when `LinearTypes` is off.
 
+### Fixed
+
+- The pretty-printer now starts a new line after a `static` function whose
+  operand ends with a layout block. Before, `(static do []) []` was printed
+  as `static do [] []`, which parses to a different expression.
+
 ## [8.0.0.1] - 2026-12-07
 
 ### Fixed

@@ -1,0 +1,6 @@
+extensions: [StaticPointers]
+input: |
+  static do { f } x
+ast: |-
+  EApp (EStatic (EDo [DoExpr (EVar "f")])) (EVar "x")
+status: pass

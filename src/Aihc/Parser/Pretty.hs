@@ -1362,7 +1362,10 @@ prettyExpr expr =
        in hsep ["(#", prettyBarSeparated slots, "#)"]
     EProc pat body ->
       "proc" <+> prettyPattern pat <+> "->" <+> prettyCmd body
-    EStatic body -> "static" <+> prettyExpr body
+    -- The operand gets more indentation than the arguments that follow a
+    -- @static@ function. Thus an argument on a new line closes a layout block
+    -- at the end of the operand.
+    EStatic body -> "static" <+> nest 2 (prettyExpr body)
     EPragma pragma inner ->
       prettyPragma pragma <+> prettyExpr inner
     ESourceSpan _ sub -> prettyExpr sub
@@ -1373,15 +1376,17 @@ prettyApp = prettyAppWith prettyExpr
 prettyAppWith :: (Expr -> Doc ann) -> Expr -> Doc ann
 prettyAppWith prettyFn expr =
   let (fn, args) = flattenApps expr
-   in prettyFn fn <> nest 2 (softline <> fillArguments args)
+   in prettyFn fn <> nest 2 (separatorAfter fn <> fillArguments args)
   where
-    -- Put as many arguments on a line as fit. After an argument that ends
-    -- with a layout block, start a new line: text on the same line goes into
-    -- the block.
+    -- Put as many arguments on a line as fit. After a function or an argument
+    -- that ends with a layout block, start a new line: text on the same line
+    -- goes into the block. Only a @static@ function can end with a layout
+    -- block, because other block forms get parentheses.
+    separatorAfter e = if endsWithLayoutBlock e then hardline else softline
     fillArguments [] = mempty
     fillArguments [arg] = prettyExpr arg
     fillArguments (arg : rest) =
-      prettyExpr arg <> (if endsWithLayoutBlock arg then hardline else softline) <> fillArguments rest
+      prettyExpr arg <> separatorAfter arg <> fillArguments rest
     flattenApps = go []
     go args (ESourceSpan _ sub) = go args sub
     go args (EApp fn arg) = go (arg : args) fn
