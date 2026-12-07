@@ -14,12 +14,20 @@ module Aihc.Parser
   ( -- * Parsing modules
     parseModule,
     parseModuleWithTrace,
+    parseModuleWithWarnings,
     TraceEntry (..),
     tokenKindWithoutSpacing,
 
     -- * Configuration
     ParserConfig (..),
     defaultConfig,
+
+    -- * Parser warnings
+    ParserWarning (..),
+    ParserWarningKind (..),
+    OperatorWhitespaceSymbol (..),
+    parserWarningFlag,
+    parserWarningMessage,
 
     -- * Parse results
     ParseResult (..),
@@ -38,7 +46,7 @@ import Aihc.Parser.Internal.Common (TokParser, drainParseErrors, eofTok)
 import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Errors (parseErrorBundleToSpannedText, parseErrorsToSpannedText)
 import Aihc.Parser.Internal.Expr (exprParser)
-import Aihc.Parser.Internal.Module (moduleParser)
+import Aihc.Parser.Internal.Module (moduleParserWithWarnings)
 import Aihc.Parser.Internal.Pattern (patternParser)
 import Aihc.Parser.Internal.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Lex (LexTokenKind (..))
@@ -148,8 +156,21 @@ parseDecl = runEntry mkTokStream (declParser <* eofTok)
 -- Nothing
 parseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 parseModule cfg input =
-  let (errs, modu, _) = parseModuleWith id cfg input
+  let (errs, modu, _, _) = parseModuleWith id cfg input
    in (errs, modu)
+
+-- | Parse a module and return the warnings of the parser with it.
+--
+-- A warning does not change the errors or the 'Module'. The warnings are in
+-- source order. The list is empty when the parser cannot recover from an
+-- error.
+--
+-- >>> case parseModuleWithWarnings defaultConfig "x = f $y" of { (_, warnings, _) -> map parserWarningKind warnings }
+-- [OperatorWhitespaceExtConflict PrefixDollar]
+parseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module)
+parseModuleWithWarnings cfg input =
+  let (errs, modu, _, warnings) = parseModuleWith id cfg input
+   in (errs, warnings, modu)
 
 -- | Parse a module and return the token trace with it.
 --
@@ -163,7 +184,9 @@ parseModule cfg input =
 -- discarded entries are removed. A formatter can use this to pair the tokens
 -- of a source file with the tokens of its pretty-printed form.
 parseModuleWithTrace :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module, [TraceEntry])
-parseModuleWithTrace = parseModuleWith enableTokStreamTrace
+parseModuleWithTrace cfg input =
+  let (errs, modu, trace, _) = parseModuleWith enableTokStreamTrace cfg input
+   in (errs, modu, trace)
 
 -- | Map a token kind to the kind that it has with spaces around it.
 --
@@ -186,7 +209,7 @@ tokenKindWithoutSpacing kind =
     TkLinearArrow -> TkReservedRightArrow
     _ -> kind
 
-parseModuleWith :: (TokStream -> TokStream) -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module, [TraceEntry])
+parseModuleWith :: (TokStream -> TokStream) -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module, [TraceEntry], [ParserWarning])
 parseModuleWith prepare cfg input =
   case runTokStreamParser parser sourceName (prepare (mkTokStreamModule sourceName exts input)) of
     Left bundle ->
@@ -198,19 +221,20 @@ parseModuleWith prepare cfg input =
             moduleImports = [],
             moduleDecls = []
           },
+        [],
         []
       )
-    Right (errs, modu, trace) ->
-      (parseErrorsToSpannedText sourceName errorStream errs, modu, trace)
+    Right (errs, modu, trace, warnings) ->
+      (parseErrorsToSpannedText sourceName errorStream errs, modu, trace, warnings)
   where
     sourceName = parserSourceName cfg
     exts = applyImpliedExtensions (parserExtensions cfg)
     errorStream = rebuildStream (\(name, es, src) -> mkTokStreamModule name es src) (sourceName, exts, input)
     parser = do
-      modu <- moduleParser
+      (modu, warnings) <- moduleParserWithWarnings
       errs <- drainParseErrors
       ts <- MP.getInput
-      pure (errs, modu, maybe [] (reverse . traceEntries) (tokStreamTrace ts))
+      pure (errs, modu, maybe [] (reverse . traceEntries) (tokStreamTrace ts), warnings)
 
 -- | Run a parser over freshly lexed input. Errors are located on a stream
 -- built again from the input, so the parse itself does not retain the token
