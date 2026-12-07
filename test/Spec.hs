@@ -219,12 +219,12 @@ test_operatorWhitespaceExtConflictWarnings :: Assertion
 test_operatorWhitespaceExtConflictWarnings =
   mapM_
     check
-    [ ("x = f $y", [(PrefixDollar, 7)]),
-      ("x = f $$y", [(PrefixDollarDollar, 7)]),
-      ("x = f %y", [(PrefixPercent, 7)]),
-      ("x = f $(y)", [(PrefixDollar, 7)]),
-      ("x = f {- c -}$y", [(PrefixDollar, 14)]),
-      ("x = f $y\ny = g $$z", [(PrefixDollar, 7), (PrefixDollarDollar, 7)]),
+    [ ("x = f $y", [("$", 7)]),
+      ("x = f $$y", [("$$", 7)]),
+      ("x = f %y", [("%", 7)]),
+      ("x = f $(y)", [("$", 7)]),
+      ("x = f {- c -}$y", [("$", 14)]),
+      ("x = f $y\ny = g $$z", [("$", 7), ("$$", 7)]),
       ("x = f $ y", []),
       ("x = f$y", []),
       ("x = (f)$y", []),
@@ -234,15 +234,17 @@ test_operatorWhitespaceExtConflictWarnings =
       ("{-# LANGUAGE LinearTypes #-}\nx :: a %m -> a\nx = undefined", [])
     ]
   where
-    check :: (Text, [(OperatorWhitespaceSymbol, Int)]) -> Assertion
+    check :: (Text, [(Text, Int)]) -> Assertion
     check (source, expected) =
       let (errs, warnings, _) = parseModuleWithWarnings defaultConfig source
        in do
             assertEqual ("parse errors of " <> T.unpack source) [] errs
             assertEqual
               ("warnings of " <> T.unpack source)
-              [(OperatorWhitespaceExtConflict symbol, column) | (symbol, column) <- expected]
-              [(parserWarningKind warning, sourceSpanStartCol (parserWarningSpan warning)) | warning <- warnings]
+              [("operator-whitespace-ext-conflict", "The prefix operator `" <> operator <> "` starts", column) | (operator, column) <- expected]
+              [ (parserWarningFlag warning, T.unwords (take 5 (T.words (parserWarningMessage warning))), sourceSpanStartCol (parserWarningSpan warning))
+              | warning <- warnings
+              ]
 
 buildTests :: IO TestTree
 buildTests = do
