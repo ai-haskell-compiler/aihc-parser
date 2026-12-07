@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Nix supplies only the tools: GHC, cabal, AIHC, and the linters. Each tool
+# comes from a binary cache, so Nix builds nothing from source. cabal and
+# aihc build the packages, and the GitHub cache keeps their artifacts.
+defaults:
+  run:
+    shell: nix develop --command bash -euo pipefail {0}
+
+env:
+  CABAL_DIR: /home/runner/.cabal
+
+jobs:
+  ghc:
+    name: Build and test with GHC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-nix
+        with:
+          # Only the default branch writes new caches; PR caches would
+          # evict each other under the 10 GB per-repository limit.
+          save: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Restore the Hackage dependencies
+        id: cabal-store
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cabal/packages
+            ~/.cabal/store
+          key: >-
+            cabal-store-${{ runner.os }}-${{ hashFiles('flake.lock',
+            'cabal.project', '**/*.cabal') }}
+          restore-keys: |
+            cabal-store-${{ runner.os }}-
+
+      - name: Restore the build products of the local packages
+        id: cabal-dist
+        uses: actions/cache/restore@v6
+        with:
+          path: dist-newstyle
+          key: cabal-dist-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            cabal-dist-${{ runner.os }}-
+
+      - name: Configure cabal
+        run: |
+          printf 'program-options\n  ghc-options: -Werror\n' \
+            > cabal.project.local
+          cabal update
+
+      - name: Build the Hackage dependencies
+        run: cabal build all --only-dependencies
+
+      # Save the dependencies before the tests, so that a test failure
+      # does not discard them.
+      - name: Save the Hackage dependencies
+        if: steps.cabal-store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cabal/packages
+            ~/.cabal/store
+          key: ${{ steps.cabal-store.outputs.cache-primary-key }}
+
+      - name: Build the local packages
+        run: cabal build all
+
+      - name: Run the tests
+        run: >-
+          cabal test -v0 all
+          --test-options='--hide-successes --quickcheck-tests 1000
+          --quickcheck-timeout 20s --quickcheck-shrinks 10000'
+
+      - name: Run the documentation tests
+        run: |
+          cabal exec -- doctest -XGHC2021 -isrc \
+            src/Aihc/Parser/Parens.hs \
+            src/Aihc/Parser/Pretty.hs \
+            src/Aihc/Parser/Shorthand.hs \
+            src/Aihc/Parser.hs
+
+      - name: Check the progress reports
+        run: |
+          cabal run -v0 parser-progress -- --strict
+          cabal run -v0 lexer-progress -- --strict
+          cabal run -v0 parser-extension-progress -- --strict
+
+      # A pull request starts from the build products of the default
+      # branch, and GHC compiles only the modules that changed.
+      - name: Save the build products of the local packages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: dist-newstyle
+          key: ${{ steps.cabal-dist.outputs.cache-primary-key }}
+
+  aihc:
+    name: Build with AIHC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-nix
+
+      # The directory has the Hackage downloads and the aihc store, which
+      # has one entry for each built package.
+      - name: Restore the AIHC packages
+        id: aihc-store
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/aihc
+          key: >-
+            aihc-store-${{ runner.os }}-${{ hashFiles('flake.lock',
+            'tooling/aihc-parser-bench-aihc/aihc.lock') }}
+          restore-keys: |
+            aihc-store-${{ runner.os }}-
+
+      - name: Build the dependencies
+        run: aihc build aihc-parser-bench-aihc --locked -O2 --only-dependencies
+
+      - name: Save the AIHC packages
+        if: steps.aihc-store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/aihc
+          key: ${{ steps.aihc-store.outputs.cache-primary-key }}
+
+      # A change to the parser must still compile with AIHC.
+      - name: Build the parser
+        run: >-
+          aihc build aihc-parser-bench-aihc --locked -O2
+          --executable aihc-parser-bench-aihc
+
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-nix
+
+      - name: Check the format of the cabal files
+        run: |
+          failed=0
+          while IFS= read -r -d "" file; do
+            cabal-gild --mode check --input "$file" || failed=1
+          done < <(find . -name '*.cabal' -print0)
+          test "$failed" -eq 0
+
+      - name: Check the format of the Haskell files
+        run: >-
+          find src test common app tooling -name '*.hs'
+          -not -path '*/Test/Fixtures/*' -print0
+          | xargs -0 -r ormolu --mode check
+
+      - name: Lint the Haskell files
+        run: >-
+          find src test common app tooling -name '*.hs'
+          -not -path '*/Test/Fixtures/*' -print0
+          | xargs -0 -r hlint
