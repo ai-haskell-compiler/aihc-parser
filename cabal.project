@@ -7,6 +7,11 @@ packages:
   tooling/aihc-parser-dev
   tooling/aihc-parser-tooling-common
 
+-- A fixed index state gives the same build plan for each run, so the CI
+-- cache of the Hackage dependencies stays valid. Increase it to get newer
+-- releases.
+index-state: 2026-12-06T06:40:48Z
+
 constraints: aihc-cpp ==1.0.0.2
 
 tests: True

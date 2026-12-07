@@ -1,6 +1,6 @@
 # aihc-parser
 
-[![CI](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/nix-flake-check.yml/badge.svg)](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/nix-flake-check.yml)
+[![CI](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/ci.yml)
 [![GHC compatibility](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/minimum-ghc.yml/badge.svg)](https://github.com/ai-haskell-compiler/aihc-parser/actions/workflows/minimum-ghc.yml)
 [![Hackage](https://img.shields.io/hackage/v/aihc-parser.svg)](https://hackage.haskell.org/package/aihc-parser)
 
