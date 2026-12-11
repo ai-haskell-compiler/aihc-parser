@@ -84,6 +84,7 @@ compatAihcExtensions =
         Syntax.MagicHash,
         Syntax.MultiWayIf,
         Syntax.NPlusKPatterns,
+        Syntax.OrPatterns,
         Syntax.OverloadedLabels,
         Syntax.OverloadedRecordDot,
         Syntax.ParallelListComp,

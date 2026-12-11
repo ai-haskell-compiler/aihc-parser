@@ -72,6 +72,7 @@ genPattern = scale (`div` 2) $ do
         genPatternTypeSigWith,
         genUnboxedSumPatternWith,
         genViewPatternWith,
+        POr <$> smallList2 genPattern,
         PAs <$> genVarUnqualifiedNameNoHash <*> genPattern,
         PStrict <$> genPattern,
         PIrrefutable <$> genPattern
@@ -225,6 +226,9 @@ shrinkPattern pat =
         [inner]
           <> [PView expr' inner | expr' <- shrinkExpr expr]
           <> [PView expr inner' | inner' <- shrinkPattern inner]
+      POr alts ->
+        alts
+          <> [POr alts' | alts' <- shrinkList shrinkPattern alts, length alts' >= 2]
       PAs name inner ->
         [inner]
           <> [PAs name' inner | name' <- shrinkUnqualifiedName name]

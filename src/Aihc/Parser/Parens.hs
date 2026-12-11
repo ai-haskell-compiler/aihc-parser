@@ -1778,6 +1778,7 @@ addPatternParens pat =
     PInfix lhs op rhs -> PInfix (addPatternInfixOperandParens lhs) op (addPatternInfixRhsOperandParens rhs)
     PView viewExpr inner ->
       wrapPat True (PView (addViewExprParens viewExpr) (addPatternViewInnerParens inner))
+    POr alts -> POr (map addPatternInDelimited alts)
     PAs name inner -> PAs name (addApatParens inner)
     PStrict inner -> PStrict (addApatParens inner)
     PIrrefutable inner -> PIrrefutable (addApatParens inner)
@@ -2000,6 +2001,7 @@ addPatternAtomParens pat =
     PStrict {} -> addPatternParens pat
     PIrrefutable {} -> addPatternParens pat
     PView {} -> addPatternParens pat
+    POr {} -> addPatternParens pat
     PAs {} -> addPatternParens pat
     PSplice {} -> addPatternParens pat
     PRecord {} -> addPatternParens pat

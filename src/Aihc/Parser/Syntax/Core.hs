@@ -1434,6 +1434,10 @@ data Pattern
     PInfix Pattern Name Pattern
   | -- | @(view -> pat)@
     PView Expr Pattern
+  | -- | @(p1; p2)@, an or-pattern.  It needs the @OrPatterns@ extension.
+    -- The list has two or more alternatives.  The parentheses are part of
+    -- the or-pattern syntax, so there is no 'PParen' around it.
+    POr [Pattern]
   | -- | @name\@pat@
     PAs UnqualifiedName Pattern
   | -- | @!pat@

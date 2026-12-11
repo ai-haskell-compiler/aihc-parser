@@ -2,16 +2,16 @@
 
 ## Summary
 
-- Total Extensions: 86
-- Supported: 86
+- Total Extensions: 87
+- Supported: 87
 - In Progress: 0
 
 ## Extension Status
 
 | Extension                 | Status | Tests Passing |
 |---------------------------|:------:|---------------|
-| Arrows                    |   🟢    | 30/30         |
-| BangPatterns              |   🟢    | 13/13         |
+| Arrows                    |   🟢    | 33/33         |
+| BangPatterns              |   🟢    | 14/14         |
 | BinaryLiterals            |   🟢    | 3/3           |
 | BlockArguments            |   🟢    | 13/13         |
 | CApiFFI                   |   🟢    | 4/4           |
@@ -59,6 +59,7 @@
 | NegativeLiterals          |   🟢    | 1/1           |
 | NondecreasingIndentation  |   🟢    | 3/3           |
 | NumericUnderscores        |   🟢    | 4/4           |
+| OrPatterns                |   🟢    | 7/7           |
 | OverlappingInstances      |   🟢    | 1/1           |
 | OverloadedLabels          |   🟢    | 6/6           |
 | OverloadedRecordDot       |   🟢    | 9/9           |
@@ -81,7 +82,7 @@
 | StandaloneDeriving        |   🟢    | 18/18         |
 | StandaloneKindSignatures  |   🟢    | 12/12         |
 | StarIsType                |   🟢    | 4/4           |
-| StaticPointers            |   🟢    | 1/1           |
+| StaticPointers            |   🟢    | 2/2           |
 | TemplateHaskell           |   🟢    | 69/69         |
 | TemplateHaskellQuotes     |   🟢    | 14/14         |
 | TransformListComp         |   🟢    | 20/20         |
@@ -94,6 +95,6 @@
 | TypeOperators             |   🟢    | 71/71         |
 | UnboxedSums               |   🟢    | 13/13         |
 | UnboxedTuples             |   🟢    | 25/25         |
-| UnicodeSyntax             |   🟢    | 21/21         |
-| ViewPatterns              |   🟢    | 26/26         |
+| UnicodeSyntax             |   🟢    | 22/22         |
+| ViewPatterns              |   🟢    | 27/27         |
 

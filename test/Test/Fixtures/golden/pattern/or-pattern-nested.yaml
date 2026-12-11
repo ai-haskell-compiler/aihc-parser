@@ -1,0 +1,6 @@
+extensions: [OrPatterns]
+input: |
+  Just (Nothing; Just _)
+ast: |-
+  PCon "Just" [POr [PCon "Nothing" [], PCon "Just" [PWildcard]]]
+status: pass
