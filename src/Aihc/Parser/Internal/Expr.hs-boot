@@ -14,6 +14,7 @@ import Aihc.Parser.Syntax.Core (Decl, Expr, Rhs)
 -- | Parse a full expression
 exprParser :: TokParser Expr
 atomExprParser :: TokParser Expr
+atomOrRecordExprParser :: TokParser Expr
 cmdArrAppLhsParser :: TokParser Expr
 lexpParser :: TokParser Expr
 

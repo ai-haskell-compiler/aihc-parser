@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The new `Pattern` constructor `POr [Pattern]` holds an or-pattern. The
   list has two or more alternatives. The pretty-printer, `Parens`,
   `Shorthand`, and the `aihc-parser-compat` conversion support it.
+- The parser now parses the control operator form of arrow notation,
+  `(| e cmd1 ... cmdn |)`. GHC calls the delimiters banana brackets. With
+  `UnicodeSyntax`, the delimiters can also be `⦇` and `⦈`. The new `Cmd`
+  constructor `CmdArrForm` holds the form. The pretty-printer prints it.
 
 ## [8.0.1.0] - 2026-12-07
 

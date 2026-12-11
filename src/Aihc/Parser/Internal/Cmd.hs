@@ -7,7 +7,7 @@ where
 
 import Aihc.Parser.Internal.CheckPattern (checkPattern)
 import Aihc.Parser.Internal.Common
-import {-# SOURCE #-} Aihc.Parser.Internal.Expr (atomExprParser, caseRhsParserWithBodyParser, cmdArrAppLhsParser, exprParser, parseLetDeclsParser, parseLetDeclsStmtParser)
+import {-# SOURCE #-} Aihc.Parser.Internal.Expr (atomExprParser, atomOrRecordExprParser, caseRhsParserWithBodyParser, cmdArrAppLhsParser, exprParser, parseLetDeclsParser, parseLetDeclsStmtParser)
 import Aihc.Parser.Internal.Pattern (apatParser, caseAltPatternParser, patternParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
 import Aihc.Parser.Syntax.Core
@@ -23,7 +23,8 @@ import Text.Megaparsec qualified as MP
 -- cmd   = exp10 -\< exp | exp10 -\<\< exp | cmd0
 -- cmd0  = cmd10 (op cmd10)*
 -- cmd10 = do { cstmts } | if … | case … | let … | \\pats -> cmd | fcmd
--- fcmd  = fcmd aexp | (cmd)
+-- fcmd  = fcmd aexp | acmd
+-- acmd  = (cmd) | (| aexp acmd* |)
 -- @
 cmdParser :: TokParser Cmd
 cmdParser = do
@@ -34,6 +35,7 @@ cmdParser = do
     TkKeywordCase -> cmd0Parser
     TkKeywordLet -> cmd0Parser
     TkReservedBackslash -> cmd0Parser
+    TkBananaOpen -> cmd0Parser
     TkSpecialLParen -> MP.try cmd0Parser <|> cmdArrAppParser
     _ -> MP.try cmdArrAppParser <|> cmd0Parser
 
@@ -72,9 +74,27 @@ cmdArrAppParser = do
 
 cmdFcmdParser :: TokParser Cmd
 cmdFcmdParser = do
-  headCmd <- cmdParenParser
+  headCmd <- cmdAtomParser
   args <- MP.many atomExprParser
   pure (foldl CmdApp headCmd args)
+
+-- | Parse an atomic command: @(cmd)@ or @(| aexp acmd ... acmd |)@.
+cmdAtomParser :: TokParser Cmd
+cmdAtomParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkBananaOpen -> cmdArrFormParser
+    _ -> cmdParenParser
+
+-- | Parse a control operator form: @(| aexp acmd ... acmd |)@.
+-- GHC calls the delimiters banana brackets.
+cmdArrFormParser :: TokParser Cmd
+cmdArrFormParser = withSpanAnn CmdSourceSpan $ do
+  expectedTok TkBananaOpen
+  op <- atomOrRecordExprParser
+  args <- MP.many cmdAtomParser
+  expectedTok TkBananaClose
+  pure (CmdArrForm op args)
 
 -- | Parse an arrow tail operator in command context, returning the
 -- application type and the right-hand expression.
@@ -154,6 +174,7 @@ cmdStmtParser = do
     TkKeywordIf -> cmdBodyStmtParser
     TkKeywordCase -> cmdBodyStmtParser
     TkReservedBackslash -> cmdBodyStmtParser
+    TkBananaOpen -> cmdBodyStmtParser
     -- Try commands first so nested command parentheses are parsed once.
     TkSpecialLParen -> MP.try cmdBodyStmtParser <|> MP.try cmdBindOrBodyStmtParser <|> cmdBindStmtParser
     _ -> do

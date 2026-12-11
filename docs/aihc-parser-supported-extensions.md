@@ -10,7 +10,7 @@
 
 | Extension                 | Status | Tests Passing |
 |---------------------------|:------:|---------------|
-| Arrows                    |   🟢    | 30/30         |
+| Arrows                    |   🟢    | 33/33         |
 | BangPatterns              |   🟢    | 14/14         |
 | BinaryLiterals            |   🟢    | 3/3           |
 | BlockArguments            |   🟢    | 13/13         |
@@ -95,6 +95,6 @@
 | TypeOperators             |   🟢    | 71/71         |
 | UnboxedSums               |   🟢    | 13/13         |
 | UnboxedTuples             |   🟢    | 25/25         |
-| UnicodeSyntax             |   🟢    | 21/21         |
+| UnicodeSyntax             |   🟢    | 22/22         |
 | ViewPatterns              |   🟢    | 27/27         |
 
