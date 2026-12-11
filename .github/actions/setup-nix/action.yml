@@ -12,7 +12,13 @@ inputs:
       The release tag of nix-installer. Each release installs a specific
       Nix version. The cache key contains this tag, because a different Nix
       can use a different schema for the store database.
-    default: v3.25.0
+    # Do not use v3.25.0 or later until cache-nix-action can merge a store
+    # database that has the column ValidPaths.provenance. The new database
+    # that v3.25.0 installs has this column, and the merge script of
+    # cache-nix-action makes a ValidPaths table with the 9 older columns
+    # only. Thus each cache hit fails with "table ValidPaths has 9 columns
+    # but 10 values were supplied".
+    default: v3.24.5
 
 runs:
   using: composite
