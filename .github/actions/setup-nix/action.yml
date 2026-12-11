@@ -12,7 +12,13 @@ inputs:
       The release tag of nix-installer. Each release installs a specific
       Nix version. The cache key contains this tag, because a different Nix
       can use a different schema for the store database.
-    default: v3.25.0
+    # Do not use v3.25.0 or later until cache-nix-action can merge a store
+    # database that has the column ValidPaths.provenance. The new database
+    # that v3.25.0 installs has this column, and the merge script of
+    # cache-nix-action makes a ValidPaths table with the 9 older columns
+    # only. Thus each cache hit fails with "table ValidPaths has 9 columns
+    # but 10 values were supplied".
+    default: v3.24.5
 
 runs:
   using: composite
@@ -22,19 +28,6 @@ runs:
     - uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a
       with:
         source-tag: ${{ inputs.nix-installer-tag }}
-
-    # Nix changes the schema of the store database (for example, it adds
-    # the column ValidPaths.provenance) when it opens the store for the
-    # first time, not at install time. The database in the cache has the
-    # new schema. cache-nix-action merges the cached database into the
-    # database of this runner, and the merge fails if the two schemas are
-    # different. Thus, open the store before the restore.
-    - name: Upgrade the schema of the Nix store database
-      shell: bash
-      run: |
-        nix store info
-        echo "Columns of ValidPaths:"
-        sudo sqlite3 /nix/var/nix/db/db.sqlite 'PRAGMA table_info(ValidPaths);'
 
     # The development shell has only packages from cache.nixos.org, but
     # the download and the unpack of GHC take more time than the restore
