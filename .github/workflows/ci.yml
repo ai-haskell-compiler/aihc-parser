@@ -101,6 +101,22 @@ jobs:
           cabal run -v0 lexer-progress -- --strict
           cabal run -v0 parser-extension-progress -- --strict
 
+      # A Hackage user builds the source package alone. This step makes
+      # sure that its test suite needs no other package of this repository,
+      # such as aihc-hackage, which is not on Hackage.
+      - name: Test the source package alone
+        run: |
+          sdist="$RUNNER_TEMP/sdist"
+          cabal sdist ./aihc-parser.cabal -o "$sdist"
+          cd "$sdist"
+          tar xzf aihc-parser-*.tar.gz
+          {
+            printf 'packages: aihc-parser-*/\ntests: True\n'
+            grep -E '^(index-state|constraints):' "$GITHUB_WORKSPACE/cabal.project"
+          } > cabal.project
+          cabal test -v0 aihc-parser:test:spec \
+            --test-options='--hide-successes'
+
       # A pull request starts from the build products of the default
       # branch, and GHC compiles only the modules that changed.
       - name: Save the build products of the local packages

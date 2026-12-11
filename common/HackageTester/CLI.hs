@@ -1,3 +1,5 @@
+{-# LANGUAGE ImportQualifiedPost #-}
+
 module HackageTester.CLI
   ( Options (..),
     optionsParser,

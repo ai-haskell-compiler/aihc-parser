@@ -1,64 +1,48 @@
+-- | CPP for the test fixtures of @aihc-parser@.
+--
+-- This module uses only @aihc-cpp@ and @aihc-parser@, because the test
+-- suite of the Hackage package uses it. It runs the preprocessor with the
+-- default configuration and without include files. The CPP setup of a real
+-- Hackage package (the macros from @cpp-options@, the @MIN_VERSION_*@
+-- macros, literate Haskell and include files) is in "HackageSupport".
 module CppSupport
-  ( preprocessForParser,
-    preprocessForParserIfEnabled,
-    preprocessForParserWithoutIncludes,
+  ( preprocessForParserWithoutIncludes,
     preprocessForParserWithoutIncludesIfEnabled,
     moduleHeaderExtensionSettings,
     moduleHeaderPragmas,
     cppEnabledInSource,
+    cppEnabledInSourceWithGlobals,
   )
 where
 
 import Aihc.Cpp
   ( Config (..),
-    IncludeRequest (..),
     Result (..),
     Step (..),
     defaultConfig,
     preprocess,
   )
-import Aihc.Hackage.Cpp qualified as HackageCpp
-import Aihc.Hackage.Util (normalizeSourceForParser)
 import Aihc.Parser.Syntax (Extension (CPP), ExtensionSetting (..), ModuleHeaderPragmas (..))
 import Aihc.Parser.Token (readModuleHeaderExtensions, readModuleHeaderPragmas)
-import Data.ByteString (ByteString)
-import Data.Functor.Identity (Identity (..), runIdentity)
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 
-preprocessForParser :: (Monad m) => FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
-preprocessForParser inputFile deps resolveInclude source =
-  preprocessForParserWithCppOptions [] inputFile deps resolveInclude (normalizeSourceForParser inputFile source)
-
-preprocessForParserWithCppOptions :: (Monad m) => [String] -> FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
-preprocessForParserWithCppOptions cppOptions inputFile deps resolveInclude source = do
-  let minVersionMacros = HackageCpp.minVersionMacroNamesFromDeps deps
-  let injected = HackageCpp.injectSyntheticCppMacros cppOptions minVersionMacros source
-  let cfg =
-        defaultConfig
-          { configInputFile = inputFile,
-            configMacros = HackageCpp.cppMacrosFromOptions cppOptions
-          }
-  drive (preprocess cfg (TE.encodeUtf8 injected))
+-- | Run the preprocessor on a source file. An @#include@ finds no file.
+preprocessForParserWithoutIncludes :: FilePath -> Text -> Result
+preprocessForParserWithoutIncludes inputFile source =
+  drive (preprocess defaultConfig {configInputFile = inputFile} (TE.encodeUtf8 source))
   where
-    drive (Done result) = pure result
-    drive (NeedInclude req k) = resolveInclude req >>= drive . k
+    drive (Done result) = result
+    drive (NeedInclude _ k) = drive (k Nothing)
 
-preprocessForParserWithoutIncludes :: FilePath -> [Text] -> Text -> Result
-preprocessForParserWithoutIncludes inputFile deps source =
-  runIdentity (preprocessForParser inputFile deps (\_ -> Identity Nothing) source)
-
-preprocessForParserIfEnabled :: (Monad m) => [ExtensionSetting] -> [String] -> FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
-preprocessForParserIfEnabled globalExtensionNames cppOptions inputFile deps resolveInclude source =
-  let normalizedSource = normalizeSourceForParser inputFile source
-      shouldPreprocess = cppEnabledInSourceWithGlobals globalExtensionNames normalizedSource
-   in if shouldPreprocess
-        then preprocessForParserWithCppOptions cppOptions inputFile deps resolveInclude normalizedSource
-        else pure Result {resultOutput = normalizedSource, resultDiagnostics = []}
-
-preprocessForParserWithoutIncludesIfEnabled :: [ExtensionSetting] -> [String] -> FilePath -> [Text] -> Text -> Result
-preprocessForParserWithoutIncludesIfEnabled globalExtensionNames cppOptions inputFile deps source =
-  runIdentity (preprocessForParserIfEnabled globalExtensionNames cppOptions inputFile deps (\_ -> Identity Nothing) source)
+-- | Like 'preprocessForParserWithoutIncludes', but only when the given
+-- extension settings or the module header enable @CPP@. Otherwise the
+-- result is the source as it is.
+preprocessForParserWithoutIncludesIfEnabled :: [ExtensionSetting] -> FilePath -> Text -> Result
+preprocessForParserWithoutIncludesIfEnabled globalExtensions inputFile source
+  | cppEnabledInSourceWithGlobals globalExtensions source =
+      preprocessForParserWithoutIncludes inputFile source
+  | otherwise = Result {resultOutput = source, resultDiagnostics = []}
 
 moduleHeaderExtensionSettings :: Text -> [ExtensionSetting]
 moduleHeaderExtensionSettings = readModuleHeaderExtensions
@@ -69,6 +53,8 @@ moduleHeaderPragmas = readModuleHeaderPragmas
 cppEnabledInSource :: Text -> Bool
 cppEnabledInSource = cppEnabledInSettings . moduleHeaderExtensionSettings
 
+-- | True when the given extension settings or the module header enable
+-- @CPP@.
 cppEnabledInSourceWithGlobals :: [ExtensionSetting] -> Text -> Bool
 cppEnabledInSourceWithGlobals globalExtensionNames source =
   cppEnabledInSettings globalExtensionNames

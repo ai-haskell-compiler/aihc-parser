@@ -1,3 +1,4 @@
+{-# LANGUAGE ImportQualifiedPost #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Thin adapter over "Aihc.Hackage" that converts string-typed results
@@ -15,20 +16,23 @@ module HackageSupport
     resolveIncludeBestEffort,
     diagToText,
     prefixCppErrors,
+    preprocessForParserIfEnabled,
   )
 where
 
-import Aihc.Cpp (Diagnostic (..), IncludeRequest, Severity (..))
+import Aihc.Cpp (Config (..), Diagnostic (..), IncludeRequest, Result (..), Severity (..), Step (..), defaultConfig, preprocess)
 import Aihc.Hackage.Cabal qualified as HC
 import Aihc.Hackage.Cpp qualified as HCpp
 import Aihc.Hackage.Download qualified as HD
 import Aihc.Hackage.Types qualified as HT
 import Aihc.Hackage.Util qualified as HU
 import Aihc.Parser.Syntax qualified as Syntax
+import CppSupport (cppEnabledInSourceWithGlobals)
 import Data.ByteString qualified as BS
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Types.GenericPackageDescription (GenericPackageDescription)
 import System.FilePath (takeDirectory)
@@ -133,6 +137,40 @@ readTextFileLenient = HU.readTextFileLenient
 
 resolveIncludeBestEffort :: FilePath -> [FilePath] -> FilePath -> IncludeRequest -> IO (Maybe BS.ByteString)
 resolveIncludeBestEffort = HCpp.resolveIncludeBestEffort
+
+-- | Run the preprocessor on a source file of a Hackage package, as GHC and
+-- Cabal do, but only when the extension settings of the package or the
+-- module header enable @CPP@. First, the function removes a byte order mark
+-- and literate markup. The preprocessor then sees the GHC macros, the
+-- macros from @cpp-options@, and a @MIN_VERSION_*@ macro for each
+-- dependency.
+preprocessForParserIfEnabled ::
+  (Monad m) =>
+  [Syntax.ExtensionSetting] ->
+  [String] ->
+  FilePath ->
+  [Text] ->
+  (IncludeRequest -> m (Maybe BS.ByteString)) ->
+  Text ->
+  m Result
+preprocessForParserIfEnabled globalExtensions cppOptions inputFile deps resolveInclude source
+  | cppEnabledInSourceWithGlobals globalExtensions normalizedSource =
+      drive (preprocess cfg (TE.encodeUtf8 injected))
+  | otherwise = pure Result {resultOutput = normalizedSource, resultDiagnostics = []}
+  where
+    normalizedSource = HU.normalizeSourceForParser inputFile source
+    injected =
+      HCpp.injectSyntheticCppMacros
+        cppOptions
+        (HCpp.minVersionMacroNamesFromDeps deps)
+        normalizedSource
+    cfg =
+      defaultConfig
+        { configInputFile = inputFile,
+          configMacros = HCpp.cppMacrosFromOptions cppOptions
+        }
+    drive (Done result) = pure result
+    drive (NeedInclude req k) = resolveInclude req >>= drive . k
 
 diagToText :: Diagnostic -> Text
 diagToText diag =

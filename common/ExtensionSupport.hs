@@ -92,9 +92,7 @@ preprocessCaseSource meta source =
   resultOutput
     ( preprocessForParserWithoutIncludesIfEnabled
         (caseExtensions meta)
-        []
         (casePath meta)
-        []
         source
     )
 

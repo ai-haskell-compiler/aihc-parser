@@ -136,7 +136,7 @@ renderAihcMessage meta =
   let source = caseSource meta
       preprocessed =
         if cppEnabledInSource source
-          then resultOutput (preprocessForParserWithoutIncludes sourceName [] source)
+          then resultOutput (preprocessForParserWithoutIncludes sourceName source)
           else source
       (errs, _) = parseModule defaultConfig {parserSourceName = sourceName} preprocessed
    in case errs of

@@ -18,6 +18,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `UnicodeSyntax`, the delimiters can also be `⦇` and `⦈`. The new `Cmd`
   constructor `CmdArrForm` holds the form. The pretty-printer prints it.
 
+### Fixed
+
+- The test suite of the Hackage package now builds. Before, it needed
+  `aihc-hackage`, which is not on Hackage. The tests of the Hackage and
+  Stackage tooling are now in the `aihc-parser-tooling-common` package,
+  which is not published.
+
 ## [8.0.1.0] - 2026-12-07
 
 ### Added

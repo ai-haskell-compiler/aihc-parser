@@ -206,8 +206,8 @@
               withoutProfiling (mkSubpackage
                 "aihc-parser-compat" "aihc-parser-compat" "");
             aihc-parser-tooling-common =
-              withoutProfiling (mkSubpackage
-                "aihc-parser-tooling-common" "tooling/aihc-parser-tooling-common" "");
+              hsLib.doCheck (withoutProfiling (mkSubpackage
+                "aihc-parser-tooling-common" "tooling/aihc-parser-tooling-common" ""));
           };
       };
   in {
@@ -342,6 +342,7 @@
         parser-tests = hsPkgs.aihc-parser;
         parser-compat-tests = hsPkgs.aihc-parser-compat;
         hackage-tests = hsPkgs.aihc-hackage;
+        parser-tooling-tests = hsPkgs.aihc-parser-tooling-common;
         parser-bench-tests = hsPkgs.aihc-parser-bench;
         doctest = sourceCheck "aihc-parser-doctest" [ghcEnv] ''
           packageDb=$(ghc --print-global-package-db)

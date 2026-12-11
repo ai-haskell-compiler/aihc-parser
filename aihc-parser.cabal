@@ -163,9 +163,6 @@ test-suite spec
     CppSupport
     ExtensionSupport
     GhcOracle
-    HackageSupport
-    HackageTester.CLI
-    HackageTester.Model
     HseExtensions
     LexerGolden
     ParserEquivalent
@@ -173,10 +170,8 @@ test-suite spec
     ParserGolden
     ParserValidation
     ShrinkUtils
-    StackageProgress.Summary
     Test.ErrorMessages.Suite
     Test.ExtensionMapping.Suite
-    Test.HackageTester.Suite
     Test.Lexer.Suite
     Test.Oracle.Suite
     Test.Parser.Suite
@@ -198,7 +193,6 @@ test-suite spec
     Test.Properties.PatternRoundTrip
     Test.Properties.ShorthandSubset
     Test.Properties.TypeRoundTrip
-    Test.StackageProgress.Summary
 
   build-depends:
     Cabal-syntax >=3.14 && <3.17,
@@ -206,7 +200,6 @@ test-suite spec
     QuickCheck >=2.14 && <2.19,
     aeson >=2.0 && <2.3,
     aihc-cpp >=1.0 && <1.1,
-    aihc-hackage >=0.1 && <0.2,
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     containers >=0.5 && <0.9,
@@ -216,9 +209,7 @@ test-suite spec
     ghc-lib-parser >=9.14.1 && <9.15,
     haskell-src-exts >=1.23 && <1.24,
     megaparsec >=9.0 && <10,
-    optparse-applicative >=0.16 && <0.19,
     prettyprinter >=1.7 && <1.8,
-    process >=1.6 && <1.7,
     tasty >=1.5 && <1.6,
     tasty-hunit >=0.10 && <0.11,
     tasty-quickcheck >=0.11.1 && <0.12,
