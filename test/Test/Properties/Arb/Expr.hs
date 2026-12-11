@@ -208,7 +208,8 @@ genCmdRecursiveWith =
     CmdCase <$> genExpr <*> genCmdCaseAltsWith,
     CmdLet <$> smallList0 (DeclValue <$> genDeclValue) <*> genCmdWith,
     CmdLam <$> genPatterns <*> genCmdWith,
-    CmdPar <$> genCmdWith
+    CmdPar <$> genCmdWith,
+    CmdArrForm <$> genExpr <*> smallList0 genCmdWith
   ]
 
 genArrAppType :: Gen ArrAppType
@@ -639,6 +640,10 @@ shrinkCmd cmd =
         : [CmdApp cmd'' expr | cmd'' <- shrinkCmd cmd']
           <> [CmdApp cmd' expr' | expr' <- shrinkExpr expr]
     CmdPar inner -> inner : [CmdPar inner' | inner' <- shrinkCmd inner]
+    CmdArrForm op args ->
+      args
+        <> [CmdArrForm op' args | op' <- shrinkExpr op]
+        <> [CmdArrForm op args' | args' <- shrinkList shrinkCmd args]
 
 shrinkCmdDoStmts :: [DoStmt Cmd] -> [[DoStmt Cmd]]
 shrinkCmdDoStmts = shrinkList shrinkCmdDoStmt

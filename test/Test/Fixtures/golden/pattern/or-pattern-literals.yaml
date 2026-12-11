@@ -1,0 +1,6 @@
+extensions: [OrPatterns]
+input: |
+  (1; 2; 3)
+ast: |-
+  POr [PLit (LitInt 1 TInteger), PLit (LitInt 2 TInteger), PLit (LitInt 3 TInteger)]
+status: pass

@@ -671,6 +671,7 @@ prettyPattern pat =
     PInfix lhs op rhs -> prettyPattern lhs <+> prettyNameInfixOp op <+> prettyPattern rhs
     PView viewExpr inner ->
       group (prettyExpr viewExpr <> nest 1 (line <> "->" <+> prettyPattern inner))
+    POr alts -> parens (hsep (punctuate semi (map prettyPattern alts)))
     PAs name inner -> prettyBinderUName name <> "@" <> prettyPattern inner
     PStrict inner -> "!" <> prettyPattern inner
     PIrrefutable inner -> "~" <> prettyPattern inner
@@ -1643,6 +1644,8 @@ prettyCmd cmd =
       prettyCmd c <+> prettyExpr e
     CmdPar c ->
       parens (prettyCmd c)
+    CmdArrForm op args ->
+      "(|" <+> hsep (prettyExpr op : map prettyCmd args) <+> "|)"
 
 prettyCmdStmt :: DoStmt Cmd -> Doc ann
 prettyCmdStmt stmt =

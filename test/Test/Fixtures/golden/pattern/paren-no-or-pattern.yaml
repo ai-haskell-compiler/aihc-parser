@@ -1,0 +1,6 @@
+extensions: [OrPatterns]
+input: |
+  (x)
+ast: |-
+  PParen (PVar "x")
+status: pass

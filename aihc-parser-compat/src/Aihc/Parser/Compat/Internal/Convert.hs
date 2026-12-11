@@ -957,6 +957,7 @@ toPat pat =
     A.PBuiltinCon con _ pats -> ConPat conPatAnn (lA (builtinConRdrName con)) (PrefixCon (map toLPat pats))
     A.PInfix lhs op rhs -> ConPat conPatAnn (lA (toRdrName op)) (InfixCon (toLPat lhs) (toLPat rhs))
     A.PView expr inner -> ViewPat noAnn (toGhcLHsExpr expr) (toLPat inner)
+    A.POr alts -> orPat alts
     A.PAs name inner -> AsPat noAnn (lA (toRdrName (A.qualifyName Nothing name))) (toLPat inner)
     A.PStrict inner -> BangPat noAnn (toLPat inner)
     A.PIrrefutable inner -> LazyPat noAnn (toLPat inner)
@@ -967,6 +968,14 @@ toPat pat =
       ConPat conPatAnn (lA (toRdrName con)) (RecCon (HsRecFields noExtField (map patRecordField fields) (if wildcard then Just (lA (RecFieldsDotDot 0)) else Nothing)))
     A.PTypeSig inner ty -> SigPat noAnn (toLPat inner) (HsPS noAnn (toLHsType ty))
     A.PSplice expr -> SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr))
+
+-- | Convert an or-pattern.  GHC keeps the parentheses of @(p1; p2)@ as a
+-- 'ParPat' around the 'OrPat'.
+orPat :: [A.Pattern] -> Pat GhcPs
+orPat alts =
+  case map toLPat alts of
+    [] -> WildPat noExtField
+    first : rest -> ParPat parAnn (lA (OrPat noExtField (first :| rest)))
 
 litPat :: A.Literal -> Pat GhcPs
 litPat lit =
@@ -1376,6 +1385,7 @@ toHsCmd cmd =
     A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup (LamAlt LamSingle) [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
     A.CmdApp fun arg -> HsCmdApp noExtField (toLHsCmd fun) (toGhcLHsExpr arg)
     A.CmdPar inner -> HsCmdPar parAnn (toLHsCmd inner)
+    A.CmdArrForm op args -> HsCmdArrForm noAnn (toGhcLHsExpr op) Prefix (map cmdTop args)
 
 cmdTop :: A.Cmd -> LHsCmdTop GhcPs
 cmdTop cmd = lA (HsCmdTop noExtField (toLHsCmd cmd))

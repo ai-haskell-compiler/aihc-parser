@@ -411,6 +411,7 @@ subpatternWithBareViewParser = do
       TkSpecialRParen -> Right <$> checkPattern expr
       TkSpecialUnboxedRParen -> Right <$> checkPattern expr
       TkReservedPipe -> Right <$> checkPattern expr
+      TkSpecialSemicolon -> Right <$> checkPattern expr
       _ -> fail "incomplete element parse"
   case mResult of
     Just (Left expr) -> do
@@ -541,6 +542,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
             Just TkSpecialUnboxedRParen -> (True,) <$> operatorPatternParser
             Just TkSpecialComma -> (True,) <$> operatorPatternParser
             Just TkReservedPipe -> (True,) <$> operatorPatternParser
+            Just TkSpecialSemicolon -> (True,) <$> operatorPatternParser
             -- Otherwise, try parsing as expression (for cases like (x + y))
             _ -> (False,) <$> subpatternWithBareViewParser
 
@@ -583,10 +585,24 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
               let arity = 2 + length trailingBars
               pure (PUnboxedSum 0 arity first)
             else do
+              -- (p1; p2; ...) - an or-pattern (OrPatterns)
+              orAlts <- if tupleFlavor == Boxed then orPatternAltsParser else pure []
               expectedTok closeTok
-              if tupleFlavor == Boxed
-                then parenOrSymConParser isBareOp first
-                else pure (PTuple Unboxed [first])
+              case orAlts of
+                _ : _ -> pure (POr (first : orAlts))
+                []
+                  | tupleFlavor == Boxed -> parenOrSymConParser isBareOp first
+                  | otherwise -> pure (PTuple Unboxed [first])
+
+    -- Parse the alternatives after the first one in an or-pattern:
+    -- @; p2; ...; pn@.  Returns an empty list when the @OrPatterns@
+    -- extension is off or when no semicolon follows.
+    orPatternAltsParser :: TokParser [Pattern]
+    orPatternAltsParser = do
+      orPatterns <- isExtensionEnabled OrPatterns
+      if orPatterns
+        then MP.many (expectedTok TkSpecialSemicolon *> (snd <$> parenPatElementParser))
+        else pure []
 
     parseUnboxedSumPatLeadingBars closeTok = do
       -- Parse (# | | ... | pat | ... | #) where pattern is not in first slot

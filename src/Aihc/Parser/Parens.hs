@@ -1778,6 +1778,7 @@ addPatternParens pat =
     PInfix lhs op rhs -> PInfix (addPatternInfixOperandParens lhs) op (addPatternInfixRhsOperandParens rhs)
     PView viewExpr inner ->
       wrapPat True (PView (addViewExprParens viewExpr) (addPatternViewInnerParens inner))
+    POr alts -> POr (map addPatternInDelimited alts)
     PAs name inner -> PAs name (addApatParens inner)
     PStrict inner -> PStrict (addApatParens inner)
     PIrrefutable inner -> PIrrefutable (addApatParens inner)
@@ -2000,6 +2001,7 @@ addPatternAtomParens pat =
     PStrict {} -> addPatternParens pat
     PIrrefutable {} -> addPatternParens pat
     PView {} -> addPatternParens pat
+    POr {} -> addPatternParens pat
     PAs {} -> addPatternParens pat
     PSplice {} -> addPatternParens pat
     PRecord {} -> addPatternParens pat
@@ -2155,6 +2157,8 @@ addCmdParensIn ctx cmd =
       CmdApp (addCmdParens c) (addExprParensPrec 3 e)
     CmdPar c ->
       CmdPar (addCmdParens c)
+    CmdArrForm op args ->
+      CmdArrForm (addExprParensPrec 3 op) (map addCmdAtomParens args)
   where
     addCmdInfixLhsParens inner =
       case inner of
@@ -2193,6 +2197,17 @@ addCmdParensIn ctx cmd =
         CmdDo {} -> True
         CmdInfix _ _ rhs -> cmdAbsorbsFollowingInfix rhs
         _ -> False
+
+-- | Add parens for an atomic command (@acmd@) context: the command
+-- arguments of a control operator form.
+addCmdAtomParens :: Cmd -> Cmd
+addCmdAtomParens cmd =
+  let cmd' = addCmdParens cmd
+   in wrapCmd (not (isCmdAtom (peelCmdSourceSpan cmd'))) cmd'
+  where
+    isCmdAtom CmdPar {} = True
+    isCmdAtom CmdArrForm {} = True
+    isCmdAtom _ = False
 
 addCmdArrAppLhsParens :: Expr -> Expr
 addCmdArrAppLhsParens lhs =

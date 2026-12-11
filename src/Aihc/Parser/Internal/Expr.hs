@@ -4,6 +4,7 @@
 module Aihc.Parser.Internal.Expr
   ( exprParser,
     atomExprParser,
+    atomOrRecordExprParser,
     cmdArrAppLhsParser,
     lexpParser,
     equationRhsParser,
