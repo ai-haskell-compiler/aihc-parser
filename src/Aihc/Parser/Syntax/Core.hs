@@ -2325,6 +2325,8 @@ data Cmd
     CmdApp Cmd Expr
   | -- | Parenthesised command: @(cmd)@
     CmdPar Cmd
+  | -- | Control operator form (banana brackets): @(| exp cmd1 ... cmdn |)@
+    CmdArrForm Expr [Cmd]
   deriving (Eq, Show)
 
 peelCmdSourceSpan :: Cmd -> Cmd

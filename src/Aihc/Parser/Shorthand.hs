@@ -1032,6 +1032,7 @@ docCmd cmd =
     CmdLam pats body -> "CmdLam" <+> brackets (hsep (punctuate comma (map docPattern pats))) <+> parens (docCmd body)
     CmdApp c e -> "CmdApp" <+> parens (docCmd c) <+> parens (docExpr e)
     CmdPar c -> "CmdPar" <+> parens (docCmd c)
+    CmdArrForm op args -> "CmdArrForm" <+> parens (docExpr op) <+> brackets (hsep (punctuate comma (map docCmd args)))
 
 docCmdStmt :: DoStmt Cmd -> Doc ann
 docCmdStmt stmt =
