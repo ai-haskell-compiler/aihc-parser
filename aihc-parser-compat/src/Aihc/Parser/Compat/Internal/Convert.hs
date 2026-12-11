@@ -1376,6 +1376,7 @@ toHsCmd cmd =
     A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup (LamAlt LamSingle) [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
     A.CmdApp fun arg -> HsCmdApp noExtField (toLHsCmd fun) (toGhcLHsExpr arg)
     A.CmdPar inner -> HsCmdPar parAnn (toLHsCmd inner)
+    A.CmdArrForm op args -> HsCmdArrForm noAnn (toGhcLHsExpr op) Prefix (map cmdTop args)
 
 cmdTop :: A.Cmd -> LHsCmdTop GhcPs
 cmdTop cmd = lA (HsCmdTop noExtField (toLHsCmd cmd))

@@ -1643,6 +1643,8 @@ prettyCmd cmd =
       prettyCmd c <+> prettyExpr e
     CmdPar c ->
       parens (prettyCmd c)
+    CmdArrForm op args ->
+      "(|" <+> hsep (prettyExpr op : map prettyCmd args) <+> "|)"
 
 prettyCmdStmt :: DoStmt Cmd -> Doc ann
 prettyCmdStmt stmt =
