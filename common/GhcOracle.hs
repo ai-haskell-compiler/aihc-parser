@@ -10,10 +10,11 @@ module GhcOracle
   )
 where
 
+import Aihc.Cpp (resultOutput)
 import Aihc.Parser.Syntax qualified as Syntax
 import Aihc.Parser.Token qualified as Token
 import Control.Exception (catch, displayException, evaluate)
-import CppSupport (preprocessForParserWithoutIncludes, resultText)
+import CppSupport (preprocessForParserWithoutIncludes)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -49,7 +50,7 @@ oracleModuleAstFingerprint sourceTag edition extNames input =
       initialExts = computeEffectiveExtensions edition extNames initialPragmas
       preprocessedInput =
         if Syntax.CPP `elem` initialExts
-          then resultText (preprocessForParserWithoutIncludes sourceTag [] input)
+          then resultOutput (preprocessForParserWithoutIncludes sourceTag input)
           else input
    in oracleModuleAstFingerprintNoCPP sourceTag edition extNames preprocessedInput
 

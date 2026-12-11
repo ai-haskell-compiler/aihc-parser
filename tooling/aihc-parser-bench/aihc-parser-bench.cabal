@@ -25,7 +25,7 @@ library
   build-depends:
     Cabal-syntax >=3.14 && <3.17,
     aeson >=2.0 && <2.3,
-    aihc-cpp >=2.1 && <2.2,
+    aihc-cpp >=1.0 && <1.1,
     aihc-hackage,
     aihc-parser:{aihc-parser, nfdata},
     aihc-parser-bench-aihc,

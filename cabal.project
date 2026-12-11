@@ -12,6 +12,6 @@ packages:
 -- releases.
 index-state: 2026-12-06T06:40:48Z
 
-constraints: aihc-cpp ==2.1.0.0
+constraints: aihc-cpp ==1.0.0.2
 
 tests: True

@@ -5,16 +5,17 @@ module Test.HackageTester.Suite
   )
 where
 
-import Aihc.Cpp (IncludeKind (..), IncludeRequest (..))
+import Aihc.Cpp (IncludeKind (..), IncludeRequest (..), Result (..))
+import Aihc.Parser (defaultConfig, formatParseErrors, parseModule)
 import Aihc.Parser.Syntax qualified as Syntax
 import Control.Exception (bracket)
-import CppSupport (preprocessForParserIfEnabled, resultText)
 import Data.ByteString qualified as BS
+import Data.Functor.Identity (runIdentity)
 import Data.List (isSuffixOf)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GhcOracle (oracleModuleAstFingerprint)
-import HackageSupport (fileInfoIncludeDirs, fileInfoPath, findTargetFilesFromCabal, resolveIncludeBestEffort)
+import HackageSupport (fileInfoIncludeDirs, fileInfoPath, findTargetFilesFromCabal, preprocessForParserIfEnabled, resolveIncludeBestEffort)
 import HackageTester.CLI (Options (..), parseOptionsPure)
 import HackageTester.Model (FileResult (..), Outcome (..), Summary (..), shouldFailSummary, summarizeResults)
 import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
@@ -65,7 +66,8 @@ hackageTesterTests =
           testCase "negated MIN_VERSION_ghc branch is not taken" test_cppNegatedMinVersionGhcFalse,
           testCase "MIN_VERSION_GLASGOW_HASKELL branch is taken" test_cppMinVersionGlasgowHaskellTrue,
           testCase "unknown MIN_VERSION package in include branch is taken" test_cppUnknownMinVersionFromIncludeTrue,
-          testCase "cpp-options macros do not enable preprocessing without CPP extension" test_cppOptionsWithoutCppExtensionDoNotPreprocess
+          testCase "cpp-options macros do not enable preprocessing without CPP extension" test_cppOptionsWithoutCppExtensionDoNotPreprocess,
+          testCase "bird-track unliteration preserves tab-sensitive layout columns" test_birdTrackUnlitPreservesTabColumns
         ],
       testGroup
         "io"
@@ -443,8 +445,8 @@ test_cppUnknownMinVersionFromIncludeTrue = do
 
 test_cppOptionsWithoutCppExtensionDoNotPreprocess :: Assertion
 test_cppOptionsWithoutCppExtensionDoNotPreprocess = do
-  out <-
-    resultText <$> preprocessForParserIfEnabled [] ["-DTEST=1"] "A.hs" [] (\_ -> pure Nothing) source
+  Result {resultOutput = out} <-
+    preprocessForParserIfEnabled [] ["-DTEST=1"] "A.hs" [] (\_ -> pure Nothing) source
   assertEqual "expected source to remain unchanged when CPP extension is not enabled" source out
   where
     source =
@@ -457,9 +459,34 @@ test_cppOptionsWithoutCppExtensionDoNotPreprocess = do
           "#endif"
         ]
 
+-- | Regression test: bird-track unliteration must preserve column positions so
+-- that tab-aligned case alternatives remain in the same layout context.
+-- Before the fix, stripping "> " shifted columns by 2, causing tab-expanded
+-- and space-only lines to land at different indentation columns.
+test_birdTrackUnlitPreservesTabColumns :: Assertion
+test_birdTrackUnlitPreservesTabColumns = do
+  -- Literate Haskell with tab-indented case alternatives.
+  -- The tab on the "Just" line and the spaces on the "Nothing" line
+  -- are carefully chosen so they align at the same column in the original
+  -- (with "> " prefix) but diverge after naively stripping "> ".
+  let lhsSource =
+        T.unlines
+          [ "> module LitTest where",
+            "> f x = case x of",
+            ">          \t        Just y  -> y",
+            ">                       Nothing -> 0"
+          ]
+      preprocessed = resultOutput (runIdentity (preprocessForParserIfEnabled [] [] "LitTest.lhs" [] (\_ -> pure Nothing) lhsSource))
+      (errs, _modu) = parseModule defaultConfig preprocessed
+  assertBool
+    ("expected no parse errors for bird-track .lhs with tabs, got:\n" <> formatParseErrors "LitTest.lhs" (Just preprocessed) errs)
+    (null errs)
+
 preprocessWithIncludes :: FilePath -> [T.Text] -> [(FilePath, T.Text)] -> T.Text -> IO T.Text
 preprocessWithIncludes inputFile deps includeFiles source = do
-  resultText <$> preprocessForParserIfEnabled [] [] inputFile deps resolve source
+  Result {resultOutput = out} <-
+    preprocessForParserIfEnabled [] [] inputFile deps resolve source
+  pure out
   where
     resolve req = pure (TE.encodeUtf8 <$> lookup (includePath req) includeFiles)
 

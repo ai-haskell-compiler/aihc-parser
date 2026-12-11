@@ -26,7 +26,6 @@ module Aihc.Parser.Bench.Parsers
 where
 
 import Aihc.Cpp qualified as Cpp
-import Aihc.Cpp.Haskell qualified as CppHs
 import Aihc.Hackage.Cpp qualified as HackageCpp
 import Aihc.Hackage.Util qualified as HU
 import Aihc.Parser.Bench.Prepare
@@ -183,14 +182,14 @@ prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions
 -- Uses the same GHC version macros and MIN_VERSION_* injection as stackage-progress.
 runCppWithIncludes :: Map FilePath Text -> FilePath -> [String] -> [Text] -> Text -> Text
 runCppWithIncludes includeMap filePath cppOptions deps source =
-  let minVersionMacros = CppHs.minVersionMacroNames (map TE.encodeUtf8 deps)
-      injected = CppHs.injectMinVersionMacros cppOptions minVersionMacros (TE.encodeUtf8 source)
+  let minVersionMacros = HackageCpp.minVersionMacroNamesFromDeps deps
+      injected = HackageCpp.injectSyntheticCppMacros cppOptions minVersionMacros source
       cfg =
         Cpp.defaultConfig
           { Cpp.configInputFile = filePath,
-            Cpp.configMacros = CppHs.macrosFromOptions cppOptions
+            Cpp.configMacros = HackageCpp.cppMacrosFromOptions cppOptions
           }
-   in TE.decodeUtf8Lenient (Cpp.resultOutput (go (Cpp.preprocess cfg injected)))
+   in Cpp.resultOutput (go (Cpp.preprocess cfg (TE.encodeUtf8 injected)))
   where
     go (Cpp.Done result) = result
     go (Cpp.NeedInclude req k) =
@@ -226,14 +225,14 @@ collectCppIncludes packageRoot includeDirs absFile cabalExts cppOptions langName
   if not cppEnabled
     then pure []
     else
-      let minVersionMacros = CppHs.minVersionMacroNames (map TE.encodeUtf8 deps)
-          injected = CppHs.injectMinVersionMacros cppOptions minVersionMacros (TE.encodeUtf8 source)
+      let minVersionMacros = HackageCpp.minVersionMacroNamesFromDeps deps
+          injected = HackageCpp.injectSyntheticCppMacros cppOptions minVersionMacros source
           cfg =
             Cpp.defaultConfig
               { Cpp.configInputFile = absFile,
-                Cpp.configMacros = CppHs.macrosFromOptions cppOptions
+                Cpp.configMacros = HackageCpp.cppMacrosFromOptions cppOptions
               }
-       in Map.toList <$> go Map.empty (Cpp.preprocess cfg injected)
+       in Map.toList <$> go Map.empty (Cpp.preprocess cfg (TE.encodeUtf8 injected))
   where
     go acc (Cpp.Done _) = pure acc
     go acc (Cpp.NeedInclude req k) = do

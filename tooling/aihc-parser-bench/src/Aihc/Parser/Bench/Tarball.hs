@@ -28,8 +28,8 @@ module Aihc.Parser.Bench.Tarball
 where
 
 import Aihc.Cpp qualified as Cpp
-import Aihc.Cpp.Haskell qualified as CppHs
 import Aihc.Hackage.Cabal qualified as HC
+import Aihc.Hackage.Cpp qualified as HackageCpp
 import Aihc.Hackage.Download qualified as HD
 import Aihc.Hackage.Stackage qualified as HS
 import Aihc.Hackage.Types (PackageSpec (..), formatPackage)
@@ -423,14 +423,14 @@ preprocessSource _pkg cabalExts cppOptions langName deps source =
 -- and let it fail gracefully on missing includes.
 runCppPreprocess :: [String] -> [Text] -> Text -> Text
 runCppPreprocess cppOptions deps source =
-  let minVersionMacros = CppHs.minVersionMacroNames (map TE.encodeUtf8 deps)
-      injected = CppHs.injectMinVersionMacros cppOptions minVersionMacros (TE.encodeUtf8 source)
+  let minVersionMacros = HackageCpp.minVersionMacroNamesFromDeps deps
+      injected = HackageCpp.injectSyntheticCppMacros cppOptions minVersionMacros source
       cfg =
         Cpp.defaultConfig
           { Cpp.configInputFile = "<preprocess>",
-            Cpp.configMacros = CppHs.macrosFromOptions cppOptions
+            Cpp.configMacros = HackageCpp.cppMacrosFromOptions cppOptions
           }
-   in TE.decodeUtf8Lenient (Cpp.resultOutput (go (Cpp.preprocess cfg injected)))
+   in Cpp.resultOutput (go (Cpp.preprocess cfg (TE.encodeUtf8 injected)))
   where
     go (Cpp.Done result) = result
     go (Cpp.NeedInclude _req k) =
