@@ -34,7 +34,7 @@ jobs:
         with:
           # Only the default branch writes new caches; PR caches would
           # evict each other under the 10 GB per-repository limit.
-          save: ${{ github.ref == 'refs/heads/main' }}
+          save: true # TEMPORARY
 
       - name: Restore the Hackage dependencies
         id: cabal-store
