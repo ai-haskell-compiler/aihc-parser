@@ -6,6 +6,7 @@ module CppSupport
     moduleHeaderExtensionSettings,
     moduleHeaderPragmas,
     cppEnabledInSource,
+    resultText,
   )
 where
 
@@ -17,29 +18,29 @@ import Aihc.Cpp
     defaultConfig,
     preprocess,
   )
-import Aihc.Hackage.Cpp qualified as HackageCpp
-import Aihc.Hackage.Util (normalizeSourceForParser)
+import Aihc.Cpp.Haskell (injectMinVersionMacros, macrosFromOptions, minVersionMacroNames, prepareSource)
 import Aihc.Parser.Syntax (Extension (CPP), ExtensionSetting (..), ModuleHeaderPragmas (..))
 import Aihc.Parser.Token (readModuleHeaderExtensions, readModuleHeaderPragmas)
 import Data.ByteString (ByteString)
 import Data.Functor.Identity (Identity (..), runIdentity)
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
+import Data.Text.Encoding.Error qualified as TEE
 
 preprocessForParser :: (Monad m) => FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
 preprocessForParser inputFile deps resolveInclude source =
-  preprocessForParserWithCppOptions [] inputFile deps resolveInclude (normalizeSourceForParser inputFile source)
+  preprocessForParserWithCppOptions [] inputFile deps resolveInclude (prepareSource inputFile (TE.encodeUtf8 source))
 
-preprocessForParserWithCppOptions :: (Monad m) => [String] -> FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
+preprocessForParserWithCppOptions :: (Monad m) => [String] -> FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> ByteString -> m Result
 preprocessForParserWithCppOptions cppOptions inputFile deps resolveInclude source = do
-  let minVersionMacros = HackageCpp.minVersionMacroNamesFromDeps deps
-  let injected = HackageCpp.injectSyntheticCppMacros cppOptions minVersionMacros source
+  let minVersionMacros = minVersionMacroNames (map TE.encodeUtf8 deps)
+  let injected = injectMinVersionMacros cppOptions minVersionMacros source
   let cfg =
         defaultConfig
           { configInputFile = inputFile,
-            configMacros = HackageCpp.cppMacrosFromOptions cppOptions
+            configMacros = macrosFromOptions cppOptions
           }
-  drive (preprocess cfg (TE.encodeUtf8 injected))
+  drive (preprocess cfg injected)
   where
     drive (Done result) = pure result
     drive (NeedInclude req k) = resolveInclude req >>= drive . k
@@ -50,8 +51,8 @@ preprocessForParserWithoutIncludes inputFile deps source =
 
 preprocessForParserIfEnabled :: (Monad m) => [ExtensionSetting] -> [String] -> FilePath -> [Text] -> (IncludeRequest -> m (Maybe ByteString)) -> Text -> m Result
 preprocessForParserIfEnabled globalExtensionNames cppOptions inputFile deps resolveInclude source =
-  let normalizedSource = normalizeSourceForParser inputFile source
-      shouldPreprocess = cppEnabledInSourceWithGlobals globalExtensionNames normalizedSource
+  let normalizedSource = prepareSource inputFile (TE.encodeUtf8 source)
+      shouldPreprocess = cppEnabledInSourceWithGlobals globalExtensionNames (decodeLenient normalizedSource)
    in if shouldPreprocess
         then preprocessForParserWithCppOptions cppOptions inputFile deps resolveInclude normalizedSource
         else pure Result {resultOutput = normalizedSource, resultDiagnostics = []}
@@ -59,6 +60,14 @@ preprocessForParserIfEnabled globalExtensionNames cppOptions inputFile deps reso
 preprocessForParserWithoutIncludesIfEnabled :: [ExtensionSetting] -> [String] -> FilePath -> [Text] -> Text -> Result
 preprocessForParserWithoutIncludesIfEnabled globalExtensionNames cppOptions inputFile deps source =
   runIdentity (preprocessForParserIfEnabled globalExtensionNames cppOptions inputFile deps (\_ -> Identity Nothing) source)
+
+-- | The output of the preprocessor as 'Text'. The input was 'Text', thus
+-- the output is UTF-8, except for bytes that an included file gives.
+resultText :: Result -> Text
+resultText = decodeLenient . resultOutput
+
+decodeLenient :: ByteString -> Text
+decodeLenient = TE.decodeUtf8With TEE.lenientDecode
 
 moduleHeaderExtensionSettings :: Text -> [ExtensionSetting]
 moduleHeaderExtensionSettings = readModuleHeaderExtensions

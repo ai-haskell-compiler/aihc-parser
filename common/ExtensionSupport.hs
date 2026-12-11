@@ -16,9 +16,8 @@ module ExtensionSupport
   )
 where
 
-import Aihc.Cpp (resultOutput)
 import Aihc.Parser.Syntax qualified as Syntax
-import CppSupport (moduleHeaderExtensionSettings, preprocessForParserWithoutIncludesIfEnabled)
+import CppSupport (moduleHeaderExtensionSettings, preprocessForParserWithoutIncludesIfEnabled, resultText)
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd, sort, sortOn)
 import Data.Text (Text)
@@ -89,7 +88,7 @@ evaluateCaseText meta source =
 -- | Run CPP on the source of a case when the case enables it.
 preprocessCaseSource :: CaseMeta -> Text -> Text
 preprocessCaseSource meta source =
-  resultOutput
+  resultText
     ( preprocessForParserWithoutIncludesIfEnabled
         (caseExtensions meta)
         []

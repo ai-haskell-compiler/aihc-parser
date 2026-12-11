@@ -186,8 +186,9 @@
             aihc-cpp = hsLib.dontCheck (hsLib.dontHaddock (
               withoutProfiling (final.callHackageDirect {
                 pkg = "aihc-cpp";
-                ver = "1.0.0.2";
-                sha256 = "1bsq5549wq9nz62qrij6iabac4xv57dbwcqnflgvbfimj910jcz6";
+                ver = "2.1.0.0";
+                # TODO: set the hash when aihc-cpp 2.1.0.0 is on Hackage.
+                sha256 = pkgs.lib.fakeSha256;
               } {})
             ));
             aihc-hackage =
@@ -206,8 +207,8 @@
               withoutProfiling (mkSubpackage
                 "aihc-parser-compat" "aihc-parser-compat" "");
             aihc-parser-tooling-common =
-              withoutProfiling (mkSubpackage
-                "aihc-parser-tooling-common" "tooling/aihc-parser-tooling-common" "");
+              hsLib.doCheck (withoutProfiling (mkSubpackage
+                "aihc-parser-tooling-common" "tooling/aihc-parser-tooling-common" ""));
           };
       };
   in {
@@ -342,6 +343,7 @@
         parser-tests = hsPkgs.aihc-parser;
         parser-compat-tests = hsPkgs.aihc-parser-compat;
         hackage-tests = hsPkgs.aihc-hackage;
+        parser-tooling-tests = hsPkgs.aihc-parser-tooling-common;
         parser-bench-tests = hsPkgs.aihc-parser-bench;
         doctest = sourceCheck "aihc-parser-doctest" [ghcEnv] ''
           packageDb=$(ghc --print-global-package-db)

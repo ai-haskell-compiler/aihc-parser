@@ -4,7 +4,6 @@
 
 module Main (main) where
 
-import Aihc.Cpp (resultOutput)
 import Aihc.Parser
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
@@ -17,7 +16,7 @@ import Aihc.Parser.Syntax
 import Aihc.Parser.Types (mkTokStreamFromTokens)
 import Control.DeepSeq (rnf)
 import Control.Exception (ErrorCall, evaluate, try)
-import CppSupport (preprocessForParserWithoutIncludesIfEnabled)
+import CppSupport (preprocessForParserWithoutIncludesIfEnabled, resultText)
 import Data.Char (ord)
 import Data.Data (Data, dataTypeConstrs, dataTypeOf, gmapQl, isAlgType, showConstr, toConstr)
 import Data.Maybe (isNothing)
@@ -30,7 +29,6 @@ import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
 import Test.ErrorMessages.Suite (errorMessageTests)
 import Test.ExtensionMapping.Suite (extensionMappingTests)
-import Test.HackageTester.Suite (hackageTesterTests)
 import Test.Lexer.Suite (lexerTests)
 import Test.Oracle.Suite (oracleTests)
 import Test.Parser.Suite (parserGoldenTests)
@@ -84,7 +82,6 @@ import Test.Properties.TypeRoundTrip (prop_typePrettyRoundTrip)
 import Test.QuickCheck (Arbitrary (arbitrary), Gen, Property, counterexample, shrink)
 import Test.QuickCheck.Gen qualified as QGen
 import Test.QuickCheck.Random qualified as QRandom
-import Test.StackageProgress.Summary (stackageProgressSummaryTests)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Test.Tasty.QuickCheck qualified as QC
@@ -253,7 +250,6 @@ buildTests = do
   errorMessages <- errorMessageTests
   oracle <- oracleTests
   lexer <- lexerTests
-  let hackageTester = hackageTesterTests
   pure $
     testGroup
       "aihc-parser"
@@ -468,9 +464,7 @@ buildTests = do
                 ]
             ],
         oracle,
-        extensionMappingTests,
-        hackageTester,
-        stackageProgressSummaryTests
+        extensionMappingTests
       ]
 
 test_unterminatedStringProducesErrorToken :: Assertion
@@ -2404,7 +2398,7 @@ test_birdTrackUnlitPreservesTabColumns = do
             ">          \t        Just y  -> y",
             ">                       Nothing -> 0"
           ]
-      preprocessed = resultOutput (preprocessForParserWithoutIncludesIfEnabled [] [] "LitTest.lhs" [] lhsSource)
+      preprocessed = resultText (preprocessForParserWithoutIncludesIfEnabled [] [] "LitTest.lhs" [] lhsSource)
       (errs, _modu) = parseModule defaultConfig preprocessed
   assertBool
     ("expected no parse errors for bird-track .lhs with tabs, got:\n" <> formatParseErrors "LitTest.lhs" (Just preprocessed) errs)

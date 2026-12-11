@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The test suite of the Hackage package now builds. Before, it needed
+  `aihc-hackage`, which is not on Hackage. The test suite now uses
+  `Aihc.Cpp.Haskell` from `aihc-cpp` 2.1 instead. The tests of the Hackage
+  and Stackage tooling are now in the `aihc-parser-tooling-common` package.
+
 ## [8.0.1.0] - 2026-12-07
 
 ### Added

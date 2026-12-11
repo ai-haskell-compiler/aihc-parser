@@ -11,10 +11,9 @@ module ParserErrorGolden
   )
 where
 
-import Aihc.Cpp (Result (..))
 import Aihc.Parser (ParserConfig (..), defaultConfig, formatParseErrors, parseModule)
 import Aihc.Parser.Syntax qualified as Syntax
-import CppSupport (cppEnabledInSource, preprocessForParserWithoutIncludes)
+import CppSupport (cppEnabledInSource, preprocessForParserWithoutIncludes, resultText)
 import Data.Aeson ((.:))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -136,7 +135,7 @@ renderAihcMessage meta =
   let source = caseSource meta
       preprocessed =
         if cppEnabledInSource source
-          then resultOutput (preprocessForParserWithoutIncludes sourceName [] source)
+          then resultText (preprocessForParserWithoutIncludes sourceName [] source)
           else source
       (errs, _) = parseModule defaultConfig {parserSourceName = sourceName} preprocessed
    in case errs of

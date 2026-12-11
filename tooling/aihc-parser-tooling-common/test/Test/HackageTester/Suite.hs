@@ -5,10 +5,10 @@ module Test.HackageTester.Suite
   )
 where
 
-import Aihc.Cpp (IncludeKind (..), IncludeRequest (..), Result (..))
+import Aihc.Cpp (IncludeKind (..), IncludeRequest (..))
 import Aihc.Parser.Syntax qualified as Syntax
 import Control.Exception (bracket)
-import CppSupport (preprocessForParserIfEnabled)
+import CppSupport (preprocessForParserIfEnabled, resultText)
 import Data.ByteString qualified as BS
 import Data.List (isSuffixOf)
 import Data.Text qualified as T
@@ -443,8 +443,8 @@ test_cppUnknownMinVersionFromIncludeTrue = do
 
 test_cppOptionsWithoutCppExtensionDoNotPreprocess :: Assertion
 test_cppOptionsWithoutCppExtensionDoNotPreprocess = do
-  Result {resultOutput = out} <-
-    preprocessForParserIfEnabled [] ["-DTEST=1"] "A.hs" [] (\_ -> pure Nothing) source
+  out <-
+    resultText <$> preprocessForParserIfEnabled [] ["-DTEST=1"] "A.hs" [] (\_ -> pure Nothing) source
   assertEqual "expected source to remain unchanged when CPP extension is not enabled" source out
   where
     source =
@@ -459,9 +459,7 @@ test_cppOptionsWithoutCppExtensionDoNotPreprocess = do
 
 preprocessWithIncludes :: FilePath -> [T.Text] -> [(FilePath, T.Text)] -> T.Text -> IO T.Text
 preprocessWithIncludes inputFile deps includeFiles source = do
-  Result {resultOutput = out} <-
-    preprocessForParserIfEnabled [] [] inputFile deps resolve source
-  pure out
+  resultText <$> preprocessForParserIfEnabled [] [] inputFile deps resolve source
   where
     resolve req = pure (TE.encodeUtf8 <$> lookup (includePath req) includeFiles)
 
