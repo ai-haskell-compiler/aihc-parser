@@ -57,6 +57,7 @@ requiredExtensions = effectiveExtensions GHC2024Edition moduleExtensionSettings
           MagicHash,
           MultiWayIf,
           NPlusKPatterns,
+          OrPatterns,
           OverloadedLabels,
           OverloadedRecordDot,
           ParallelListComp,

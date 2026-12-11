@@ -1,0 +1,8 @@
+extensions: []
+input: |
+  (1; 2)
+ast: |-
+status: fail
+reason: >
+  Or-patterns need the OrPatterns extension.
+  Without it, the semicolon is a parse error.

@@ -851,6 +851,7 @@ docPattern pat =
               )
     PInfix lhs op rhs -> "PInfix" <+> parens (docPattern lhs) <+> docName op <+> parens (docPattern rhs)
     PView expr inner -> "PView" <+> parens (docExpr expr) <+> parens (docPattern inner)
+    POr alts -> "POr" <+> brackets (hsep (punctuate comma (map docPattern alts)))
     PAs name inner -> "PAs" <+> docUnqualifiedName name <+> parens (docPattern inner)
     PStrict inner -> "PStrict" <+> parens (docPattern inner)
     PIrrefutable inner -> "PIrrefutable" <+> parens (docPattern inner)
