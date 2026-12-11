@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [9.0.0.0] - 2026-12-11
+
+### Changed
+
+- **Breaking:** The `Pattern` type has the new constructor `POr`, and the
+  `Cmd` type has the new constructor `CmdArrForm`. A `case` expression that
+  matches all the constructors of these types must handle the new ones.
+
 ### Added
 
 - The parser supports the `OrPatterns` extension. With the extension on, it

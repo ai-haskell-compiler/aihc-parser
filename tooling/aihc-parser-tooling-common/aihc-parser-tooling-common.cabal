@@ -35,7 +35,7 @@ library
     aeson >=2.0 && <2.3,
     aihc-cpp >=1.0 && <1.1,
     aihc-hackage >=0.1 && <0.2,
-    aihc-parser:{aihc-parser, data} >=8.0 && <8.1,
+    aihc-parser:{aihc-parser, data} >=9.0 && <9.1,
     async >=2.2 && <2.3,
     base >=4.16 && <5,
     bytestring >=0.10.8 && <0.13,
@@ -69,7 +69,7 @@ test-suite spec
 
   build-depends:
     aihc-cpp >=1.0 && <1.1,
-    aihc-parser:aihc-parser >=8.0 && <8.1,
+    aihc-parser:aihc-parser >=9.0 && <9.1,
     aihc-parser-tooling-common,
     base >=4.16 && <5,
     bytestring >=0.10.8 && <0.13,
