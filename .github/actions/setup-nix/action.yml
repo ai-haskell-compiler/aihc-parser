@@ -29,6 +29,10 @@ runs:
       with:
         source-tag: ${{ inputs.nix-installer-tag }}
 
+    - name: "TEMPORARY: print the schema before the restore"
+      shell: bash
+      run: sudo sqlite3 /nix/var/nix/db/db.sqlite 'PRAGMA table_info(ValidPaths);'
+
     # The development shell has only packages from cache.nixos.org, but
     # the download and the unpack of GHC take more time than the restore
     # of one archive from the GitHub cache.
