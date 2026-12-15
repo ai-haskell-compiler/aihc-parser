@@ -156,7 +156,7 @@ preprocessForParserIfEnabled ::
 preprocessForParserIfEnabled globalExtensions cppOptions inputFile deps resolveInclude source
   | cppEnabledInSourceWithGlobals globalExtensions normalizedSource =
       drive (preprocess cfg (TE.encodeUtf8 injected))
-  | otherwise = pure Result {resultOutput = normalizedSource, resultDiagnostics = []}
+  | otherwise = pure Result {resultOutput = TE.encodeUtf8 normalizedSource, resultDiagnostics = []}
   where
     normalizedSource = HU.normalizeSourceForParser inputFile source
     injected =

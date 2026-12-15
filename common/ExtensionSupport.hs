@@ -23,6 +23,7 @@ import Data.Char (isSpace)
 import Data.List (dropWhileEnd, sort, sortOn)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Text.IO.Utf8 qualified as Utf8
 import GhcOracle (oracleModuleAstFingerprint)
 import ParserValidation (validateParser)
@@ -89,12 +90,11 @@ evaluateCaseText meta source =
 -- | Run CPP on the source of a case when the case enables it.
 preprocessCaseSource :: CaseMeta -> Text -> Text
 preprocessCaseSource meta source =
-  resultOutput
-    ( preprocessForParserWithoutIncludesIfEnabled
-        (caseExtensions meta)
-        (casePath meta)
-        source
-    )
+  TE.decodeUtf8Lenient . resultOutput $
+    preprocessForParserWithoutIncludesIfEnabled
+      (caseExtensions meta)
+      (casePath meta)
+      source
 
 trim :: String -> String
 trim = dropWhile isSpace . dropWhileEnd isSpace
