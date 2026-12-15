@@ -23,7 +23,7 @@ import Data.Char (toLower)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Text.IO qualified as TIO
 import Data.Yaml qualified as Y
 import GhcOracle (oracleModuleAstFingerprint)
@@ -136,7 +136,7 @@ renderAihcMessage meta =
   let source = caseSource meta
       preprocessed =
         if cppEnabledInSource source
-          then resultOutput (preprocessForParserWithoutIncludes sourceName source)
+          then decodeUtf8Lenient (resultOutput (preprocessForParserWithoutIncludes sourceName source))
           else source
       (errs, _) = parseModule defaultConfig {parserSourceName = sourceName} preprocessed
    in case errs of

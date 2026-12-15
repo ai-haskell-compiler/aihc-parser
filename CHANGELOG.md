@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Update the bounds of the test-suite dependencies to the latest versions.
+  This includes `aihc-cpp`, `Cabal-syntax`, `Diff`, `QuickCheck`, `aeson`, `haskell-src-exts`, and `template-haskell`.
+
 ## [9.0.0.0] - 2026-12-11
 
 ### Changed

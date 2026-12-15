@@ -42,7 +42,7 @@ preprocessForParserWithoutIncludesIfEnabled :: [ExtensionSetting] -> FilePath ->
 preprocessForParserWithoutIncludesIfEnabled globalExtensions inputFile source
   | cppEnabledInSourceWithGlobals globalExtensions source =
       preprocessForParserWithoutIncludes inputFile source
-  | otherwise = Result {resultOutput = source, resultDiagnostics = []}
+  | otherwise = Result {resultOutput = TE.encodeUtf8 source, resultDiagnostics = []}
 
 moduleHeaderExtensionSettings :: Text -> [ExtensionSetting]
 moduleHeaderExtensionSettings = readModuleHeaderExtensions

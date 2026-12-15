@@ -189,7 +189,7 @@ runCppWithIncludes includeMap filePath cppOptions deps source =
           { Cpp.configInputFile = filePath,
             Cpp.configMacros = HackageCpp.cppMacrosFromOptions cppOptions
           }
-   in Cpp.resultOutput (go (Cpp.preprocess cfg (TE.encodeUtf8 injected)))
+   in TE.decodeUtf8Lenient (Cpp.resultOutput (go (Cpp.preprocess cfg (TE.encodeUtf8 injected))))
   where
     go (Cpp.Done result) = result
     go (Cpp.NeedInclude req k) =

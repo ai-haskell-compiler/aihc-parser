@@ -27,6 +27,7 @@ import Data.Set (Set)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import System.Directory (doesFileExist)
 import System.FilePath (isAbsolute, makeRelative, normalise, splitDirectories, takeDirectory, (</>))
 
@@ -50,9 +51,9 @@ builtinCppMacros =
 --
 -- Starts from 'builtinCppMacros' and applies any @-D@ and @-U@ flags found
 -- in the option list.
-cppMacrosFromOptions :: [String] -> Map Text Text
+cppMacrosFromOptions :: [String] -> Map BS.ByteString BS.ByteString
 cppMacrosFromOptions cppOptions =
-  foldl apply builtinCppMacros (mapMaybe parseCppMacroOption cppOptions)
+  M.mapKeys TE.encodeUtf8 (fmap TE.encodeUtf8 (foldl apply builtinCppMacros (mapMaybe parseCppMacroOption cppOptions)))
   where
     apply macros option =
       case option of

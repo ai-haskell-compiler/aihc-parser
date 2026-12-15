@@ -186,8 +186,8 @@
             aihc-cpp = hsLib.dontCheck (hsLib.dontHaddock (
               withoutProfiling (final.callHackageDirect {
                 pkg = "aihc-cpp";
-                ver = "1.0.0.2";
-                sha256 = "1bsq5549wq9nz62qrij6iabac4xv57dbwcqnflgvbfimj910jcz6";
+                ver = "2.0.0.2";
+                sha256 = "1mas4ry04rzrrj85730ib2z8p7j3gz36n2fmimyaa8spffxm4nd7";
               } {})
             ));
             aihc-hackage =

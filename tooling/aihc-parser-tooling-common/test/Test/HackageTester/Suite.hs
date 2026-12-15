@@ -447,7 +447,7 @@ test_cppOptionsWithoutCppExtensionDoNotPreprocess :: Assertion
 test_cppOptionsWithoutCppExtensionDoNotPreprocess = do
   Result {resultOutput = out} <-
     preprocessForParserIfEnabled [] ["-DTEST=1"] "A.hs" [] (\_ -> pure Nothing) source
-  assertEqual "expected source to remain unchanged when CPP extension is not enabled" source out
+  assertEqual "expected source to remain unchanged when CPP extension is not enabled" source (TE.decodeUtf8Lenient out)
   where
     source =
       T.unlines
@@ -476,7 +476,7 @@ test_birdTrackUnlitPreservesTabColumns = do
             ">          \t        Just y  -> y",
             ">                       Nothing -> 0"
           ]
-      preprocessed = resultOutput (runIdentity (preprocessForParserIfEnabled [] [] "LitTest.lhs" [] (\_ -> pure Nothing) lhsSource))
+      preprocessed = TE.decodeUtf8Lenient (resultOutput (runIdentity (preprocessForParserIfEnabled [] [] "LitTest.lhs" [] (\_ -> pure Nothing) lhsSource)))
       (errs, _modu) = parseModule defaultConfig preprocessed
   assertBool
     ("expected no parse errors for bird-track .lhs with tabs, got:\n" <> formatParseErrors "LitTest.lhs" (Just preprocessed) errs)
@@ -486,7 +486,7 @@ preprocessWithIncludes :: FilePath -> [T.Text] -> [(FilePath, T.Text)] -> T.Text
 preprocessWithIncludes inputFile deps includeFiles source = do
   Result {resultOutput = out} <-
     preprocessForParserIfEnabled [] [] inputFile deps resolve source
-  pure out
+  pure (TE.decodeUtf8Lenient out)
   where
     resolve req = pure (TE.encodeUtf8 <$> lookup (includePath req) includeFiles)
 
