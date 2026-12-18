@@ -212,7 +212,7 @@ genLexTokenKind =
       TkFloat <$> arbitrary <*> genFloatType,
       TkChar <$> arbitrary,
       TkCharHash <$> arbitrary <*> genTokenText,
-      TkString <$> genTokenText,
+      TkString . T.unpack <$> genTokenText,
       TkStringHash <$> genTokenText <*> genTokenText,
       TkOverloadedLabel <$> genIdentifierText <*> genTokenText,
       pure TkSpecialLParen,

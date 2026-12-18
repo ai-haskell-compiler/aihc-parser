@@ -1375,8 +1375,9 @@ data Literal
     LitChar Char Text
   | -- | @'x'#@
     LitCharHash Char Text
-  | -- | @"hello"@
-    LitString Text Text
+  | -- | @"hello"@. The decoded value is a
+    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
+    LitString String Text
   | -- | @"hello"#@
     LitStringHash Text Text
   deriving (Eq, Show)
@@ -1587,8 +1588,9 @@ peelTypeHead ty = ty
 data TypeLiteral
   = -- | @1@
     TypeLitInteger Integer Text
-  | -- | @"name"@
-    TypeLitSymbol Text Text
+  | -- | @"name"@. The decoded value is a
+    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
+    TypeLitSymbol String Text
   | -- | @'x'@
     TypeLitChar Char Text
   deriving (Eq, Show)
@@ -2155,8 +2157,9 @@ data Expr
     EChar Char Text
   | -- | @'x'#@
     ECharHash Char Text
-  | -- | @"hello"@
-    EString Text Text
+  | -- | @"hello"@. The decoded value is a
+    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
+    EString String Text
   | -- | @"hello"#@
     EStringHash Text Text
   | -- | @#name@

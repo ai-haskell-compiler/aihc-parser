@@ -198,7 +198,7 @@ genPromotedSafeTypeLiteral =
           pure (TypeLitInteger n (T.pack (show n))),
         do
           txt <- genSymbolText
-          pure (TypeLitSymbol txt (T.pack (show (T.unpack txt))))
+          pure (TypeLitSymbol txt (T.pack (show txt)))
       ]
 
 genSimpleTypeAtom :: Gen Type
@@ -282,7 +282,7 @@ genTypeLiteral =
         pure (TypeLitInteger n (T.pack (show n))),
       do
         txt <- genSymbolText
-        pure (TypeLitSymbol txt (T.pack (show (T.unpack txt)))),
+        pure (TypeLitSymbol txt (T.pack (show txt))),
       do
         c <- genCharValue
         pure (TypeLitChar c (T.pack (show c)))
@@ -304,11 +304,10 @@ genBuiltinConType = do
   promotion <- if con == BuiltinArrow then pure Unpromoted else elements [Unpromoted, Promoted]
   pure (TBuiltinCon con promotion)
 
-genSymbolText :: Gen Text
+genSymbolText :: Gen String
 genSymbolText = do
   len <- chooseInt (0, 8)
-  chars <- vectorOf len genCharValue
-  pure (T.pack chars)
+  vectorOf len genCharValue
 
 shrinkType :: Type -> [Type]
 shrinkType ty =

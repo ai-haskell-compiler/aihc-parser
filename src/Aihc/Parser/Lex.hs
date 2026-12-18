@@ -859,7 +859,7 @@ lexString env st =
           case scanMultilineString restText of
             Right (body, _) ->
               let raw = "\"\"\"" <> body <> "\"\"\""
-                  decoded = T.pack (processMultilineString (T.unpack body))
+                  decoded = processMultilineString (T.unpack body)
                   (tokTxt, tokKind, st') = lexStringKind env st raw decoded
                in Just (mkToken st st' tokTxt tokKind, st')
             Left raw ->
@@ -872,7 +872,7 @@ lexString env st =
               case scanQuoted '"' rest of
                 Right (body, _) ->
                   let rawT = "\"" <> body <> "\""
-                      decoded = fromMaybe body (decodeStringBody body)
+                      decoded = fromMaybe (T.unpack body) (decodeStringBody body)
                       (tokTxt, tokKind, st') = lexStringKind env st rawT decoded
                    in Just (mkToken st st' tokTxt tokKind, st')
                 Left raw ->
@@ -881,11 +881,11 @@ lexString env st =
                    in Just (mkErrorToken st st' full "unterminated string literal", st')
             _ -> Nothing
 
-lexStringKind :: LexerEnv -> LexerState -> Text -> Text -> (Text, LexTokenKind, LexerState)
+lexStringKind :: LexerEnv -> LexerState -> Text -> String -> (Text, LexTokenKind, LexerState)
 lexStringKind env st raw decoded =
-  case withOptionalMagicHashSuffix 1 env st raw (TkString decoded) (TkStringHash decoded) of
+  case withOptionalMagicHashSuffix 1 env st raw (TkString decoded) (TkStringHash (T.pack decoded)) of
     (tokTxt, TkStringHash _ _, st')
-      | T.any ((>= 256) . ord) decoded ->
+      | any ((>= 256) . ord) decoded ->
           (tokTxt, TkError "primitive string literal contains a character outside Latin-1", st')
     result -> result
 

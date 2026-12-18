@@ -106,7 +106,7 @@ genExprLeaf =
       mkHexExpr <$> chooseInteger (0, 255),
       mkFloatExpr <$> genTenths,
       mkCharExpr <$> genCharValue,
-      mkStringExpr <$> genStringValue,
+      mkStringExpr . T.unpack <$> genStringValue,
       -- MagicHash literals
       (\v -> EInt v TIntHash (T.pack (show v) <> "#")) <$> chooseInteger (0, 999),
       (\v -> ECharHash v (T.pack (show v) <> "#")) <$> genCharValue,
@@ -433,8 +433,8 @@ mkCharExpr value = EChar value (T.pack (show value))
 mkCharHashExpr :: Char -> Expr
 mkCharHashExpr value = ECharHash value (T.pack (show value) <> "#")
 
-mkStringExpr :: Text -> Expr
-mkStringExpr value = EString value (T.pack (show (T.unpack value)))
+mkStringExpr :: String -> Expr
+mkStringExpr value = EString value (T.pack (show value))
 
 mkStringHashExpr :: Text -> Expr
 mkStringHashExpr value = EStringHash value (T.pack (show (T.unpack value)) <> "#")
@@ -486,7 +486,7 @@ shrinkExpr expr =
       ECharHash value _ ->
         simpleVarExpr
           : [mkCharHashExpr 'a' | value /= 'a']
-      EString value _ -> simpleVarExpr : [mkStringExpr (T.pack shrunk) | shrunk <- shrink (T.unpack value)]
+      EString value _ -> simpleVarExpr : [mkStringExpr shrunk | shrunk <- shrink value]
       EStringHash value _ -> simpleVarExpr : [mkStringHashExpr (T.pack shrunk) | shrunk <- shrink (T.unpack value)]
       EOverloadedLabel value raw ->
         [EOverloadedLabel (T.pack shrunk) ("#" <> T.pack shrunk) | shrunk <- shrinkOverloadedLabel value raw]

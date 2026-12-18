@@ -282,6 +282,7 @@ buildTests = do
             testCase "lexes quoted overloaded labels" test_quotedOverloadedLabelLexes,
             testCase "does not lex symbolic unicode as overloaded labels" test_unicodeSymbolIsNotOverloadedLabel,
             testCase "lexes string gaps before a closing quote" test_stringGapBeforeClosingQuoteLexes,
+            testCase "lexes surrogate code points in a string" test_stringSurrogateEscapeLexes,
             testCase "pretty-prints overloaded labels with delimiter spacing" test_overloadedLabelPrettyPrintsWithDelimiterSpacing,
             testCase "applies LINE pragmas to subsequent tokens" test_linePragmaUpdatesSpan,
             testCase "applies a LINE pragma file name to subsequent tokens" test_linePragmaUpdatesSourceName,
@@ -571,6 +572,15 @@ test_stringGapBeforeClosingQuoteLexes = do
   case lexTokens (T.pack "\"\\\n\\c\"") of
     [LexToken {lexTokenKind = TkString "c"}, LexToken {lexTokenKind = TkEOF}] -> pure ()
     other -> assertFailure ("expected string token with literal c after string gap, got: " <> show other)
+
+test_stringSurrogateEscapeLexes :: Assertion
+test_stringSurrogateEscapeLexes =
+  -- Compare the shown kinds. A string literal in this module is overloaded,
+  -- and a 'Text' literal replaces a surrogate code point with U+FFFD.
+  assertEqual
+    "string token kinds"
+    ["TkString \"a\\56481\\56482\"", "TkEOF"]
+    (map (show . lexTokenKind) (lexTokens (T.pack "\"a\\xDCA1\\56482\"")))
 
 test_overloadedLabelPrettyPrintsWithDelimiterSpacing :: Assertion
 test_overloadedLabelPrettyPrintsWithDelimiterSpacing = do

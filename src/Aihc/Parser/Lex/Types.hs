@@ -130,7 +130,9 @@ data LexTokenKind
   | TkFloat Rational FloatType
   | TkChar Char
   | TkCharHash Char Text
-  | TkString Text
+  | -- | The decoded value is a 'String', because it can contain a surrogate
+    -- code point.
+    TkString String
   | TkStringHash Text Text
   | TkOverloadedLabel Text Text
   | -- Special characters (per Haskell Report Section 2.2)

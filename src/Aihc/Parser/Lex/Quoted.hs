@@ -12,11 +12,9 @@ where
 
 import Data.Char (chr, digitToInt, isDigit, isHexDigit, isSpace, ord)
 import Data.List qualified as List
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.Lazy qualified as TL
-import Data.Text.Lazy.Builder qualified as TLB
 
 -- | Scan a quoted string body (after the opening delimiter) until the
 -- unescaped closing character.  Returns @Right (body, rest)@ on success or
@@ -79,26 +77,28 @@ consumedEscapeTail rest = do
   pure consumed
 
 -- | Decode the body of a Haskell string literal (content between the quotes,
--- without the surrounding @\"@ characters) natively on 'Text', avoiding the
--- round-trip through 'String'.  Returns 'Nothing' if the body contains an
--- invalid escape sequence, in which case the caller should fall back to the
--- raw body.
-decodeStringBody :: Text -> Maybe Text
+-- without the surrounding @\"@ characters). Returns 'Nothing' if the body
+-- contains an invalid escape sequence, in which case the caller should fall
+-- back to the raw body.
+--
+-- The result is a 'String' and not 'Text', because an escape such as
+-- @\\xDCA1@ gives a surrogate code point. 'Text' cannot hold a surrogate code
+-- point and replaces it with U+FFFD.
+decodeStringBody :: Text -> Maybe String
 decodeStringBody inp
-  | not ('\\' `T.elem` inp) = Just inp -- fast path: no escapes, no allocation
-  | otherwise = TL.toStrict . TLB.toLazyText <$> go mempty inp
+  | not ('\\' `T.elem` inp) = Just (T.unpack inp) -- fast path: no escapes
+  | otherwise = go inp
   where
-    go :: TLB.Builder -> Text -> Maybe TLB.Builder
-    go !acc t =
+    go :: Text -> Maybe String
+    go t =
       let (plain, rest) = T.break (== '\\') t
-          acc' = acc <> TLB.fromText plain
        in case T.uncons rest of
-            Nothing -> Just acc'
+            Nothing -> Just (T.unpack plain)
             Just ('\\', after) -> case parseEscape after of
               Nothing -> Nothing
               Just (mc, rest') ->
-                go (maybe acc' (\c -> acc' <> TLB.singleton c) mc) rest'
-            _ -> Just acc' -- unreachable: T.break stops at '\\'
+                (T.unpack plain ++) . maybe id (:) mc <$> go rest'
+            _ -> Just (T.unpack plain) -- unreachable: T.break stops at '\\'
 
 isOctDigit :: Char -> Bool
 isOctDigit c = c >= '0' && c <= '7'
@@ -274,7 +274,7 @@ stripTrailingNewline s
 -- the raw body.
 resolveEscapes :: String -> String
 resolveEscapes s =
-  maybe s T.unpack (decodeStringBody (T.pack s))
+  fromMaybe s (decodeStringBody (T.pack s))
 
 readMaybeChar :: Text -> Maybe Char
 readMaybeChar raw =

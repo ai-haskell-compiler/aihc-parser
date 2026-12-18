@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The decoded value of a string literal is a `String` and not `Text`.
+  This change applies to `EString`, `LitString`, `TypeLitSymbol`, and `TkString`.
+  Code that uses `Text` functions on this value must change.
+
+### Fixed
+
+- Keep the surrogate code points of a string literal, such as `"\xDCA1"`.
+  Before, the lexer put the decoded value in `Text`, which replaced each surrogate code point with U+FFFD.
+
 ## [9.0.0.2] - 2026-12-18
 
 ### Fixed

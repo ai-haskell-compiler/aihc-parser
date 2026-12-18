@@ -713,7 +713,7 @@ docTypeLiteral :: TypeLiteral -> Doc ann
 docTypeLiteral lit =
   case lit of
     TypeLitInteger n _ -> "TypeLitInteger" <+> pretty n
-    TypeLitSymbol s _ -> "TypeLitSymbol" <+> docText s
+    TypeLitSymbol s _ -> "TypeLitSymbol" <+> docString s
     TypeLitChar c _ -> "TypeLitChar" <+> pretty (show c)
 
 docFunctionTypeFields :: ArrowKind -> Type -> Type -> [Doc ann]
@@ -889,7 +889,7 @@ docLiteral lit =
     LitFloat n ft _ -> "LitFloat" <+> pretty (show n) <+> docFloatType ft
     LitChar c _ -> "LitChar" <+> pretty (show c)
     LitCharHash c repr -> "LitCharHash" <+> pretty (show c) <+> docText repr
-    LitString s _ -> "LitString" <+> docText s
+    LitString s _ -> "LitString" <+> docString s
     LitStringHash s repr -> "LitStringHash" <+> docText s <+> docText repr
     LitSourceSpan {} -> error "unreachable"
 
@@ -905,7 +905,7 @@ docExpr expr =
     EFloat n ft _ -> "EFloat" <+> pretty (show n) <+> docFloatType ft
     EChar c _ -> "EChar" <+> pretty (show c)
     ECharHash c repr -> "ECharHash" <+> pretty (show c) <+> docText repr
-    EString s _ -> "EString" <+> docText s
+    EString s _ -> "EString" <+> docString s
     EStringHash s repr -> "EStringHash" <+> docText s <+> docText repr
     EOverloadedLabel label raw -> "EOverloadedLabel" <+> docText label <+> docText raw
     EQuasiQuote quoter body -> "EQuasiQuote" <+> docText quoter <+> docText body
@@ -1129,7 +1129,7 @@ docTokenKind kind =
     TkFloat n ft -> "TkFloat" <+> pretty (show n) <+> docFloatType ft
     TkChar c -> "TkChar" <+> pretty (show c)
     TkCharHash c repr -> "TkCharHash" <+> pretty (show c) <+> docText repr
-    TkString s -> "TkString" <+> docText s
+    TkString s -> "TkString" <+> docString s
     TkStringHash s repr -> "TkStringHash" <+> docText s <+> docText repr
     TkOverloadedLabel label raw -> "TkOverloadedLabel" <+> docText label <+> docText raw
     TkSpecialLParen -> "TkSpecialLParen"
@@ -1218,6 +1218,9 @@ boolField True = ["True"]
 
 docText :: Text -> Doc ann
 docText = pretty . show
+
+docString :: String -> Doc ann
+docString = pretty . show
 
 docName :: Name -> Doc ann
 docName name =
