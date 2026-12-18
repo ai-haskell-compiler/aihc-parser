@@ -1,6 +1,6 @@
 extensions: [MagicHash]
 input: '"\x3B1"'
 tokens:
-  - 'TkString "\945"'
+  - 'TkString "\206\177"'
   - 'TkEOF'
 status: pass

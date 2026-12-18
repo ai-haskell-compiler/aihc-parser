@@ -16,7 +16,7 @@ import Aihc.Parser.Syntax
 import Aihc.Parser.Types (mkTokStreamFromTokens)
 import Control.DeepSeq (rnf)
 import Control.Exception (ErrorCall, evaluate, try)
-import Data.Char (ord)
+import Data.Char (chr, ord)
 import Data.Data (Data, dataTypeConstrs, dataTypeOf, gmapQl, isAlgType, showConstr, toConstr)
 import Data.Maybe (isNothing)
 import Data.Set qualified as Set
@@ -282,6 +282,7 @@ buildTests = do
             testCase "lexes quoted overloaded labels" test_quotedOverloadedLabelLexes,
             testCase "does not lex symbolic unicode as overloaded labels" test_unicodeSymbolIsNotOverloadedLabel,
             testCase "lexes string gaps before a closing quote" test_stringGapBeforeClosingQuoteLexes,
+            testCase "lexes surrogate code points in a string" test_stringSurrogateEscapeLexes,
             testCase "pretty-prints overloaded labels with delimiter spacing" test_overloadedLabelPrettyPrintsWithDelimiterSpacing,
             testCase "applies LINE pragmas to subsequent tokens" test_linePragmaUpdatesSpan,
             testCase "applies a LINE pragma file name to subsequent tokens" test_linePragmaUpdatesSourceName,
@@ -442,6 +443,7 @@ buildTests = do
               QC.testProperty "expr paren insertion is idempotent" prop_exprParensIdempotent,
               QC.testProperty "pattern paren insertion is idempotent" prop_patternParensIdempotent,
               QC.testProperty "type paren insertion is idempotent" prop_typeParensIdempotent,
+              QC.testProperty "string literal encoding round-trips" prop_stringLiteralEncodingRoundTrip,
               QC.testProperty "module shorthand is a subset of Show" prop_shorthandModuleSubsetOfShow,
               QC.testProperty "decl shorthand is a subset of Show" prop_shorthandDeclSubsetOfShow,
               QC.testProperty "expr shorthand is a subset of Show" prop_shorthandExprSubsetOfShow,
@@ -571,6 +573,16 @@ test_stringGapBeforeClosingQuoteLexes = do
   case lexTokens (T.pack "\"\\\n\\c\"") of
     [LexToken {lexTokenKind = TkString "c"}, LexToken {lexTokenKind = TkEOF}] -> pure ()
     other -> assertFailure ("expected string token with literal c after string gap, got: " <> show other)
+
+test_stringSurrogateEscapeLexes :: Assertion
+test_stringSurrogateEscapeLexes =
+  -- Compare the shown kinds. A string literal in this module is overloaded,
+  -- and a 'Text' literal replaces a surrogate code point with U+FFFD. The
+  -- token holds the three-byte sequence of each surrogate code point.
+  assertEqual
+    "string token kinds"
+    ["TkString \"a\\237\\178\\161\\237\\178\\162\"", "TkEOF"]
+    (map (show . lexTokenKind) (lexTokens (T.pack "\"a\\xDCA1\\56482\"")))
 
 test_overloadedLabelPrettyPrintsWithDelimiterSpacing :: Assertion
 test_overloadedLabelPrettyPrintsWithDelimiterSpacing = do
@@ -2567,3 +2579,11 @@ test_bindingPatternFallback =
         ECase _ [CaseAlt _ _ (GuardedRhss _ [GuardedRhs _ [GuardPat pat _] _] Nothing)] ->
           assertEqual (T.unpack source) expected pat
         actual -> assertFailure ("unexpected binding structure: " <> show actual)
+
+-- | Each 'String' gives the same characters after 'encodeStringLiteral' and
+-- 'decodeStringLiteral'. The generator covers all code points, because the
+-- encoding must keep each 'Char', surrogate code points included.
+prop_stringLiteralEncodingRoundTrip :: Property
+prop_stringLiteralEncodingRoundTrip =
+  QC.forAll (QC.listOf (chr <$> QC.choose (0, 0x10FFFF))) $ \characters ->
+    decodeStringLiteral (encodeStringLiteral characters) QC.=== characters

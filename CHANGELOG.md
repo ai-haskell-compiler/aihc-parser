@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The decoded value of a string literal is a `ByteString` and not `Text`.
+  This change applies to `EString`, `LitString`, `TypeLitSymbol`, and `TkString`.
+  The bytes are UTF-8, and a surrogate code point gets its three-byte sequence.
+  For text without surrogate code points, the bytes are the same as `Data.Text.Encoding.encodeUtf8`.
+- **Breaking:** The shorthand of `TkString`, `EString`, `LitString`, and `TypeLitSymbol` shows the bytes of the value.
+
+### Added
+
+- `encodeStringLiteral` and `decodeStringLiteral` in `Aihc.Parser.Syntax` convert between characters and the bytes of a string literal value.
+
+### Fixed
+
+- Keep the surrogate code points of a string literal, such as `"\xDCA1"`.
+  Before, the lexer put the decoded value in `Text`, which replaced each surrogate code point with U+FFFD.
+
 ## [9.0.0.2] - 2026-12-18
 
 ### Fixed

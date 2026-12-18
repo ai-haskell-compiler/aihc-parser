@@ -41,6 +41,7 @@ import Control.Exception (SomeException, evaluate, try)
 import CppSupport (preprocessForParserWithoutIncludes)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Test.Properties.Coverage (assertAnyCtorCoverage)
 import Test.QuickCheck
 
@@ -212,7 +213,7 @@ genLexTokenKind =
       TkFloat <$> arbitrary <*> genFloatType,
       TkChar <$> arbitrary,
       TkCharHash <$> arbitrary <*> genTokenText,
-      TkString <$> genTokenText,
+      TkString . TE.encodeUtf8 <$> genTokenText,
       TkStringHash <$> genTokenText <*> genTokenText,
       TkOverloadedLabel <$> genIdentifierText <*> genTokenText,
       pure TkSpecialLParen,

@@ -154,7 +154,7 @@ genLiteral =
       mkHexLiteral <$> chooseInteger (0, 255),
       mkFloatLiteral <$> genTenths,
       mkCharLiteral <$> genCharValue,
-      mkStringLiteral <$> genStringValue
+      mkStringLiteral . T.unpack <$> genStringValue
     ]
 
 genNumericLiteral :: Gen Literal
@@ -185,8 +185,8 @@ mkFloatLiteral value = LitFloat value TFractional (renderFloat value)
 mkCharLiteral :: Char -> Literal
 mkCharLiteral value = LitChar value (T.pack (show value))
 
-mkStringLiteral :: Text -> Literal
-mkStringLiteral value = LitString value (T.pack (show (T.unpack value)))
+mkStringLiteral :: String -> Literal
+mkStringLiteral value = LitString (encodeStringLiteral value) (T.pack (show value))
 
 renderFloat :: Rational -> T.Text
 renderFloat value = T.pack (show (fromRational value :: Double))
@@ -299,7 +299,7 @@ shrinkLiteral lit =
     LitFloat value _ _ -> [mkFloatLiteral shrunk | shrunk <- shrinkFloat value, shrunk >= 0]
     LitChar c _ -> [mkCharLiteral shrunk | shrunk <- shrink c]
     LitCharHash c _ -> [LitCharHash shrunk (T.pack (show shrunk) <> "#") | shrunk <- shrink c]
-    LitString txt _ -> [mkStringLiteral (T.pack shrunk) | shrunk <- shrink (T.unpack txt)]
+    LitString value _ -> [mkStringLiteral shrunk | shrunk <- shrink (decodeStringLiteral value)]
     LitStringHash txt _ -> [LitStringHash (T.pack shrunk) (T.pack (show shrunk) <> "#") | shrunk <- shrink (T.unpack txt)]
     LitSourceSpan {} -> error "unreachable"
 

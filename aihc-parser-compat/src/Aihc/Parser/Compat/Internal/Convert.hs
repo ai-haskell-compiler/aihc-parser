@@ -671,7 +671,7 @@ toGhcHsExpr expr =
     A.EFloat value floatTy raw -> floatExpr value floatTy raw
     A.EChar value _ -> HsLit noExtField (HsChar NoSourceText value)
     A.ECharHash value _ -> HsLit noExtField (HsCharPrim NoSourceText value)
-    A.EString value _ -> HsLit noExtField (HsString NoSourceText (mkFastString (T.unpack value)))
+    A.EString value _ -> HsLit noExtField (HsString NoSourceText (mkFastString (A.decodeStringLiteral value)))
     A.EStringHash value _ -> HsLit noExtField (HsStringPrim NoSourceText (BS.pack (T.unpack value)))
     A.EOverloadedLabel value _ -> HsOverLabel NoSourceText (mkFastString (T.unpack value))
     A.EQuasiQuote quoter body -> HsUntypedSplice noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
@@ -985,7 +985,7 @@ litPat lit =
     A.LitFloat value floatTy raw -> floatLitPat value floatTy raw
     A.LitChar value _ -> LitPat noExtField (HsChar NoSourceText value)
     A.LitCharHash value _ -> LitPat noExtField (HsCharPrim NoSourceText value)
-    A.LitString value _ -> LitPat noExtField (HsString NoSourceText (mkFastString (T.unpack value)))
+    A.LitString value _ -> LitPat noExtField (HsString NoSourceText (mkFastString (A.decodeStringLiteral value)))
     A.LitStringHash value _ -> LitPat noExtField (HsStringPrim NoSourceText (BS.pack (T.unpack value)))
 
 negLitPat :: A.Literal -> Pat GhcPs
@@ -1123,7 +1123,7 @@ typeLit :: A.TypeLiteral -> HsTyLit GhcPs
 typeLit lit =
   case lit of
     A.TypeLitInteger value _ -> HsNumTy NoSourceText value
-    A.TypeLitSymbol value _ -> HsStrTy NoSourceText (mkFastString (T.unpack value))
+    A.TypeLitSymbol value _ -> HsStrTy NoSourceText (mkFastString (A.decodeStringLiteral value))
     A.TypeLitChar value _ -> HsCharTy NoSourceText value
 
 promotedTupleNameElems :: A.Name -> Maybe [LHsType GhcPs]
