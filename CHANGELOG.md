@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Decode the escape sequences of a multiline string literal that contains a `"` character.
+  Before, the lexer kept the raw text of each escape sequence in this literal.
+
 ## [9.0.0.1] - 2026-12-15
 
 ### Changed

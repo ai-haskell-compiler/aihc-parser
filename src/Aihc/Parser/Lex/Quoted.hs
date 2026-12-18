@@ -269,11 +269,12 @@ stripTrailingNewline s
   | not (null s) && last s == '\n' = init s
   | otherwise = s
 
+-- | Decode the escape sequences of a multiline string body. A bare @\"@ in
+-- the body stays a literal @\"@. If an escape sequence is not valid, return
+-- the raw body.
 resolveEscapes :: String -> String
 resolveEscapes s =
-  case reads ('"' : s ++ "\"") of
-    [(str, "")] -> str
-    _ -> s
+  maybe s T.unpack (decodeStringBody (T.pack s))
 
 readMaybeChar :: Text -> Maybe Char
 readMaybeChar raw =
