@@ -198,7 +198,7 @@ genPromotedSafeTypeLiteral =
           pure (TypeLitInteger n (T.pack (show n))),
         do
           txt <- genSymbolText
-          pure (TypeLitSymbol txt (T.pack (show txt)))
+          pure (TypeLitSymbol (encodeStringLiteral txt) (T.pack (show txt)))
       ]
 
 genSimpleTypeAtom :: Gen Type
@@ -282,7 +282,7 @@ genTypeLiteral =
         pure (TypeLitInteger n (T.pack (show n))),
       do
         txt <- genSymbolText
-        pure (TypeLitSymbol txt (T.pack (show txt))),
+        pure (TypeLitSymbol (encodeStringLiteral txt) (T.pack (show txt))),
       do
         c <- genCharValue
         pure (TypeLitChar c (T.pack (show c)))

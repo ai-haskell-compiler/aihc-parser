@@ -8,9 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Breaking:** The decoded value of a string literal is a `String` and not `Text`.
+- **Breaking:** The decoded value of a string literal is a `ByteString` and not `Text`.
   This change applies to `EString`, `LitString`, `TypeLitSymbol`, and `TkString`.
-  Code that uses `Text` functions on this value must change.
+  The bytes are UTF-8, and a surrogate code point gets its three-byte sequence.
+  For text without surrogate code points, the bytes are the same as `Data.Text.Encoding.encodeUtf8`.
+- **Breaking:** The shorthand of `TkString`, `EString`, `LitString`, and `TypeLitSymbol` shows the bytes of the value.
+
+### Added
+
+- `encodeStringLiteral` and `decodeStringLiteral` in `Aihc.Parser.Syntax` convert between characters and the bytes of a string literal value.
 
 ### Fixed
 

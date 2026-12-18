@@ -71,10 +71,12 @@ import Aihc.Parser.Lex.Trivia
 import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core
 import Control.Applicative ((<|>))
+import Data.ByteString (ByteString)
 import Data.Char (GeneralCategory (..), generalCategory, isAscii, isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text, pattern Empty, pattern (:<))
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Text.Unsafe qualified as TU
 
 lexTokens :: Text -> [LexToken]
@@ -872,7 +874,7 @@ lexString env st =
               case scanQuoted '"' rest of
                 Right (body, _) ->
                   let rawT = "\"" <> body <> "\""
-                      decoded = fromMaybe (T.unpack body) (decodeStringBody body)
+                      decoded = fromMaybe (TE.encodeUtf8 body) (decodeStringBody body)
                       (tokTxt, tokKind, st') = lexStringKind env st rawT decoded
                    in Just (mkToken st st' tokTxt tokKind, st')
                 Left raw ->
@@ -881,13 +883,15 @@ lexString env st =
                    in Just (mkErrorToken st st' full "unterminated string literal", st')
             _ -> Nothing
 
-lexStringKind :: LexerEnv -> LexerState -> Text -> String -> (Text, LexTokenKind, LexerState)
+lexStringKind :: LexerEnv -> LexerState -> Text -> ByteString -> (Text, LexTokenKind, LexerState)
 lexStringKind env st raw decoded =
-  case withOptionalMagicHashSuffix 1 env st raw (TkString decoded) (TkStringHash (T.pack decoded)) of
+  case withOptionalMagicHashSuffix 1 env st raw (TkString decoded) (TkStringHash (T.pack characters)) of
     (tokTxt, TkStringHash _ _, st')
-      | any ((>= 256) . ord) decoded ->
+      | any ((>= 256) . ord) characters ->
           (tokTxt, TkError "primitive string literal contains a character outside Latin-1", st')
     result -> result
+  where
+    characters = decodeStringLiteral decoded
 
 lexQuasiQuote :: LexerState -> Maybe (LexToken, LexerState)
 lexQuasiQuote st =

@@ -166,17 +166,23 @@ module Aihc.Parser.Syntax.Core
     peelTypeSourceSpan,
     peelTypeHead,
     peelLiteralSourceSpan,
+    encodeStringLiteral,
+    decodeStringLiteral,
   )
 where
 
 import Data.Bits (clearBit, countTrailingZeros, setBit, shiftL, shiftR, testBit, (.&.), (.|.))
-import Data.Char (GeneralCategory (..), generalCategory)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as BB
+import Data.ByteString.Lazy qualified as BL
+import Data.Char (GeneralCategory (..), chr, generalCategory, ord)
 import Data.List qualified as List
 import Data.Map qualified as Map
 import Data.String (IsString (..))
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Word (Word64)
+import Data.Word (Word64, Word8)
 
 -- | A @LANGUAGE@ pragma name.
 -- Examples: @OverloadedStrings@ in @{-# LANGUAGE OverloadedStrings #-}@ and
@@ -1375,9 +1381,10 @@ data Literal
     LitChar Char Text
   | -- | @'x'#@
     LitCharHash Char Text
-  | -- | @"hello"@. The decoded value is a
-    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
-    LitString String Text
+  | -- | @"hello"@. The decoded value is in the
+    -- encoding of 'encodeStringLiteral', because it can contain a surrogate
+    -- code point, such as @\\xDCA1@.
+    LitString ByteString Text
   | -- | @"hello"#@
     LitStringHash Text Text
   deriving (Eq, Show)
@@ -1588,9 +1595,10 @@ peelTypeHead ty = ty
 data TypeLiteral
   = -- | @1@
     TypeLitInteger Integer Text
-  | -- | @"name"@. The decoded value is a
-    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
-    TypeLitSymbol String Text
+  | -- | @"name"@. The decoded value is in the
+    -- encoding of 'encodeStringLiteral', because it can contain a surrogate
+    -- code point, such as @\\xDCA1@.
+    TypeLitSymbol ByteString Text
   | -- | @'x'@
     TypeLitChar Char Text
   deriving (Eq, Show)
@@ -2157,9 +2165,10 @@ data Expr
     EChar Char Text
   | -- | @'x'#@
     ECharHash Char Text
-  | -- | @"hello"@. The decoded value is a
-    -- 'String', because it can contain a surrogate code point, such as @\\xDCA1@.
-    EString String Text
+  | -- | @"hello"@. The decoded value is in the
+    -- encoding of 'encodeStringLiteral', because it can contain a surrogate
+    -- code point, such as @\\xDCA1@.
+    EString ByteString Text
   | -- | @"hello"#@
     EStringHash Text Text
   | -- | @#name@
@@ -2389,3 +2398,59 @@ data ArithSeq
 peelArithSeqSourceSpan :: ArithSeq -> ArithSeq
 peelArithSeqSourceSpan (ArithSeqSourceSpan _ inner) = peelArithSeqSourceSpan inner
 peelArithSeqSourceSpan s = s
+
+-- | Encode the characters of a string literal as UTF-8. A surrogate code
+-- point, such as @\\xDCA1@, gets its three-byte sequence, as in GHC. Thus,
+-- each 'Char' value has an encoding, and 'decodeStringLiteral' gives the
+-- same characters back. For text without surrogate code points, the result
+-- is the same as @Data.Text.Encoding.encodeUtf8@.
+encodeStringLiteral :: String -> ByteString
+encodeStringLiteral = BL.toStrict . BB.toLazyByteString . foldMap stringLiteralCharBuilder
+
+-- | Encode one character of a string literal. 'encodeStringLiteral' gives
+-- the encoding.
+stringLiteralCharBuilder :: Char -> BB.Builder
+stringLiteralCharBuilder character
+  | code < 0x80 = byte code
+  | code < 0x800 = byte (0xC0 .|. code `shiftR` 6) <> continuation code
+  | code < 0x10000 = byte (0xE0 .|. code `shiftR` 12) <> continuation (code `shiftR` 6) <> continuation code
+  | otherwise =
+      byte (0xF0 .|. code `shiftR` 18)
+        <> continuation (code `shiftR` 12)
+        <> continuation (code `shiftR` 6)
+        <> continuation code
+  where
+    code = ord character
+    byte = BB.word8 . fromIntegral
+    continuation value = byte (0x80 .|. (value .&. 0x3F))
+
+-- | Decode the value of a string literal. This function is the inverse of
+-- 'encodeStringLiteral'. A byte sequence that is not in that encoding gives
+-- U+FFFD for each byte that cannot start a character.
+decodeStringLiteral :: ByteString -> String
+decodeStringLiteral bytes = go 0
+  where
+    size = BS.length bytes
+    go index
+      | index >= size = []
+      | otherwise =
+          let leading = BS.index bytes index
+           in case sequenceShape leading of
+                Just (width, initial) | Just code <- continue initial (index + 1) (width - 1), code <= 0x10FFFF -> chr code : go (index + width)
+                _ -> '\xFFFD' : go (index + 1)
+    continue :: Int -> Int -> Int -> Maybe Int
+    continue code _ 0 = Just code
+    continue code index remaining
+      | index < size,
+        next <- BS.index bytes index,
+        next .&. 0xC0 == 0x80 =
+          continue (code `shiftL` 6 .|. fromIntegral (next .&. 0x3F)) (index + 1) (remaining - 1)
+      | otherwise = Nothing
+    sequenceShape :: Word8 -> Maybe (Int, Int)
+    sequenceShape leading
+      | leading < 0x80 = Just (1, fromIntegral leading)
+      | leading < 0xC0 = Nothing
+      | leading < 0xE0 = Just (2, fromIntegral (leading .&. 0x1F))
+      | leading < 0xF0 = Just (3, fromIntegral (leading .&. 0x0F))
+      | leading < 0xF8 = Just (4, fromIntegral (leading .&. 0x07))
+      | otherwise = Nothing

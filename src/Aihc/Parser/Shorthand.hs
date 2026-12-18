@@ -26,6 +26,7 @@ where
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Aihc.Parser.Types (ParseResult (..))
+import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Prettyprinter
   ( Doc,
@@ -1219,7 +1220,7 @@ boolField True = ["True"]
 docText :: Text -> Doc ann
 docText = pretty . show
 
-docString :: String -> Doc ann
+docString :: ByteString -> Doc ann
 docString = pretty . show
 
 docName :: Name -> Doc ann

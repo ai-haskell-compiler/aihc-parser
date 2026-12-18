@@ -630,7 +630,7 @@ stringTextParser :: TokParser Text
 stringTextParser =
   tokenSatisfy "string literal" $ \tok ->
     case lexTokenKind tok of
-      TkString value -> Just (T.pack value)
+      TkString value -> Just (T.pack (decodeStringLiteral value))
       _ -> Nothing
 
 -- | The start of a range of consumed tokens: the start of the input, the span

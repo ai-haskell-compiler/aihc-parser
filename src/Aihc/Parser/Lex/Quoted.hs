@@ -10,11 +10,16 @@ module Aihc.Parser.Lex.Quoted
   )
 where
 
+import Aihc.Parser.Syntax.Core (encodeStringLiteral)
+import Data.ByteString (ByteString)
+import Data.ByteString.Builder qualified as BB
+import Data.ByteString.Lazy qualified as BL
 import Data.Char (chr, digitToInt, isDigit, isHexDigit, isSpace, ord)
 import Data.List qualified as List
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 
 -- | Scan a quoted string body (after the opening delimiter) until the
 -- unescaped closing character.  Returns @Right (body, rest)@ on success or
@@ -81,24 +86,25 @@ consumedEscapeTail rest = do
 -- contains an invalid escape sequence, in which case the caller should fall
 -- back to the raw body.
 --
--- The result is a 'String' and not 'Text', because an escape such as
--- @\\xDCA1@ gives a surrogate code point. 'Text' cannot hold a surrogate code
--- point and replaces it with U+FFFD.
-decodeStringBody :: Text -> Maybe String
+-- The result is in the encoding of 'encodeStringLiteral' and not 'Text',
+-- because an escape such as @\\xDCA1@ gives a surrogate code point. 'Text'
+-- cannot hold a surrogate code point and replaces it with U+FFFD.
+decodeStringBody :: Text -> Maybe ByteString
 decodeStringBody inp
-  | not ('\\' `T.elem` inp) = Just (T.unpack inp) -- fast path: no escapes
-  | otherwise = go inp
+  | not ('\\' `T.elem` inp) = Just (TE.encodeUtf8 inp) -- fast path: no escapes
+  | otherwise = BL.toStrict . BB.toLazyByteString <$> go mempty inp
   where
-    go :: Text -> Maybe String
-    go t =
+    go :: BB.Builder -> Text -> Maybe BB.Builder
+    go !acc t =
       let (plain, rest) = T.break (== '\\') t
+          acc' = acc <> TE.encodeUtf8Builder plain
        in case T.uncons rest of
-            Nothing -> Just (T.unpack plain)
+            Nothing -> Just acc'
             Just ('\\', after) -> case parseEscape after of
               Nothing -> Nothing
               Just (mc, rest') ->
-                (T.unpack plain ++) . maybe id (:) mc <$> go rest'
-            _ -> Just (T.unpack plain) -- unreachable: T.break stops at '\\'
+                go (maybe acc' (\c -> acc' <> BB.byteString (encodeStringLiteral [c])) mc) rest'
+            _ -> Just acc' -- unreachable: T.break stops at '\\'
 
 isOctDigit :: Char -> Bool
 isOctDigit c = c >= '0' && c <= '7'
@@ -206,7 +212,7 @@ namedEscapeTable =
     ("DEL", '\DEL')
   ]
 
-processMultilineString :: String -> String
+processMultilineString :: String -> ByteString
 processMultilineString =
   resolveEscapes
     . stripTrailingNewline
@@ -272,9 +278,9 @@ stripTrailingNewline s
 -- | Decode the escape sequences of a multiline string body. A bare @\"@ in
 -- the body stays a literal @\"@. If an escape sequence is not valid, return
 -- the raw body.
-resolveEscapes :: String -> String
+resolveEscapes :: String -> ByteString
 resolveEscapes s =
-  fromMaybe s (decodeStringBody (T.pack s))
+  fromMaybe (encodeStringLiteral s) (decodeStringBody (T.pack s))
 
 readMaybeChar :: Text -> Maybe Char
 readMaybeChar raw =

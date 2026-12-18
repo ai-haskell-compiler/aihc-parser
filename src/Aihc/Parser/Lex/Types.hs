@@ -47,6 +47,7 @@ where
 
 import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Syntax.Core qualified as Syntax
+import Data.ByteString (ByteString)
 import Data.Char (GeneralCategory (..), generalCategory, isAscii, isSpace, ord)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -130,9 +131,9 @@ data LexTokenKind
   | TkFloat Rational FloatType
   | TkChar Char
   | TkCharHash Char Text
-  | -- | The decoded value is a 'String', because it can contain a surrogate
-    -- code point.
-    TkString String
+  | -- | The decoded value is in the encoding of 'encodeStringLiteral',
+    -- because it can contain a surrogate code point.
+    TkString ByteString
   | TkStringHash Text Text
   | TkOverloadedLabel Text Text
   | -- Special characters (per Haskell Report Section 2.2)
