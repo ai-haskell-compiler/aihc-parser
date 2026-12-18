@@ -1,0 +1,7 @@
+extensions: [MultilineStrings]
+input: |
+  """a\\b " c"""
+tokens:
+  - 'TkString "a\\b \" c"'
+  - 'TkEOF'
+status: pass
