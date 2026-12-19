@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the `forall` binders of a `type data` constructor, such as `forall k. k :\ k`.
+  Before, the parser discarded these binders.
+
 ## [9.0.0.2] - 2026-12-18
 
 ### Fixed
