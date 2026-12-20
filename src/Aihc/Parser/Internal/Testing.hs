@@ -6,6 +6,7 @@ module Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
     TokenOrigin (..),
+    checkPatternWith,
     lexModuleTokens,
     lexTokens,
     parseDeclFromTokens,
@@ -19,6 +20,7 @@ module Aihc.Parser.Internal.Testing
   )
 where
 
+import Aihc.Parser.Internal.CheckPattern (checkPatternWith)
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
 import Aihc.Parser.Syntax (Extension)

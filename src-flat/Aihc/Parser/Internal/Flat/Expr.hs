@@ -18,6 +18,7 @@ module Aihc.Parser.Internal.Flat.Expr
 where
 
 import Aihc.Parser.Internal.Flat.Monad
+import Aihc.Parser.Internal.Flat.Pattern (checkPattern, patternParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe)
@@ -145,41 +146,37 @@ doStmtParser :: P (DoStmt Expr)
 doStmtParser = doBindOrExprStmtParser
 
 -- | 'Aihc.Parser.Internal.Expr.doBindOrExprStmtParser'.
---
--- Missing: binds. The megaparsec parser parses a pattern if the statement is
--- not an expression. This parser gives up there if a pattern can start at
--- the token.
 doBindOrExprStmtParser :: P (DoStmt Expr)
 doBindOrExprStmtParser =
   withSpanAnn DoSourceSpan $
-    try (DoExpr <$> exprParser) <|> patternBind
+    exprOrPatternBindParser exprParser exprParser DoBind DoExpr
+
+-- | 'Aihc.Parser.Internal.Expr.exprOrPatternBindParser'.
+exprOrPatternBindParser :: P Expr -> P Expr -> (Pattern -> Expr -> a) -> (Expr -> a) -> P a
+exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
+  lhs <- try exprOrPattern <|> patternBind
+  case lhs of
+    Left pat -> bindCtor pat <$> rhsP
+    Right expr -> pure (exprCtor expr)
   where
-    patternBind = do
+    exprOrPattern = do
+      expr <- exprP
       mKind <- peekTokenKind
       case mKind of
-        Just kind | startsPattern kind -> unsupported "pattern binds are not ported"
-        _ -> failHere
+        Just TkReservedAt -> failHere
+        Just TkPrefixBang -> failHere
+        Just TkPrefixTilde -> failHere
+        Just TkReservedDoubleColon -> failHere
+        _ -> pure ()
+      hasArrow <- optionalTok TkReservedLeftArrow
+      if hasArrow
+        then Left <$> checkPattern expr
+        else pure (Right expr)
 
--- | The supported tokens that can start a pattern.
-startsPattern :: LexTokenKind -> Bool
-startsPattern kind =
-  case kind of
-    TkVarId {} -> True
-    TkConId {} -> True
-    TkQVarId {} -> True
-    TkQConId {} -> True
-    TkInteger {} -> True
-    TkFloat {} -> True
-    TkChar {} -> True
-    TkCharHash {} -> True
-    TkString {} -> True
-    TkStringHash {} -> True
-    TkSpecialLParen -> True
-    TkSpecialLBracket -> True
-    TkVarSym "-" -> True
-    TkMinusOperator -> True
-    TkPrefixMinus -> True
-    _ -> False
+    patternBind = do
+      pat <- patternParser
+      expectedTok TkReservedLeftArrow
+      pure (Left pat)
 
 -- | 'Aihc.Parser.Internal.Expr.negateExprParser'.
 negateExprParser :: P Expr
@@ -266,6 +263,7 @@ simpleAtomExprParser = do
     TkCharHash x txt -> literal tok (ECharHash x txt)
     TkString x -> literal tok (EString x (lexTokenText tok))
     TkStringHash x txt -> literal tok (EStringHash x txt)
+    TkKeywordUnderscore -> literal tok (EVar (mkNameAt tok Nothing NameVarId "_"))
     _ -> varExprParser
   where
     literal tok value = ESourceSpan (lexTokenSpan tok) value <$ anySingle
@@ -368,10 +366,16 @@ parenExprParser = withSpanAnn ESourceSpan $ do
                         Nothing -> finishBoxed (Just fullInfix)
 
     parseSectionR = do
-      op <- infixOperatorParser
+      op <- reservedAtSectionOperatorParser <|> infixOperatorParser
       rhs <- exprParser
       expectedTok TkSpecialRParen
       pure (EParen (ESectionR op rhs))
+
+    reservedAtSectionOperatorParser =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+          _ -> Nothing
 
     finishBoxed mFirst = do
       hasComma <- optionalTok TkSpecialComma

@@ -30,6 +30,7 @@ where
 import Aihc.Parser (ParseResult (..), ParserConfig (..))
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
+import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), scanRawTokens)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
@@ -49,7 +50,7 @@ flatParseExpr = runEntry (exprParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parsePattern'.
 flatParsePattern :: ParserConfig -> Text -> FlatResult (ParseResult Pattern)
-flatParsePattern _ _ = FlatUnsupported "patterns are not ported"
+flatParsePattern = runEntry (patternParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseType'.
 flatParseType :: ParserConfig -> Text -> FlatResult (ParseResult Type)
@@ -101,6 +102,11 @@ supportedToken prev tok =
     -- Record braces are not ported.
     TkSpecialLBrace -> prev == Just TkKeywordDo
     TkSpecialRBrace -> True
+    TkKeywordUnderscore -> True
+    TkReservedAt -> True
+    TkPrefixBang -> True
+    TkPrefixTilde -> True
+    TkReservedLeftArrow -> True
     TkVarId {} -> True
     TkConId {} -> True
     TkQVarId {} -> True

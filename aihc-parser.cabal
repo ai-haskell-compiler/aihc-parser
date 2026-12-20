@@ -101,6 +101,7 @@ library flat
   other-modules:
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
+    Aihc.Parser.Internal.Flat.Pattern
 
   hs-source-dirs: src-flat
   build-depends:
@@ -163,6 +164,7 @@ test-suite spec
     Aihc.Parser.Internal.Flat
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
+    Aihc.Parser.Internal.Flat.Pattern
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
     Aihc.Parser.Internal.Module
