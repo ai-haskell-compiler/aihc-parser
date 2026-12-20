@@ -9,8 +9,9 @@ category: Development
 synopsis: Prototype of parser-driven layout with flatparse
 description:
   An experiment. The parser decides where the layout blocks close, and the
-  token stream does not change. The parser runs with flatparse over the
-  tokens of the aihc-parser lexer. The grammar is a small part of Haskell.
+  token stream does not change. A flatparse lexer writes the tokens to a
+  compact array, and a flatparse parser reads it. The grammar is a small part
+  of Haskell.
   See README.md.
 
 extra-doc-files: README.md
@@ -18,12 +19,12 @@ extra-doc-files: README.md
 library
   exposed-modules:
     Aihc.Parser.FlatLayout
+    Aihc.Parser.FlatLayout.Lexer
     Aihc.Parser.FlatLayout.Syntax
     Aihc.Parser.FlatLayout.Tokens
 
   hs-source-dirs: src
   build-depends:
-    aihc-parser >=9.0 && <9.1,
     array >=0.5 && <0.6,
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,

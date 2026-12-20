@@ -1,35 +1,34 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- |
 -- Module      : Aihc.Parser.FlatLayout.Tokens
--- Description : Encode lexer tokens as bytes for flatparse
+-- Description : The compact token array of the flatparse prototype
 -- License     : Unlicense
 --
--- flatparse reads only a strict 'ByteString'. Thus this module writes each
--- token as one byte, its 'Tag'. The byte offset of a token is its index in a
--- 'TokTable'. The table keeps the data that a byte cannot hold: the token
--- text, the column, and the line-start flag.
+-- A 'TokTable' keeps each token in unboxed arrays: a tag byte, the start and
+-- end byte offsets, and the byte offset of the start of its line. There is no
+-- record and no 'Text' for each token. The parser gets the text of a token as
+-- a slice of the source only when it needs it.
+--
+-- The tag bytes are also a 'ByteString', which flatparse reads. The byte
+-- offset of a tag in that 'ByteString' is the token index.
 module Aihc.Parser.FlatLayout.Tokens
   ( Tag (..),
-    TokTable,
-    tokTableCount,
-    encodeTokens,
-    tokenAt,
+    TokTable (..),
     tokenText,
     tokenLine,
     tokenCol,
     tokenAtLineStart,
+    offsetLineCol,
   )
 where
 
-import Aihc.Parser.Syntax (sourceSpanStartCol, sourceSpanStartLine)
-import Aihc.Parser.Token (LexToken (..), LexTokenKind (..), TokenOrigin (..))
-import Data.Array (Array, listArray, (!))
+import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed (UArray)
-import Data.Array.Unboxed qualified as U
+import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Unsafe qualified as BSU
 import Data.Text (Text)
+import Data.Text.Unsafe qualified as TU
 
 -- | The kind of a token, as the grammar of the prototype sees it.
 data Tag
@@ -68,111 +67,68 @@ data Tag
   | TagEOF
   deriving (Eq, Show, Enum, Bounded)
 
--- | The data of each token, by token index.
+-- | The tokens of one source. The arrays can be longer than
+-- 'tokTableCount'; the entries after it have no meaning.
 data TokTable = TokTable
   { tokTableCount :: !Int,
-    tokTableTokens :: !(Array Int LexToken),
-    tokTableLines :: !(UArray Int Int),
-    tokTableCols :: !(UArray Int Int),
-    tokTableLineStart :: !(UArray Int Bool)
+    -- | The source text. Token texts are slices of it.
+    tokTableSource :: !Text,
+    -- | The UTF-8 bytes of the source, the same bytes as 'tokTableSource'.
+    tokTableSourceBytes :: !ByteString,
+    tokTableStarts :: !(UArray Int Int),
+    tokTableEnds :: !(UArray Int Int),
+    -- | The byte offset of the start of the line of each token.
+    tokTableLineStarts :: !(UArray Int Int)
   }
 
--- | Encode the tokens of the lexer. The function removes the virtual layout
--- tokens of the lexer, the comments, and the pragmas, because the parser
--- makes all layout decisions itself. The last token is always 'TkEOF'.
-encodeTokens :: [LexToken] -> (ByteString, TokTable)
-encodeTokens lexed = (bytes, table)
-  where
-    kept = filter keep lexed
-    toks = case reverse kept of
-      lastTok : _ | lexTokenKind lastTok == TkEOF -> kept
-      _ -> kept <> [eofAfter kept]
-    count = length toks
-    bytes = BS.pack (map (fromIntegral . fromEnum . tagOf . lexTokenKind) toks)
-    bounds = (0, count - 1)
-    table =
-      TokTable
-        { tokTableCount = count,
-          tokTableTokens = listArray bounds toks,
-          tokTableLines = U.listArray bounds (map (sourceSpanStartLine . lexTokenSpan) toks),
-          tokTableCols = U.listArray bounds (map (sourceSpanStartCol . lexTokenSpan) toks),
-          tokTableLineStart = U.listArray bounds (map lexTokenAtLineStart toks)
-        }
-
-keep :: LexToken -> Bool
-keep tok =
-  lexTokenOrigin tok == FromSource
-    && case lexTokenKind tok of
-      TkLineComment -> False
-      TkBlockComment -> False
-      TkPragma _ -> False
-      _ -> True
-
--- | An end-of-input token for a token list that has none. The lexer always
--- adds one, thus this is only a fallback.
-eofAfter :: [LexToken] -> LexToken
-eofAfter toks =
-  case reverse toks of
-    lastTok : _ -> lastTok {lexTokenKind = TkEOF, lexTokenText = "", lexTokenAtLineStart = True}
-    [] -> error "encodeTokens: no tokens and no end-of-input token"
-
-tagOf :: LexTokenKind -> Tag
-tagOf kind =
-  case kind of
-    TkVarId _ -> TagVarId
-    TkQVarId _ _ -> TagVarId
-    TkConId _ -> TagConId
-    TkQConId _ _ -> TagConId
-    TkVarSym _ -> TagVarSym
-    TkQVarSym _ _ -> TagVarSym
-    TkMinusOperator -> TagVarSym
-    TkPrefixMinus -> TagVarSym
-    TkConSym _ -> TagConSym
-    TkQConSym _ _ -> TagConSym
-    TkReservedColon -> TagConSym
-    TkInteger _ _ -> TagLiteral
-    TkFloat _ _ -> TagLiteral
-    TkChar _ -> TagLiteral
-    TkString _ -> TagLiteral
-    TkSpecialLParen -> TagLParen
-    TkSpecialRParen -> TagRParen
-    TkSpecialLBracket -> TagLBracket
-    TkSpecialRBracket -> TagRBracket
-    TkSpecialComma -> TagComma
-    TkSpecialSemicolon -> TagSemicolon
-    TkSpecialLBrace -> TagLBrace
-    TkSpecialRBrace -> TagRBrace
-    TkSpecialBacktick -> TagBacktick
-    TkKeywordUnderscore -> TagUnderscore
-    TkReservedEquals -> TagEquals
-    TkReservedPipe -> TagPipe
-    TkReservedLeftArrow -> TagLeftArrow
-    TkReservedRightArrow -> TagRightArrow
-    TkReservedBackslash -> TagBackslash
-    TkKeywordLet -> TagLet
-    TkKeywordIn -> TagIn
-    TkKeywordWhere -> TagWhere
-    TkKeywordCase -> TagCase
-    TkKeywordOf -> TagOf
-    TkKeywordDo -> TagDo
-    TkKeywordIf -> TagIf
-    TkKeywordThen -> TagThen
-    TkKeywordElse -> TagElse
-    TkKeywordModule -> TagModule
-    TkEOF -> TagEOF
-    _ -> TagUnsupported
-
-tokenAt :: TokTable -> Int -> LexToken
-tokenAt table i = tokTableTokens table ! i
-
+-- | The source text of token @i@. The result shares the source; it is not a
+-- copy.
 tokenText :: TokTable -> Int -> Text
-tokenText table i = lexTokenText (tokenAt table i)
+tokenText table i =
+  TU.takeWord8 (end - start) (TU.dropWord8 start (tokTableSource table))
+  where
+    start = unsafeAt (tokTableStarts table) i
+    end = unsafeAt (tokTableEnds table) i
 
-tokenLine :: TokTable -> Int -> Int
-tokenLine table i = tokTableLines table U.! i
-
-tokenCol :: TokTable -> Int -> Int
-tokenCol table i = tokTableCols table U.! i
-
+-- | Token @i@ is the first token on its line.
 tokenAtLineStart :: TokTable -> Int -> Bool
-tokenAtLineStart table i = tokTableLineStart table U.! i
+tokenAtLineStart table i =
+  i == 0 || unsafeAt (tokTableEnds table) (i - 1) <= unsafeAt (tokTableLineStarts table) i
+
+-- | The column of token @i@, from 1. A tab moves to the next multiple of 8
+-- plus 1, and a UTF-8 character counts as one column. The function scans the
+-- line from its start, so the parser calls it only when necessary.
+tokenCol :: TokTable -> Int -> Int
+tokenCol table i =
+  columnBetween
+    (tokTableSourceBytes table)
+    (unsafeAt (tokTableLineStarts table) i)
+    (unsafeAt (tokTableStarts table) i)
+
+-- | The line of token @i@, from 1. This scans the source; use it for error
+-- messages only.
+tokenLine :: TokTable -> Int -> Int
+tokenLine table i = fst (offsetLineCol (tokTableSourceBytes table) (unsafeAt (tokTableStarts table) i))
+
+-- | The line and column of a byte offset. This scans the source; use it for
+-- error messages only.
+offsetLineCol :: ByteString -> Int -> (Int, Int)
+offsetLineCol bytes off = (line, columnBetween bytes lineStart off)
+  where
+    before = BS.take off bytes
+    line = 1 + BS.count 10 before
+    lineStart = maybe 0 (+ 1) (BS.elemIndexEnd 10 before)
+
+columnBetween :: ByteString -> Int -> Int -> Int
+columnBetween bytes from to = go from 1
+  where
+    go !k !col
+      | k >= to = col
+      | otherwise =
+          let w = BSU.unsafeIndex bytes k
+           in if w == 9
+                then go (k + 1) (col + 8 - ((col - 1) `mod` 8))
+                else
+                  if w .&. 0xC0 == 0x80
+                    then go (k + 1) col
+                    else go (k + 1) (col + 1)

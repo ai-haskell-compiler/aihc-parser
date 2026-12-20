@@ -28,10 +28,14 @@ flatparse does not support this:
 
 ## The design
 
-The lexer of `aihc-parser` makes the tokens. `encodeTokens` removes the
-virtual layout tokens and the comments, and writes one byte per token. The
-byte offset of a token is its index in a table that holds the text, the
-column, and the line-start flag of each token.
+A flatparse lexer (`Aihc.Parser.FlatLayout.Lexer`) reads the UTF-8 bytes of
+the source once. For each token it writes a tag byte and three byte offsets
+(start, end, and start of the line) into growable unboxed arrays. It makes no
+record and no `Text` for a token. The tag bytes become the `ByteString` that
+the parser reads, so the byte offset of a tag is the token index. The parser
+gets the text of a token as a slice of the source, without a copy, only when
+the syntax tree needs it. It computes the column of a token from the offsets
+only for a token that starts a line or opens a block.
 
 The parser in `Aihc.Parser.FlatLayout` does the layout rule:
 
@@ -105,6 +109,10 @@ cabal test aihc-parser-flatparse-layout
 
 ## Limits
 
+- The lexer knows only a part of Haskell 2010: ASCII identifiers, qualified
+  names, operators, decimal numbers, characters, strings without gaps, line
+  comments, and nested block comments. Pragmas are comments. It has no
+  extensions.
 - The grammar is small: function bindings, guards, `where`, `let`, `case`,
   `do`, `if`, lambdas, tuples, lists, and infix operators without fixity.
 - There are no type signatures, data declarations, imports, or extensions.

@@ -48,9 +48,9 @@ module Aihc.Parser.FlatLayout
   )
 where
 
+import Aihc.Parser.FlatLayout.Lexer (lexSource)
 import Aihc.Parser.FlatLayout.Syntax
 import Aihc.Parser.FlatLayout.Tokens
-import Aihc.Parser.Token (lexModuleTokensWithExtensions)
 import Control.Applicative (many, some)
 import Control.Monad (unless)
 import Data.Bits (shiftL)
@@ -82,14 +82,12 @@ type P = FP.Parser Env ParseError
 
 -- | Parse a module of the prototype grammar.
 parseLayoutModule :: Text -> Either Text Module
-parseLayoutModule src =
-  case FP.runParser moduleP env 0 bytes of
+parseLayoutModule src = do
+  (bytes, table) <- lexSource src
+  case FP.runParser moduleP (Env {envTable = table, envCtx = CtxExplicit}) 0 bytes of
     FP.OK m _ _ -> Right m
     FP.Err e -> Left (formatParseError table e)
     FP.Fail -> Left "parse failed"
-  where
-    (bytes, table) = encodeTokens (lexModuleTokensWithExtensions [] src)
-    env = Env {envTable = table, envCtx = CtxExplicit}
 
 formatParseError :: TokTable -> ParseError -> Text
 formatParseError table (ParseError i expecting) =
