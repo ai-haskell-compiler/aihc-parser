@@ -72,7 +72,7 @@ runEntry :: P a -> ParserConfig -> Text -> FlatResult (ParseResult a)
 runEntry parser cfg input =
   case filter (not . isComment . lexTokenKind) rawTokens of
     tokens
-      | ((_, tok) : _) <- filter (not . uncurry supportedToken) (zip (Nothing : map (Just . lexTokenKind) tokens) tokens) ->
+      | (tok : _) <- unsupportedTokens tokens ->
           FlatUnsupported ("the token " <> T.pack (show (lexTokenKind tok)) <> " is not supported")
       | otherwise ->
           FlatParsed $
@@ -91,16 +91,45 @@ isComment kind =
     TkBlockComment -> True
     _ -> False
 
+-- | The tokens that the ported grammar does not support.
+unsupportedTokens :: [LexToken] -> [LexToken]
+unsupportedTokens = go Nothing []
+  where
+    -- The arguments are the kind of the previous token and the stack of
+    -- open brackets.
+    go prev brackets tokens =
+      case tokens of
+        [] -> []
+        tok : rest ->
+          let kind = lexTokenKind tok
+              brackets' =
+                case kind of
+                  TkSpecialLParen -> kind : brackets
+                  TkSpecialLBracket -> kind : brackets
+                  TkSpecialLBrace -> kind : brackets
+                  TkSpecialRParen -> drop 1 brackets
+                  TkSpecialRBracket -> drop 1 brackets
+                  TkSpecialRBrace -> drop 1 brackets
+                  _ -> brackets
+              next = go (Just kind) brackets' rest
+           in if supportedToken prev brackets tok then next else tok : next
+
 -- | The token kinds that the ported grammar supports. A token kind is here
 -- only when each megaparsec branch that the token can start is ported. The
--- first argument is the kind of the token before.
-supportedToken :: Maybe LexTokenKind -> LexToken -> Bool
-supportedToken prev tok =
+-- arguments are the kind of the token before and the stack of open
+-- brackets.
+supportedToken :: Maybe LexTokenKind -> [LexTokenKind] -> LexToken -> Bool
+supportedToken prev brackets tok =
   case lexTokenKind tok of
     TkKeywordDo -> True
+    TkKeywordCase -> True
+    TkKeywordOf -> True
+    TkReservedRightArrow -> True
+    -- Multi-way if and list comprehensions are not ported.
+    TkReservedPipe -> prev /= Just TkKeywordIf && take 1 brackets /= [TkSpecialLBracket]
     TkSpecialSemicolon -> True
     -- Record braces are not ported.
-    TkSpecialLBrace -> prev == Just TkKeywordDo
+    TkSpecialLBrace -> prev == Just TkKeywordDo || prev == Just TkKeywordOf
     TkSpecialRBrace -> True
     TkKeywordUnderscore -> True
     TkReservedAt -> True

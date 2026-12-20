@@ -18,7 +18,7 @@ module Aihc.Parser.Internal.Flat.Expr
 where
 
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Pattern (checkPattern, patternParser)
+import Aihc.Parser.Internal.Flat.Pattern (caseAltPatternParser, checkPattern, patternParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe)
@@ -30,11 +30,17 @@ import Data.Text (Text)
 exprParser :: P Expr
 exprParser = exprInfixChainParser lexpParser
 
+-- | 'Aihc.Parser.Internal.Expr.maybeViewPattern'.
+maybeViewPattern :: Expr -> P Expr
+maybeViewPattern lhs = do
+  hasArrow <- optionalTok TkReservedRightArrow
+  if hasArrow
+    then EViewPat lhs <$> texprParser
+    else pure lhs
+
 -- | 'Aihc.Parser.Internal.Expr.texprParser'.
---
--- Missing: the view-pattern arrow @->@.
 texprParser :: P Expr
-texprParser = exprParser
+texprParser = exprParser >>= maybeViewPattern
 
 -- | 'Aihc.Parser.Internal.Expr.exprInfixChainParser'.
 exprInfixChainParser :: P Expr -> P Expr
@@ -76,13 +82,14 @@ infixOperatorParser =
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParser'.
 --
--- Missing: SCC pragmas, and the block forms other than @if@ and @do@.
+-- Missing: SCC pragmas, @let@, lambdas, @mdo@ and @proc@.
 lexpParser :: P Expr
 lexpParser = do
   tok <- peekToken
   case lexTokenKind tok of
     TkKeywordIf -> ifExprParser
     TkKeywordDo -> doExprParser
+    TkKeywordCase -> caseExprParser
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
@@ -101,6 +108,7 @@ lexpBlockParserForToken kind =
   case kind of
     TkKeywordIf -> Just ifExprParser
     TkKeywordDo -> Just doExprParser
+    TkKeywordCase -> Just caseExprParser
     _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.ifExprParser'.
@@ -125,6 +133,76 @@ classicIfExprParser = withSpanAnn ESourceSpan $ do
     expectedTok TkKeywordElse
     pure (cond, yes)
   EIf cond yes <$> exprParser
+
+-- | 'Aihc.Parser.Internal.Expr.caseExprParser'.
+caseExprParser :: P Expr
+caseExprParser = withSpanAnn ESourceSpan $ do
+  expectedTok TkKeywordCase
+  scrutinee <- exprParser
+  expectedTok TkKeywordOf
+  ECase scrutinee <$> bracedSemiSep BlockCaseAlts caseAltParser
+
+-- | 'Aihc.Parser.Internal.Expr.caseAltParser'.
+caseAltParser :: P (CaseAlt Expr)
+caseAltParser = withSpan $ do
+  pat <- caseAltPatternParser
+  rhs <- rhsParser
+  pure $ \span' ->
+    CaseAlt
+      { caseAltSourceSpan = span',
+        caseAltPattern = pat,
+        caseAltRhs = rhs
+      }
+
+-- | 'Aihc.Parser.Internal.Expr.rhsParser': the right-hand side of a case
+-- alternative.
+--
+-- Missing: @where@ clauses, and @let@ guards.
+rhsParser :: P (Rhs Expr)
+rhsParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkReservedPipe -> guardedRhssParser
+    TkReservedRightArrow -> unguardedRhsParser
+    _ -> failHere
+
+unguardedRhsParser :: P (Rhs Expr)
+unguardedRhsParser = withSpan $ do
+  expectedTok TkReservedRightArrow
+  body <- exprParser
+  pure (\span' -> UnguardedRhs span' body Nothing)
+
+guardedRhssParser :: P (Rhs Expr)
+guardedRhssParser = withSpan $ do
+  grhss <- some guardedRhsParser
+  pure (\span' -> GuardedRhss span' grhss Nothing)
+
+-- | 'Aihc.Parser.Internal.Expr.guardedRhsParserWithBodyParser'.
+--
+-- The megaparsec parser separates the guards with 'layoutSepBy1'. Its
+-- fallback closes an implicit layout block and tries the comma again. That
+-- second try always fails, because the virtual @}@ comes before the comma.
+-- Thus a plain list of guards gives the same result.
+guardedRhsParser :: P (GuardedRhs Expr)
+guardedRhsParser = withSpan $ do
+  expectedTok TkReservedPipe
+  first <- guardQualifierParser
+  rest <- many (expectedTok TkSpecialComma *> guardQualifierParser)
+  expectedTok TkReservedRightArrow
+  body <- exprParser
+  pure $ \span' ->
+    GuardedRhs
+      { guardedRhsSourceSpan = span',
+        guardedRhsGuards = first : rest,
+        guardedRhsBody = body
+      }
+
+-- | 'Aihc.Parser.Internal.Expr.guardBindOrExprParser' for a case
+-- alternative.
+guardQualifierParser :: P GuardQualifier
+guardQualifierParser =
+  withSpanAnn GuardSourceSpan $
+    exprOrPatternBindParser exprParser exprParser GuardPat GuardExpr
 
 -- | 'Aihc.Parser.Internal.Expr.doExprParser'.
 doExprParser :: P Expr
@@ -226,6 +304,7 @@ startsAtomOnlyForm kind =
   case kind of
     TkKeywordIf -> True
     TkKeywordDo -> True
+    TkKeywordCase -> True
     _ -> False
 
 -- | 'Aihc.Parser.Internal.Expr.atomExprParser'.
@@ -235,6 +314,7 @@ atomExprParser = do
   case lexTokenKind tok of
     TkKeywordIf -> blockAtom ifExprParser
     TkKeywordDo -> blockAtom doExprParser
+    TkKeywordCase -> blockAtom caseExprParser
     _ -> simpleAtomExprParser
   where
     blockAtom parser = do
@@ -327,7 +407,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       negOperand <- negateOperandParser
       let negBase = ENegate negOperand
       rest <- many (try ((,) <$> infixOperatorParser <*> lexpParser))
-      let finalExpr = foldInfixL buildInfix negBase rest
+      finalExpr <- maybeViewPattern (foldInfixL buildInfix negBase rest)
       expectedTok TkSpecialRParen
       pure $
         case lexTokenKind minusTok of
@@ -349,7 +429,9 @@ parenExprParser = withSpanAnn ESourceSpan $ do
             Just base -> do
               mOp <- optional infixOperatorParser
               case mOp of
-                Nothing -> finishBoxed (Just base)
+                Nothing -> do
+                  finalExpr <- maybeViewPattern base
+                  finishBoxed (Just finalExpr)
                 Just op -> do
                   closedAfterOperator <- optionalTok TkSpecialRParen
                   if closedAfterOperator
@@ -363,7 +445,9 @@ parenExprParser = withSpanAnn ESourceSpan $ do
                         Just trailOp -> do
                           expectedTok TkSpecialRParen
                           pure (EParen (ESectionL fullInfix trailOp))
-                        Nothing -> finishBoxed (Just fullInfix)
+                        Nothing -> do
+                          finalExpr <- maybeViewPattern fullInfix
+                          finishBoxed (Just finalExpr)
 
     parseSectionR = do
       op <- reservedAtSectionOperatorParser <|> infixOperatorParser

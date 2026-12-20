@@ -14,6 +14,7 @@
 -- tells where a branch is missing.
 module Aihc.Parser.Internal.Flat.Pattern
   ( patternParser,
+    caseAltPatternParser,
     checkPattern,
   )
 where
@@ -36,6 +37,10 @@ checkPattern expr = do
 -- Missing: the @::@ type signature suffix.
 patternParser :: P Pattern
 patternParser = nPlusKOrPatParser
+
+-- | 'Aihc.Parser.Internal.Pattern.caseAltPatternParser'.
+caseAltPatternParser :: P Pattern
+caseAltPatternParser = nPlusKOrPatParser
 
 -- | 'Aihc.Parser.Internal.Pattern.nPlusKOrPatParser'.
 nPlusKOrPatParser :: P Pattern
