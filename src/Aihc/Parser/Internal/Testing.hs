@@ -15,8 +15,20 @@ module Aihc.Parser.Internal.Testing
     parseModuleHeaderFromTokens,
     parsePatternFromTokens,
     parseTypeFromTokens,
+    scanRawTokens,
   )
 where
 
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
+import Aihc.Parser.Syntax (Extension)
+import Data.Text (Text)
+
+-- | The tokens of the lexer before the layout algorithm runs. The list has
+-- the comments and the pragmas, and it ends with 'TkEOF'. The source name
+-- goes into the spans of the tokens.
+scanRawTokens :: FilePath -> [Extension] -> Text -> [LexToken]
+scanRawTokens sourceName exts input =
+  scanAllTokens lexerEnv lexerState
+  where
+    (lexerEnv, lexerState) = mkInitialLexerState sourceName exts input

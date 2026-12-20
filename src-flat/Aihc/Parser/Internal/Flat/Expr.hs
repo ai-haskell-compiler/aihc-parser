@@ -17,16 +17,11 @@ module Aihc.Parser.Internal.Flat.Expr
   )
 where
 
-import Aihc.Parser.Internal.Common
-  ( foldInfixL,
-    identifierName,
-    mkNameAt,
-    startsInfixOperator,
-  )
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
 
 -- | 'Aihc.Parser.Internal.Expr.exprParser'.
 --
@@ -379,3 +374,36 @@ parseListTail first = arithFromToTailParser <|> commaTailParser <|> singletonTai
     singletonTailParser = do
       expectedTok TkSpecialRBracket
       pure (EList [first])
+
+-------------------------------------------------------------------------------
+-- Copies of pure helpers from "Aihc.Parser.Internal.Common". This library can
+-- import only the exposed modules of the main library.
+
+identifierName :: LexToken -> Maybe Name
+identifierName tok =
+  case lexTokenKind tok of
+    TkVarId ident -> Just (mkNameAt tok Nothing NameVarId ident)
+    TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
+    TkQVarId modName ident -> Just (mkNameAt tok (Just modName) NameVarId ident)
+    TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
+    _ -> Nothing
+
+mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
+mkNameAt tok qualifier ty txt =
+  Name qualifier ty txt (lexTokenSpan tok)
+
+startsInfixOperator :: LexTokenKind -> Bool
+startsInfixOperator kind =
+  case kind of
+    TkVarSym {} -> True
+    TkConSym {} -> True
+    TkPrefixPercent -> True
+    TkQVarSym {} -> True
+    TkQConSym {} -> True
+    TkMinusOperator -> True
+    TkReservedColon -> True
+    TkSpecialBacktick -> True
+    _ -> False
+
+foldInfixL :: (a -> (op, a) -> a) -> a -> [(op, a)] -> a
+foldInfixL = foldl

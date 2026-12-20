@@ -8,10 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Add a dependency on `flatparse`.
-  The library has a second parser, made with `flatparse`, in the internal module `Aihc.Parser.Internal.Flat`.
+- Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
+  It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
   This parser is not complete, and the public parse functions do not use it.
   The test suite runs it next to the current parser and makes sure that the two parsers agree.
+  The main library does not depend on `flatparse`.
 
 ## [9.0.0.3] - 2026-12-20
 

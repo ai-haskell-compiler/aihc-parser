@@ -56,8 +56,8 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
-import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..))
-import Aihc.Parser.Syntax.Core
+import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Syntax
   ( Extension,
     ExtensionSet,
     SourceSpan,

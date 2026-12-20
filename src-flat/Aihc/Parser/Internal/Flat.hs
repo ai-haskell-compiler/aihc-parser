@@ -27,11 +27,11 @@ module Aihc.Parser.Internal.Flat
   )
 where
 
+import Aihc.Parser (ParseResult (..), ParserConfig (..))
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
-import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), mkInitialLexerState, scanAllTokens)
+import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), scanRawTokens)
 import Aihc.Parser.Syntax
-import Aihc.Parser.Types (ParseResult (..), ParserConfig (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -81,8 +81,7 @@ runEntry parser cfg input =
               Left (Right failSpan) -> ParseErr [(failSpan, "flatparse parser: parse error")]
   where
     exts = applyImpliedExtensions (parserExtensions cfg)
-    (lexerEnv, lexerState) = mkInitialLexerState (parserSourceName cfg) exts input
-    rawTokens = scanAllTokens lexerEnv lexerState
+    rawTokens = scanRawTokens (parserSourceName cfg) exts input
 
 isComment :: LexTokenKind -> Bool
 isComment kind =

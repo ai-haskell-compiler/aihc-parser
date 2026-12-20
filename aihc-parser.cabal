@@ -35,7 +35,6 @@ source-repository head
 library
   exposed-modules:
     Aihc.Parser
-    Aihc.Parser.Internal.Flat
     Aihc.Parser.Internal.Testing
     Aihc.Parser.Internal.Types
     Aihc.Parser.Parens
@@ -51,8 +50,6 @@ library
     Aihc.Parser.Internal.Decl
     Aihc.Parser.Internal.Errors
     Aihc.Parser.Internal.Expr
-    Aihc.Parser.Internal.Flat.Expr
-    Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
     Aihc.Parser.Internal.Module
@@ -74,7 +71,6 @@ library
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     containers >=0.5 && <0.9,
-    flatparse >=0.5.6 && <0.6,
     megaparsec >=9.0 && <10,
     prettyprinter >=1.7 && <1.8,
     text >=2.1.2 && <2.2,
@@ -92,6 +88,27 @@ library data
   build-depends:
     aihc-parser,
     base >=4.19 && <5,
+
+  ghc-options: -Wall
+  default-language: GHC2021
+
+-- The flatparse parser. It is a second parser that is not complete. The
+-- test suite runs it next to the main parser. It is a sublibrary, thus the
+-- main library does not depend on flatparse.
+library flat
+  visibility: public
+  exposed-modules: Aihc.Parser.Internal.Flat
+  other-modules:
+    Aihc.Parser.Internal.Flat.Expr
+    Aihc.Parser.Internal.Flat.Monad
+
+  hs-source-dirs: src-flat
+  build-depends:
+    aihc-parser,
+    base >=4.19 && <5,
+    bytestring >=0.10.8 && <0.13,
+    flatparse >=0.5.6 && <0.6,
+    text >=2.1.2 && <2.2,
 
   ghc-options: -Wall
   default-language: GHC2021
@@ -126,6 +143,7 @@ test-suite spec
     test
     common
     src
+    src-flat
     src-instances/data
     src-instances/generic
     src-instances/nfdata
