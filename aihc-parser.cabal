@@ -1,6 +1,6 @@
 cabal-version: 3.8
 name: aihc-parser
-version: 9.0.0.2
+version: 9.0.0.3
 build-type: Simple
 license: Unlicense
 license-file: LICENSE
