@@ -71,7 +71,7 @@ runEntry :: P a -> ParserConfig -> Text -> FlatResult (ParseResult a)
 runEntry parser cfg input =
   case filter (not . isComment . lexTokenKind) rawTokens of
     tokens
-      | (tok : _) <- filter (not . supportedToken . lexTokenKind) tokens ->
+      | ((_, tok) : _) <- filter (not . uncurry supportedToken) (zip (Nothing : map (Just . lexTokenKind) tokens) tokens) ->
           FlatUnsupported ("the token " <> T.pack (show (lexTokenKind tok)) <> " is not supported")
       | otherwise ->
           FlatParsed $
@@ -91,10 +91,16 @@ isComment kind =
     _ -> False
 
 -- | The token kinds that the ported grammar supports. A token kind is here
--- only when each megaparsec branch that the token can start is ported.
-supportedToken :: LexTokenKind -> Bool
-supportedToken kind =
-  case kind of
+-- only when each megaparsec branch that the token can start is ported. The
+-- first argument is the kind of the token before.
+supportedToken :: Maybe LexTokenKind -> LexToken -> Bool
+supportedToken prev tok =
+  case lexTokenKind tok of
+    TkKeywordDo -> True
+    TkSpecialSemicolon -> True
+    -- Record braces are not ported.
+    TkSpecialLBrace -> prev == Just TkKeywordDo
+    TkSpecialRBrace -> True
     TkVarId {} -> True
     TkConId {} -> True
     TkQVarId {} -> True

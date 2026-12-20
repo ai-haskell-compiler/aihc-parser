@@ -24,9 +24,32 @@
 --
 -- flatparse runs an error handler at the start position of the parser that
 -- failed, thus '<|>' backtracks correctly.
+--
+-- = Layout
+--
+-- The lexer gives the tokens without the virtual tokens of the layout
+-- algorithm. The parser does the layout rule itself, with the same result
+-- as "Aihc.Parser.Lex.Layout":
+--
+-- * The environment holds the stack of layout contexts. A block parser
+--   pushes a context with 'FP.local'. Thus the context ends when the block
+--   parser returns.
+--
+-- * In an implicit layout context, the token primitives do not see a token
+--   that comes after a virtual @;@ or @}@ of the layout algorithm. For the
+--   parser, the input ends before such a token. Thus each parser stops where
+--   the megaparsec parser finds a virtual token.
+--
+-- * A block parser ends when its items stop. This is the parse-error rule:
+--   an implicit block ends at the first token that it cannot accept.
+--
+-- * 'layoutSemicolon' takes a virtual @;@. It writes the index of the token
+--   after the @;@ to the state. Then the token primitives see the token.
 module Aihc.Parser.Internal.Flat.Monad
   ( P,
     Env (..),
+    LayoutCtx (..),
+    BlockKind (..),
     FlatError (..),
     runP,
     tokIndex,
@@ -53,12 +76,21 @@ module Aihc.Parser.Internal.Flat.Monad
     withSpan,
     spanFrom,
     isExtensionEnabled,
+    peekRawTokenKindAt,
+    prevTokenKind,
+    layoutSemicolon,
+    skipSemicolons,
+    semiSep,
+    bracedSemiSep,
+    bracedSemiSep1,
+    delimited,
+    withClassicIf,
   )
 where
 
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
-  ( Extension,
+  ( Extension (NondecreasingIndentation),
     ExtensionSet,
     SourceSpan,
     memberExtension,
@@ -70,8 +102,9 @@ import Aihc.Parser.Syntax
     sourceSpanStartLine,
     sourceSpanStartOffset,
   )
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.ByteString qualified as BS
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import FlatParse.Stateful qualified as FP
 import GHC.Arr (Array, listArray, unsafeAt)
@@ -80,8 +113,32 @@ import GHC.Arr (Array, listArray, unsafeAt)
 data Env = Env
   { envTokens :: !(Array Int LexToken),
     envCount :: !Int,
-    envExtensions :: !ExtensionSet
+    envExtensions :: !ExtensionSet,
+    -- | The layout contexts. The innermost context is first.
+    envLayout :: ![LayoutCtx]
   }
+
+-- | A layout context.
+data LayoutCtx
+  = -- | An implicit layout block. The fields are the indentation of the
+    -- block, whether a line at the indentation starts with a virtual @;@,
+    -- and the count of open classic @if@ expressions if @then@ and @else@
+    -- at the indentation close the block.
+    CtxImplicit !Int !Bool !(Maybe Int)
+  | -- | Explicit braces, parentheses or brackets. The layout algorithm
+    -- inserts no virtual token in this context.
+    CtxOpaque
+
+-- | The keyword that opens a block. It gives the layout rules of the block.
+data BlockKind
+  = -- | @do@, @mdo@ and @rec@.
+    BlockOrdinary
+  | -- | @do@ directly after @then@ or @else@.
+    BlockThenElseDo
+  | -- | @let@ and @where@.
+    BlockStrict
+  | -- | @of@ and @\\case@.
+    BlockCaseAlts
 
 -- | A failure of the parser.
 data FlatError
@@ -98,7 +155,7 @@ type P = FP.Parser Env FlatError
 -- A failure gives the span of the token where the parser failed.
 runP :: P a -> ExtensionSet -> [LexToken] -> Either (Either Text SourceSpan) a
 runP parser extensions tokens =
-  case FP.runParser parser env 0 (BS.replicate count 0) of
+  case FP.runParser parser env noGrant (BS.replicate count 0) of
     FP.OK value _ _ -> Right value
     FP.Err (FlatUnsupported reason) -> Left (Left reason)
     FP.Err (FlatFailure i) -> Left (Right (consumedSpan env i i))
@@ -109,8 +166,13 @@ runP parser extensions tokens =
       Env
         { envTokens = listArray (0, count - 1) tokens,
           envCount = count,
-          envExtensions = extensions
+          envExtensions = extensions,
+          envLayout = []
         }
+
+-- | The state when no token comes after a virtual @;@.
+noGrant :: Int
+noGrant = -1
 
 -- | The index of the next token.
 tokIndex :: P Int
@@ -177,36 +239,95 @@ some :: P a -> P [a]
 some p = (:) <$> p <*> many p
 {-# INLINE some #-}
 
--- | Run a parser and go back to the start position. A failure goes
--- through, as in megaparsec.
+-- | Run a parser and go back to the start position and state. A failure
+-- goes through, as in megaparsec.
 lookAhead :: P a -> P a
-lookAhead = FP.lookahead
+lookAhead p = do
+  grant <- FP.get
+  out <- FP.lookahead p
+  FP.put grant
+  pure out
 {-# INLINE lookAhead #-}
 
 guardP :: Bool -> P ()
 guardP ok = unless ok failHere
 {-# INLINE guardP #-}
 
--- | The next token. Fail at the end of the input.
-peekToken :: P LexToken
-peekToken = do
+-- | The next token if the parser can see it. See the section on layout.
+visibleToken :: P (Maybe LexToken)
+visibleToken = do
   i <- tokIndex
   env <- FP.ask
   if i < envCount env
-    then pure (tokenAt env i)
-    else failHere
+    then do
+      let tok = tokenAt env i
+      case envLayout env of
+        CtxImplicit indent semis depth : _ -> do
+          grant <- FP.get
+          pure $
+            if closedByToken indent depth tok || startsLayoutItem indent semis tok && i /= grant
+              then Nothing
+              else Just tok
+        _ -> pure (Just tok)
+    else pure Nothing
+{-# INLINE visibleToken #-}
+
+-- | 'True' if the layout algorithm closes the implicit context before the
+-- token. The arguments are the fields of 'CtxImplicit'.
+closedByToken :: Int -> Maybe Int -> LexToken -> Bool
+closedByToken indent depth tok =
+  case lexTokenKind tok of
+    TkSpecialRParen -> True
+    TkSpecialUnboxedRParen -> True
+    TkSpecialRBracket -> True
+    TkTHExpQuoteClose -> True
+    TkTHTypedQuoteClose -> True
+    TkSpecialRBrace -> True
+    TkEOF -> True
+    TkKeywordWhere -> col <= indent
+    TkKeywordIn -> col <= indent
+    TkKeywordThen -> thenElse
+    TkKeywordElse -> thenElse
+    _ -> lexTokenAtLineStart tok && col < indent
+  where
+    col = sourceSpanStartCol (lexTokenSpan tok)
+    thenElse =
+      col < indent || col == indent && depth == Just 0
+
+-- | 'True' if the layout algorithm puts a virtual @;@ before the token.
+-- Use it only for a token that does not close the context.
+startsLayoutItem :: Int -> Bool -> LexToken -> Bool
+startsLayoutItem indent semis tok =
+  semis
+    && lexTokenAtLineStart tok
+    && sourceSpanStartCol (lexTokenSpan tok) == indent
+{-# INLINE startsLayoutItem #-}
+
+-- | The next token. Fail at the end of the input.
+peekToken :: P LexToken
+peekToken = visibleToken >>= maybe failHere pure
 {-# INLINE peekToken #-}
 
 -- | The kind of the next token, or 'Nothing' at the end of the input.
 peekTokenKind :: P (Maybe LexTokenKind)
-peekTokenKind = do
+peekTokenKind = fmap lexTokenKind <$> visibleToken
+{-# INLINE peekTokenKind #-}
+
+-- | The kind of the token at an offset from the next token. This ignores
+-- the layout rule. Use it only for a token in a context without layout.
+peekRawTokenKindAt :: Int -> P (Maybe LexTokenKind)
+peekRawTokenKindAt offset = do
   i <- tokIndex
   env <- FP.ask
+  let j = i + offset
   pure $
-    if i < envCount env
-      then Just (lexTokenKind (tokenAt env i))
+    if j >= 0 && j < envCount env
+      then Just (lexTokenKind (tokenAt env j))
       else Nothing
-{-# INLINE peekTokenKind #-}
+
+-- | The kind of the token before the next token.
+prevTokenKind :: P (Maybe LexTokenKind)
+prevTokenKind = peekRawTokenKindAt (-1)
 
 nextTokenIs :: LexTokenKind -> P Bool
 nextTokenIs expected = (== Just expected) <$> peekTokenKind
@@ -219,13 +340,10 @@ anySingle = tokenSatisfy Just
 -- | Take the next token if the function accepts it.
 tokenSatisfy :: (LexToken -> Maybe a) -> P a
 tokenSatisfy f = do
-  i <- tokIndex
-  env <- FP.ask
-  if i < envCount env
-    then case f (tokenAt env i) of
-      Just value -> value <$ FP.skip 1
-      Nothing -> failHere
-    else failHere
+  mTok <- visibleToken
+  case mTok >>= f of
+    Just value -> value <$ FP.skip 1
+    Nothing -> failHere
 {-# INLINE tokenSatisfy #-}
 
 expectedTok :: LexTokenKind -> P ()
@@ -301,3 +419,132 @@ consumedSpan env start end
 isExtensionEnabled :: Extension -> P Bool
 isExtensionEnabled ext = memberExtension ext . envExtensions <$> FP.ask
 {-# INLINE isExtensionEnabled #-}
+
+-------------------------------------------------------------------------------
+-- Layout
+
+-- | Take a @;@: a virtual @;@ of the layout algorithm or a @;@ token. Tell
+-- if there was one.
+layoutSemicolon :: P Bool
+layoutSemicolon = do
+  i <- tokIndex
+  env <- FP.ask
+  grant <- FP.get
+  let virtualSemi =
+        case envLayout env of
+          CtxImplicit indent semis depth : _
+            | i < envCount env,
+              i /= grant ->
+                let tok = tokenAt env i
+                 in not (closedByToken indent depth tok) && startsLayoutItem indent semis tok
+          _ -> False
+  if virtualSemi
+    then True <$ FP.put i
+    else optionalTok TkSpecialSemicolon
+
+-- | 'Aihc.Parser.Internal.Common.skipSemicolons'.
+skipSemicolons :: P ()
+skipSemicolons = do
+  found <- layoutSemicolon
+  when found skipSemicolons
+
+-- | 'Aihc.Parser.Internal.Common.layoutSemiSep': items with semicolons
+-- between them. An item can be empty.
+semiSep :: P a -> P [a]
+semiSep item = do
+  first <- optional item
+  go (maybeToList first)
+  where
+    go acc = do
+      found <- layoutSemicolon
+      if found
+        then do
+          next <- optional item
+          go (maybe acc (: acc) next)
+        else pure (reverse acc)
+
+-- | 'Aihc.Parser.Internal.Common.bracedSemiSep' after a block keyword:
+-- a block in explicit braces or an implicit layout block.
+bracedSemiSep :: BlockKind -> P a -> P [a]
+bracedSemiSep kind item = do
+  i <- tokIndex
+  env <- FP.ask
+  guardP (i < envCount env)
+  let tok = tokenAt env i
+  case lexTokenKind tok of
+    TkSpecialLBrace -> do
+      -- The layout algorithm can put a virtual token before the brace.
+      expectedTok TkSpecialLBrace
+      FP.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
+    tkKind
+      | flushesPendingLayout tkKind -> pure []
+    TkEOF -> case kind of
+      BlockCaseAlts -> pure []
+      _ -> failHere
+    _ -> do
+      nondecreasing <- isExtensionEnabled NondecreasingIndentation
+      let col = sourceSpanStartCol (lexTokenSpan tok)
+          parentIndent =
+            case envLayout env of
+              CtxImplicit indent _ _ : _ -> indent
+              _ -> 0
+          opensEmpty =
+            case kind of
+              BlockOrdinary | nondecreasing -> col < parentIndent
+              BlockThenElseDo | nondecreasing -> col < parentIndent
+              _ -> col <= parentIndent
+          depth =
+            case kind of
+              BlockThenElseDo -> Just 0
+              _ -> Nothing
+      if opensEmpty
+        then pure []
+        else do
+          -- The first token of the block has no virtual @;@ before it.
+          FP.put i
+          FP.local (pushCtx (CtxImplicit col True depth)) (semiSep item)
+
+-- | 'Aihc.Parser.Internal.Common.bracedSemiSep1'.
+bracedSemiSep1 :: BlockKind -> P a -> P [a]
+bracedSemiSep1 kind item = do
+  items <- bracedSemiSep kind item
+  case items of
+    [] -> failHere
+    _ -> pure items
+
+-- | Tokens before which a pending layout block is empty.
+flushesPendingLayout :: LexTokenKind -> Bool
+flushesPendingLayout kind =
+  case kind of
+    TkSpecialRParen -> True
+    TkSpecialUnboxedRParen -> True
+    TkSpecialRBracket -> True
+    TkTHExpQuoteClose -> True
+    TkTHTypedQuoteClose -> True
+    TkSpecialRBrace -> True
+    TkKeywordWhere -> True
+    TkKeywordIn -> True
+    TkKeywordThen -> True
+    TkKeywordElse -> True
+    _ -> False
+
+pushCtx :: LayoutCtx -> Env -> Env
+pushCtx ctx env = env {envLayout = ctx : envLayout env}
+
+-- | Run a parser in parentheses or brackets, where the layout algorithm
+-- inserts no virtual token. Call it after the opening token.
+delimited :: P a -> P a
+delimited = FP.local (pushCtx CtxOpaque)
+{-# INLINE delimited #-}
+
+-- | Run the part of a classic @if@ from the condition to the @else@ token.
+-- In this part, @then@ and @else@ do not close a block that a @do@ after
+-- @then@ or @else@ opened.
+withClassicIf :: P a -> P a
+withClassicIf = FP.local (\env -> env {envLayout = go (envLayout env)})
+  where
+    go contexts =
+      case contexts of
+        CtxImplicit indent semis (Just n) : rest -> CtxImplicit indent semis (Just (n + 1)) : rest
+        ctx : rest -> ctx : go rest
+        [] -> []

@@ -75,12 +75,13 @@ infixOperatorParser =
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParser'.
 --
--- Missing: SCC pragmas, and the block forms other than @if@.
+-- Missing: SCC pragmas, and the block forms other than @if@ and @do@.
 lexpParser :: P Expr
 lexpParser = do
   tok <- peekToken
   case lexTokenKind tok of
     TkKeywordIf -> ifExprParser
+    TkKeywordDo -> doExprParser
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
@@ -98,6 +99,7 @@ lexpBlockParserForToken :: LexTokenKind -> Maybe (P Expr)
 lexpBlockParserForToken kind =
   case kind of
     TkKeywordIf -> Just ifExprParser
+    TkKeywordDo -> Just doExprParser
     _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.ifExprParser'.
@@ -111,15 +113,73 @@ ifExprParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.classicIfExprParser'. The span starts after
 -- @if@, as in the megaparsec parser.
---
--- Missing: the optional semicolons before @then@ and @else@.
 classicIfExprParser :: P Expr
 classicIfExprParser = withSpanAnn ESourceSpan $ do
-  cond <- exprParser
-  expectedTok TkKeywordThen
-  yes <- exprParser
-  expectedTok TkKeywordElse
+  (cond, yes) <- withClassicIf $ do
+    cond <- exprParser
+    skipSemicolons
+    expectedTok TkKeywordThen
+    yes <- exprParser
+    skipSemicolons
+    expectedTok TkKeywordElse
+    pure (cond, yes)
   EIf cond yes <$> exprParser
+
+-- | 'Aihc.Parser.Internal.Expr.doExprParser'.
+doExprParser :: P Expr
+doExprParser = withSpanAnn ESourceSpan $ do
+  prev <- prevTokenKind
+  expectedTok TkKeywordDo
+  let kind =
+        case prev of
+          Just TkKeywordThen -> BlockThenElseDo
+          Just TkKeywordElse -> BlockThenElseDo
+          _ -> BlockOrdinary
+  stmts <- bracedSemiSep1 kind doStmtParser
+  pure (EDo stmts DoPlain)
+
+-- | 'Aihc.Parser.Internal.Expr.doStmtParser'.
+--
+-- Missing: @let@ and @rec@ statements.
+doStmtParser :: P (DoStmt Expr)
+doStmtParser = doBindOrExprStmtParser
+
+-- | 'Aihc.Parser.Internal.Expr.doBindOrExprStmtParser'.
+--
+-- Missing: binds. The megaparsec parser parses a pattern if the statement is
+-- not an expression. This parser gives up there if a pattern can start at
+-- the token.
+doBindOrExprStmtParser :: P (DoStmt Expr)
+doBindOrExprStmtParser =
+  withSpanAnn DoSourceSpan $
+    try (DoExpr <$> exprParser) <|> patternBind
+  where
+    patternBind = do
+      mKind <- peekTokenKind
+      case mKind of
+        Just kind | startsPattern kind -> unsupported "pattern binds are not ported"
+        _ -> failHere
+
+-- | The supported tokens that can start a pattern.
+startsPattern :: LexTokenKind -> Bool
+startsPattern kind =
+  case kind of
+    TkVarId {} -> True
+    TkConId {} -> True
+    TkQVarId {} -> True
+    TkQConId {} -> True
+    TkInteger {} -> True
+    TkFloat {} -> True
+    TkChar {} -> True
+    TkCharHash {} -> True
+    TkString {} -> True
+    TkStringHash {} -> True
+    TkSpecialLParen -> True
+    TkSpecialLBracket -> True
+    TkVarSym "-" -> True
+    TkMinusOperator -> True
+    TkPrefixMinus -> True
+    _ -> False
 
 -- | 'Aihc.Parser.Internal.Expr.negateExprParser'.
 negateExprParser :: P Expr
@@ -168,6 +228,7 @@ startsAtomOnlyForm :: LexTokenKind -> Bool
 startsAtomOnlyForm kind =
   case kind of
     TkKeywordIf -> True
+    TkKeywordDo -> True
     _ -> False
 
 -- | 'Aihc.Parser.Internal.Expr.atomExprParser'.
@@ -175,12 +236,15 @@ atomExprParser :: P Expr
 atomExprParser = do
   tok <- peekToken
   case lexTokenKind tok of
-    TkKeywordIf -> do
+    TkKeywordIf -> blockAtom ifExprParser
+    TkKeywordDo -> blockAtom doExprParser
+    _ -> simpleAtomExprParser
+  where
+    blockAtom parser = do
       blockArgsEnabled <- isExtensionEnabled BlockArguments
       if blockArgsEnabled
-        then ifExprParser
+        then parser
         else simpleAtomExprParser
-    _ -> simpleAtomExprParser
 
 -- | 'Aihc.Parser.Internal.Expr.simpleAtomExprParserWith'.
 simpleAtomExprParser :: P Expr
@@ -188,8 +252,9 @@ simpleAtomExprParser = do
   tok <- peekToken
   case lexTokenKind tok of
     TkSpecialLParen -> do
-      mAfterParen <- lookAhead (optional (anySingle *> anySingle))
-      case lexTokenKind <$> mAfterParen of
+      -- The token after the parenthesis is in a delimiter context.
+      mAfterParen <- peekRawTokenKindAt 1
+      case mAfterParen of
         Just afterParen
           | startsParenOperator afterParen ->
               try parenOperatorExprParser <|> parenExprParser
@@ -228,7 +293,7 @@ startsParenOperator kind =
 parenOperatorExprParser :: P Expr
 parenOperatorExprParser =
   withSpanAnn ESourceSpan $
-    EVar <$> (expectedTok TkSpecialLParen *> operatorExprNameParser <* expectedTok TkSpecialRParen)
+    EVar <$> (expectedTok TkSpecialLParen *> delimited (operatorExprNameParser <* expectedTok TkSpecialRParen))
 
 operatorExprNameParser :: P Name
 operatorExprNameParser =
@@ -250,11 +315,14 @@ operatorExprNameParser =
 parenExprParser :: P Expr
 parenExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkSpecialLParen
-  closedImmediately <- optionalTok TkSpecialRParen
-  if closedImmediately
-    then pure (ETuple Boxed [])
-    else try parseNegateParen <|> parseBoxedContent
+  delimited parenContent
   where
+    parenContent = do
+      closedImmediately <- optionalTok TkSpecialRParen
+      if closedImmediately
+        then pure (ETuple Boxed [])
+        else try parseNegateParen <|> parseBoxedContent
+
     parseNegateParen = do
       minusTok <- minusTokenValueParser
       guardP (parenNegateAllowed minusTok)
@@ -331,12 +399,13 @@ parenExprParser = withSpanAnn ESourceSpan $ do
 listExprParser :: P Expr
 listExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkSpecialLBracket
-  closedImmediately <- optionalTok TkSpecialRBracket
-  if closedImmediately
-    then pure (EList [])
-    else do
-      first <- exprParser
-      parseListTail first
+  delimited $ do
+    closedImmediately <- optionalTok TkSpecialRBracket
+    if closedImmediately
+      then pure (EList [])
+      else do
+        first <- exprParser
+        parseListTail first
 
 parseListTail :: Expr -> P Expr
 parseListTail first = arithFromToTailParser <|> commaTailParser <|> singletonTailParser
