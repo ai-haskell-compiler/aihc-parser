@@ -346,6 +346,7 @@ buildTests = do
             testCase "pretty-prints multi-way if parallel comprehension bodies using layout" test_prettyMultiWayIfParallelListCompBody,
             testCase "pretty-prints lambda-case applicative chains without extra parens" test_prettyLambdaCaseApplicativeChain,
             testCase "pretty-prints TH splices before record dots with parentheses" test_prettySpliceRecordDotBase,
+            testCase "pretty-prints qualified variable TH splices before record dots without parentheses" test_prettyQualifiedVarSpliceRecordDotBase,
             testCase "rejects compact explicit type namespace TH splices" test_compactExplicitTypeNamespaceTHSplicesReject,
             testCase "pretty-prints infix RHS open-ended expressions inside sections" test_prettyInfixRhsOpenEndedInsideSection,
             testCase "pretty-prints nested infix RHS expressions inside sections" test_prettyNestedInfixRhsInsideSection,
@@ -1833,6 +1834,24 @@ test_prettySpliceRecordDotBase :: Assertion
 test_prettySpliceRecordDotBase = do
   let config = defaultConfig {parserExtensions = [TemplateHaskell, OverloadedRecordDot, MagicHash]}
   assertParsedStrippedExprShapeRoundTrip config "($x#).adpE"
+
+-- | GHC parses @$A.a.a@ as field access on the splice @$A.a@. Thus the
+-- pretty printer must not add parentheses. A qualified constructor is
+-- different: @$A.B.a@ is the splice of the name @A.B.a@.
+test_prettyQualifiedVarSpliceRecordDotBase :: Assertion
+test_prettyQualifiedVarSpliceRecordDotBase = do
+  let config = defaultConfig {parserExtensions = [TemplateHaskell, OverloadedRecordDot]}
+      field = qualifyName Nothing (mkUnqualifiedName NameVarId "a")
+      splice name = ETHSplice (EVar name)
+      varExpr = EGetField (splice (qualifyName (Just "A") (mkUnqualifiedName NameVarId "a"))) field
+      conExpr = EGetField (splice (qualifyName (Just "A") (mkUnqualifiedName NameConId "B"))) field
+      typedExpr = EGetField (ETHTypedSplice (EVar (qualifyName (Just "A") (mkUnqualifiedName NameVarId "a")))) field
+  assertEqual "qualified variable splice" "$A.a.a" (renderPretty varExpr)
+  assertExprRenderingRoundTrip config varExpr (renderPretty varExpr)
+  assertEqual "qualified typed variable splice" "$$A.a.a" (renderPretty typedExpr)
+  assertExprRenderingRoundTrip config typedExpr (renderPretty typedExpr)
+  assertEqual "qualified constructor splice" "($A.B).a" (renderPretty conExpr)
+  assertExprRenderingRoundTrip config conExpr (renderPretty conExpr)
 
 test_prettyNegatedOpenEndedSectionLhs :: Assertion
 test_prettyNegatedOpenEndedSectionLhs = do

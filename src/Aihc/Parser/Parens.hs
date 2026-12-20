@@ -156,8 +156,9 @@ endsWithTypeSig = \case
 --   Qualified variables are safe: as in GHC, @A.x.field@ is @A.x@, then
 --   field access with @.field@.
 -- - TH quotes: @'M.x.field@ looks like quoting the qualified name @M.x.field@
--- - TH splices: @$x.field@ and @$$x.field@ parse as a splice followed by an
---   unexpected @.@
+-- - TH splices: the splice body has the same rules as a plain name, thus
+--   @$A.B.field@ is the splice @$A.B.field@. @$x.field@ and @$A.x.field@ are
+--   field access on the splice.
 -- - Primitive numeric literals: @10#.field@ makes @#.@ part of an operator
 -- - MagicHash: @'c'#.field@ or @x#.field@ — the @#.@ merges into an operator
 needsParensBeforeDot :: Expr -> Bool
@@ -187,15 +188,10 @@ needsParensBeforeDot = \case
 spliceBodyNeedsParensBeforeDot :: Expr -> Bool
 spliceBodyNeedsParensBeforeDot = \case
   ESourceSpan _ sub -> spliceBodyNeedsParensBeforeDot sub
-  EVar name ->
-    T.isSuffixOf "#" (nameText name)
-      || ( isJust (nameQualifier name)
-             && case nameType name of
-               NameVarId -> True
-               NameConId -> True
-               NameVarSym -> False
-               NameConSym -> False
-         )
+  -- The splice body ends at the name. Thus the name rules are the same as
+  -- for a plain name: @$A.x.field@ is field access on @$A.x@, but
+  -- @$A.B.field@ is the splice @$A.B.field@.
+  EVar name -> nameNeedsParensBeforeDot name
   EInt _ nt _ -> nt /= TInteger
   EFloat _ ft _ -> ft /= TFractional
   ECharHash {} -> True
