@@ -244,6 +244,7 @@ formatCsvLabelled label lexerOnly m =
 -- | Get parser name as a string.
 parserName :: ParserChoice -> String
 parserName ParserAihc = "aihc"
+parserName ParserFlat = "flat"
 parserName ParserHse = "hse"
 parserName ParserGhc = "ghc"
 

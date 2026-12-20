@@ -14,6 +14,7 @@ module Aihc.Parser.Bench.Parsers
     -- * Parsing with explicit extensions (from cabal files)
     parseWithAihcExts,
     parseWithAihcExtsWithCpp,
+    parseWithFlatExtsWithCpp,
     parseWithHseExts,
     parseWithHseExtsWithCpp,
     parseWithGhcExts,
@@ -28,12 +29,14 @@ where
 import Aihc.Cpp qualified as Cpp
 import Aihc.Hackage.Cpp qualified as HackageCpp
 import Aihc.Hackage.Util qualified as HU
+import Aihc.Parser qualified as Aihc
 import Aihc.Parser.Bench.Prepare
   ( ParseResult (..),
     parsePrepared,
     prepareSourceAndExtensions,
   )
 import Aihc.Parser.Instances.NFData ()
+import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -91,6 +94,18 @@ parseWithAihcExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] ->
 parseWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
    in parsePrepared extensions preprocessedSource
+
+-- | Parse with the flatparse parser of aihc-parser, with control over CPP
+-- preprocessing. A form that the flatparse parser does not support gives a
+-- failure.
+parseWithFlatExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+parseWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+      config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
+   in case flatParseModule config preprocessedSource of
+        FlatUnsupported reason -> ParseFailure ("flatparse parser does not support: " ++ T.unpack reason)
+        FlatParsed ([], m) -> m `deepseq` ParseSuccess
+        FlatParsed (errs, _) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
 
 -- | Lex with aihc-parser using extensions from cabal file (lexer-only mode).
 -- Handles CPP preprocessing if CPP extension is enabled.

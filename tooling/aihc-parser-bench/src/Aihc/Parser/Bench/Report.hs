@@ -22,6 +22,7 @@ import Aihc.Parser.Bench.CorpusFile (CorpusEntry (..), encodeCorpus)
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     parseWithAihcExtsWithCpp,
+    parseWithFlatExtsWithCpp,
     parseWithGhcExtsWithCpp,
     prepareSourceAndExtensionsWithCpp,
   )
@@ -75,7 +76,10 @@ data ParserResult = ParserResult
   { parserName :: !String,
     parserNanos :: !Integer,
     parserAllocatedBytes :: !Integer,
-    parserPeakHeapBytes :: !Integer
+    parserPeakHeapBytes :: !Integer,
+    -- | The count of files that the parser parsed without an error, if it
+    -- is known.
+    parserParsedFiles :: !(Maybe Int)
   }
   deriving (Read, Show)
 
@@ -88,6 +92,7 @@ runReport opts@ReportOptions {reportOutput, reportAihcCompiled} = do
   hPutStrLn stderr "Benchmarking parsers..."
   ghcParser <- benchmarkParserSubprocess opts ParserGhc
   aihcParser <- benchmarkParserSubprocess opts ParserAihc
+  flatParser <- benchmarkParserSubprocess opts ParserFlat
   aihcCompiledParser <- traverse (benchmarkAihcCompiled corpus) reportAihcCompiled
 
   commit <- currentCommit
@@ -96,7 +101,7 @@ runReport opts@ReportOptions {reportOutput, reportAihcCompiled} = do
           opts
           corpus
           commit
-          ([ghcParser, aihcParser] ++ maybe [] pure aihcCompiledParser)
+          ([ghcParser, aihcParser, flatParser] ++ maybe [] pure aihcCompiledParser)
   TIO.writeFile reportOutput markdown
   hPutStrLn stderr ("Wrote " ++ reportOutput)
 
@@ -174,7 +179,8 @@ benchmarkParser name parser entries = do
     fail "RTS statistics are not enabled for parser measurement"
   performMajorGC
   before <- Stats.getRTSStats
-  timed <- timeAction $ evaluateResults (map parser entries)
+  let results = map parser entries
+  timed <- timeAction $ evaluateResults results
   performMajorGC
   after <- Stats.getRTSStats
   pure
@@ -182,7 +188,8 @@ benchmarkParser name parser entries = do
       { parserName = name,
         parserNanos = timedNanos timed,
         parserAllocatedBytes = fromIntegral (Stats.allocated_bytes after - Stats.allocated_bytes before),
-        parserPeakHeapBytes = fromIntegral (Stats.max_live_bytes after)
+        parserPeakHeapBytes = fromIntegral (Stats.max_live_bytes after),
+        parserParsedFiles = Just (length [() | ParseSuccess <- results])
       }
 
 benchmarkParserSubprocess :: ReportOptions -> ParserChoice -> IO ParserResult
@@ -225,7 +232,8 @@ benchmarkAihcCompiled corpus AihcCompiled {aihcCompiledExe, aihcCompiledVersion}
         { parserName = "AIHC (compiled by AIHC " ++ aihcCompiledVersion ++ ")",
           parserNanos = nanos,
           parserAllocatedBytes = max 0 (statsAllocatedBytes parseStats - statsAllocatedBytes loadStats),
-          parserPeakHeapBytes = statsPeakHeapBytes parseStats
+          parserPeakHeapBytes = statsPeakHeapBytes parseStats,
+          parserParsedFiles = Nothing
         }
   where
     toCorpusEntry entry =
@@ -284,6 +292,7 @@ withTempFile template action = do
 
 parserArgument :: ParserChoice -> String
 parserArgument ParserAihc = "aihc"
+parserArgument ParserFlat = "flat"
 parserArgument ParserHse = "hse"
 parserArgument ParserGhc = "ghc"
 
@@ -306,6 +315,7 @@ runParserMeasurement MeasureOptions {measureSnapshot, measureOffline, measurePar
   result <- case measureParser of
     ParserGhc -> benchmarkParser "GHC (`ghc-lib-parser`)" parseGhc entries
     ParserAihc -> benchmarkParser "AIHC (compiled by GHC)" parseAihc entries
+    ParserFlat -> benchmarkParser "AIHC flatparse parser (compiled by GHC)" parseFlat entries
     ParserHse -> fail "haskell-src-exts is not part of the generated parser report"
   print result
 
@@ -316,6 +326,18 @@ evaluateResults results =
 parseAihc :: TarballEntry -> ParseResult
 parseAihc entry =
   parseWithAihcExtsWithCpp
+    True
+    Map.empty
+    (entryFilePath entry)
+    (entryExtensions entry)
+    []
+    (entryLanguage entry)
+    (entryDependencies entry)
+    (entryContents entry)
+
+parseFlat :: TarballEntry -> ParseResult
+parseFlat entry =
+  parseWithFlatExtsWithCpp
     True
     Map.empty
     (entryFilePath entry)
@@ -378,8 +400,10 @@ renderReport ReportOptions {reportSnapshot, reportAihcCompiled} Corpus {corpusPa
         ""
       ]
         ++ concatMap aihcCompiledNote reportAihcCompiled
-        ++ [ "| Parser | Relative Time | Relative Allocations | Relative Peak Heap |",
-             "| --- | ---: | ---: | ---: |"
+        ++ [ "The flatparse parser is a second parser for the `aihc-parser` grammar. It uses the same lexer, and it makes the same AST. It does not support a few rare forms, and it gives a failure for them. The column \"Parsed Files\" gives the count of files that each parser parsed without an error.",
+             "",
+             "| Parser | Relative Time | Relative Allocations | Relative Peak Heap | Parsed Files |",
+             "| --- | ---: | ---: | ---: | ---: |"
            ]
         ++ map (renderParserRatioRow (parserBaseline "GHC (`ghc-lib-parser`)" parserResults)) parserResults
 
@@ -402,7 +426,9 @@ renderParserRatioRow baselineResult result =
     ++ formatRelative (parserAllocatedBytes baselineResult) (parserAllocatedBytes result)
     ++ "` | `"
     ++ formatRelative (parserPeakHeapBytes baselineResult) (parserPeakHeapBytes result)
-    ++ "` |"
+    ++ "` | "
+    ++ maybe "n/a" (\n -> "`" ++ formatInt n ++ "`") (parserParsedFiles result)
+    ++ " |"
 
 parserBaseline :: String -> [ParserResult] -> ParserResult
 parserBaseline name results =

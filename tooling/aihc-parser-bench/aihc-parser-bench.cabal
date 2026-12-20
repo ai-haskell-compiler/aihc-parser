@@ -27,7 +27,7 @@ library
     aeson >=2.0 && <2.3,
     aihc-cpp >=2.0 && <2.1,
     aihc-hackage,
-    aihc-parser:{aihc-parser, nfdata},
+    aihc-parser:{aihc-parser, flat, nfdata},
     aihc-parser-bench-aihc,
     base >=4.16 && <5,
     bytestring >=0.10.8 && <0.13,
