@@ -157,7 +157,41 @@ lexpBlockParserForToken kind =
 ifExprParser :: P Expr
 ifExprParser = do
   expectedTok TkKeywordIf
-  classicIfExprParser
+  -- The layout algorithm opens a multi-way if block when @|@ comes
+  -- directly after @if@. The layout rule also applies to a pragma there.
+  next <- peekRawTokenKind
+  case next of
+    Just TkReservedPipe -> multiWayIfExprParser
+    Just (TkPragma _) -> unsupported "a pragma after if"
+    _ -> classicIfExprParser
+
+-- | 'Aihc.Parser.Internal.Expr.multiWayIfExprParser'.
+--
+-- Call it after @if@, when the next token is @|@. The span starts at
+-- @if@: the megaparsec parser takes a virtual @{@ first, and the span of the
+-- virtual @{@ is that of the @if@ token.
+multiWayIfExprParser :: P Expr
+multiWayIfExprParser = do
+  i <- tokIndex
+  alts <- multiWayIfBlock (some multiWayIfAlternative)
+  span' <- spanFrom (i - 1)
+  pure (ESourceSpan span' (EMultiWayIf alts))
+
+-- | 'Aihc.Parser.Internal.Expr.multiWayIfAlternative'. See
+-- 'guardedRhsParser' for the guards.
+multiWayIfAlternative :: P (GuardedRhs Expr)
+multiWayIfAlternative = withSpan $ do
+  expectedTok TkReservedPipe
+  first <- guardQualifierParser RhsArrowCase
+  rest <- many (expectedTok TkSpecialComma *> guardQualifierParser RhsArrowCase)
+  expectedTok TkReservedRightArrow
+  body <- exprParser
+  pure $ \span' ->
+    GuardedRhs
+      { guardedRhsSourceSpan = span',
+        guardedRhsGuards = first : rest,
+        guardedRhsBody = body
+      }
 
 -- | 'Aihc.Parser.Internal.Expr.classicIfExprParser'. The span starts after
 -- @if@, as in the megaparsec parser.
@@ -654,12 +688,21 @@ appExprParser :: P Expr
 appExprParser = do
   start <- tokIndex
   first <- atomOrRecordExprParser
-  rest <- many atomOrRecordExprParser
+  rest <- many appArg
   case rest of
     [] -> pure first
     _ -> do
       appSpan <- spanFrom start
-      pure (ESourceSpan appSpan (foldl EApp first rest))
+      pure (ESourceSpan appSpan (foldl applyArg first rest))
+  where
+    appArg = (Left <$> typeAppArg) <|> (Right <$> atomOrRecordExprParser)
+    typeAppArg = do
+      hasAt <- nextTokenIs TkTypeApp
+      if hasAt
+        then try (expectedTok TkTypeApp *> typeAtomParser)
+        else failHere
+    applyArg fn (Left ty) = ETypeApp fn ty
+    applyArg fn (Right arg) = EApp fn arg
 
 -- | 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 atomOrRecordExprParser :: P Expr
@@ -943,8 +986,18 @@ listExprParser = withSpanAnn ESourceSpan $ do
         parseListTail first
 
 parseListTail :: Expr -> P Expr
-parseListTail first = arithFromToTailParser <|> commaTailParser <|> singletonTailParser
+parseListTail first = listCompTailParser <|> arithFromToTailParser <|> commaTailParser <|> singletonTailParser
   where
+    listCompTailParser = do
+      expectedTok TkReservedPipe
+      firstGroup <- compStmtParser `sepBy1` expectedTok TkSpecialComma
+      moreGroups <- many (expectedTok TkReservedPipe *> (compStmtParser `sepBy1` expectedTok TkSpecialComma))
+      expectedTok TkSpecialRBracket
+      pure $
+        case moreGroups of
+          [] -> EListComp first firstGroup
+          _ -> EListCompParallel first (firstGroup : moreGroups)
+
     arithFromToTailParser = do
       expectedTok TkReservedDotDot
       mTo <- optional exprParser
@@ -978,6 +1031,27 @@ parseListTail first = arithFromToTailParser <|> commaTailParser <|> singletonTai
     singletonTailParser = do
       expectedTok TkSpecialRBracket
       pure (EList [first])
+
+-- | 'Aihc.Parser.Internal.Expr.compStmtParser'.
+compStmtParser :: P CompStmt
+compStmtParser = do
+  kind <- peekTokenKind
+  case kind of
+    Just TkKeywordLet -> try compLetStmtParser <|> compGenOrGuardParser
+    Just TkKeywordThen -> do
+      transform <- isExtensionEnabled TransformListComp
+      if transform
+        then unsupported "TransformListComp qualifiers"
+        else compGenOrGuardParser
+    _ -> compGenOrGuardParser
+
+compGenOrGuardParser :: P CompStmt
+compGenOrGuardParser =
+  withSpanAnn CompSourceSpan $
+    exprOrPatternBindParser exprParser exprParser CompGen CompGuard
+
+compLetStmtParser :: P CompStmt
+compLetStmtParser = withSpanAnn CompSourceSpan $ CompLetDecls <$> parseLetDeclsStmtParser
 
 -------------------------------------------------------------------------------
 -- Helpers

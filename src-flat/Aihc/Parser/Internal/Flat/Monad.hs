@@ -111,6 +111,8 @@ module Aihc.Parser.Internal.Flat.Monad
     askEnv,
     skipToIndex,
     moduleBlock,
+    multiWayIfBlock,
+    peekRawTokenKind,
   )
 where
 
@@ -805,3 +807,31 @@ moduleBlock body = do
       out <- FP.local (pushCtx (CtxImplicit col True Nothing)) body
       eofTok
       pure (out, Nothing)
+
+-- | The kind of the token at the next index. This does not step over a
+-- pragma token.
+peekRawTokenKind :: P (Maybe LexTokenKind)
+peekRawTokenKind = do
+  i <- tokIndex
+  env <- FP.ask
+  pure $
+    if i < envCount env
+      then Just (lexTokenKind (tokenAt env i))
+      else Nothing
+
+-- | The block of a multi-way if. Call it before the first @|@. The block
+-- has no virtual @;@, and it is empty if the @|@ is not to the right of the
+-- enclosing block. An empty block has no alternative, thus the parser then
+-- fails.
+multiWayIfBlock :: P a -> P a
+multiWayIfBlock body = do
+  i <- tokIndex
+  env <- FP.ask
+  guardP (i < envCount env)
+  let col = sourceSpanStartCol (lexTokenSpan (tokenAt env i))
+      parentIndent =
+        case envLayout env of
+          CtxImplicit indent _ _ : _ -> indent
+          _ -> 0
+  guardP (col > parentIndent)
+  FP.local (pushCtx (CtxImplicit col False Nothing)) body

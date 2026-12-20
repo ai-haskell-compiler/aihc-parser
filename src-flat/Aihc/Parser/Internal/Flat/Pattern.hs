@@ -29,7 +29,7 @@ where
 import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Type (typeParser)
+import Aihc.Parser.Internal.Flat.Type (tyVarNameParser, typeParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), checkPatternWith)
 import Aihc.Parser.Syntax
 
@@ -164,8 +164,35 @@ nonAsApatParser = do
     TkSpecialLParen -> parenOrTuplePatternParser
     TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
     TkKeywordType -> unsupported "explicit type namespace"
+    TkTypeApp -> do
+      typeAbstractionsEnabled <- isExtensionEnabled TypeAbstractions
+      if typeAbstractionsEnabled then typeBinderPatternParser else varOrConPatternParser
     TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ anySingle
     _ -> varOrConPatternParser
+
+-- | 'Aihc.Parser.Internal.Pattern.typeBinderPatternParser'.
+typeBinderPatternParser :: P Pattern
+typeBinderPatternParser = withSpanAnn PSourceSpan $ do
+  expectedTok TkTypeApp
+  PTypeBinder <$> visibleTypeBinderCoreParser
+
+-- | 'Aihc.Parser.Internal.Pattern.visibleTypeBinderCoreParser'.
+visibleTypeBinderCoreParser :: P TyVarBinder
+visibleTypeBinderCoreParser =
+  withSpan $
+    ( do
+        ident <- tyVarNameParser
+        pure (\span' -> TyVarBinder span' ident Nothing TyVarBSpecified TyVarBInvisible)
+    )
+      <|> ( do
+              expectedTok TkSpecialLParen
+              delimited $ do
+                ident <- tyVarNameParser
+                expectedTok TkReservedDoubleColon
+                kind <- typeParser
+                expectedTok TkSpecialRParen
+                pure (\span' -> TyVarBinder span' ident (Just kind) TyVarBSpecified TyVarBInvisible)
+          )
 
 strictPatternParser :: P Pattern
 strictPatternParser = withSpanAnn PSourceSpan $ do
