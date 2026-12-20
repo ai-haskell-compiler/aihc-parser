@@ -7,11 +7,6 @@
 -- This module is a port of "Aihc.Parser.Internal.Pattern". Each parser has
 -- the name of the megaparsec parser that it copies, and it makes the same
 -- AST with the same spans.
---
--- The port is not complete. "Aihc.Parser.Internal.Flat" gives up before the
--- parse if the input has a token that this module does not support. Thus a
--- megaparsec branch that starts with such a token is not here. A comment
--- tells where a branch is missing.
 module Aihc.Parser.Internal.Flat.Pattern
   ( patternParser,
     caseAltPatternParser,
@@ -27,7 +22,7 @@ module Aihc.Parser.Internal.Flat.Pattern
 where
 
 import Aihc.Parser.Internal.Flat.Common
-import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (exprParser)
+import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (atomExprParser, exprParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Type (tyVarNameParser, typeParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), checkPatternWith)
@@ -145,8 +140,6 @@ asApatParser = withSpanAnn PSourceSpan $ do
   PAs name <$> apatParser
 
 -- | 'Aihc.Parser.Internal.Pattern.nonAsApatParser'.
---
--- Missing: type binders, explicit type patterns and splices.
 nonAsApatParser :: P Pattern
 nonAsApatParser = do
   tok <- peekToken
@@ -162,13 +155,36 @@ nonAsApatParser = do
     TkStringHash {} -> literalPatternParser
     TkSpecialLBracket -> listPatternParser
     TkSpecialLParen -> parenOrTuplePatternParser
-    TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
-    TkKeywordType -> unsupported "explicit type namespace"
+    TkSpecialUnboxedLParen -> unboxedParenPatternParser
+    TkKeywordType -> do
+      explicitNamespacesEnabled <- isExtensionEnabled ExplicitNamespaces
+      requiredTypeArgumentsEnabled <- isExtensionEnabled RequiredTypeArguments
+      if explicitNamespacesEnabled || requiredTypeArgumentsEnabled
+        then explicitTypePatternParser
+        else varOrConPatternParser
     TkTypeApp -> do
       typeAbstractionsEnabled <- isExtensionEnabled TypeAbstractions
       if typeAbstractionsEnabled then typeBinderPatternParser else varOrConPatternParser
     TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ anySingle
+    TkTHSplice -> do
+      thAny <- thAnyEnabled
+      if thAny then thSplicePatternParser else varOrConPatternParser
     _ -> varOrConPatternParser
+
+-- | 'Aihc.Parser.Internal.Pattern.explicitTypePatternParser'.
+explicitTypePatternParser :: P Pattern
+explicitTypePatternParser = withSpanAnn PSourceSpan $ do
+  expectedTok TkKeywordType
+  PTypeSyntax TypeSyntaxExplicitNamespace <$> typeParser
+
+-- | 'Aihc.Parser.Internal.Pattern.thSplicePatternParser'.
+thSplicePatternParser :: P Pattern
+thSplicePatternParser = withSpanAnn PSourceSpan $ do
+  expectedTok TkTHSplice
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkKeywordType -> failHere
+    _ -> PSplice <$> atomExprParser
 
 -- | 'Aihc.Parser.Internal.Pattern.typeBinderPatternParser'.
 typeBinderPatternParser :: P Pattern
@@ -333,9 +349,7 @@ subpatternWithBareViewParser = do
     Nothing -> patternParser
 
 -- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser', for boxed
--- parentheses.
---
--- Missing: unboxed tuples and sums.
+-- parentheses. 'unboxedParenPatternParser' is for unboxed parentheses.
 parenOrTuplePatternParser :: P Pattern
 parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkSpecialLParen
@@ -405,6 +419,49 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
       if orPatterns
         then many (expectedTok TkSpecialSemicolon *> (snd <$> parenPatElementParser))
         else pure []
+
+-- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser' for @(#@: an
+-- unboxed tuple or an unboxed sum.
+unboxedParenPatternParser :: P Pattern
+unboxedParenPatternParser = withSpanAnn PSourceSpan $ do
+  expectedTok TkSpecialUnboxedLParen
+  delimited $ do
+    next <- peekTokenKind
+    case next of
+      Just TkSpecialUnboxedRParen -> do
+        expectedTok TkSpecialUnboxedRParen
+        pure (PTuple Unboxed [])
+      Just TkSpecialComma -> do
+        commas <- some (expectedTok TkSpecialComma)
+        expectedTok TkSpecialUnboxedRParen
+        pure (PBuiltinCon (BuiltinTuple Unboxed (length commas + 1)) [] [])
+      Just TkReservedPipe -> do
+        expectedTok TkReservedPipe
+        leadingBars <- many (expectedTok TkReservedPipe)
+        let altIdx = 1 + length leadingBars
+        (_, inner) <- parenPatElementParser
+        trailingBars <- many (expectedTok TkReservedPipe)
+        expectedTok TkSpecialUnboxedRParen
+        pure (PUnboxedSum altIdx (altIdx + 1 + length trailingBars) inner)
+      _ -> do
+        (_, first) <- parenPatElementParser
+        hasComma <- optionalTok TkSpecialComma
+        if hasComma
+          then do
+            (_, second) <- parenPatElementParser
+            more <- many (expectedTok TkSpecialComma *> (snd <$> parenPatElementParser))
+            expectedTok TkSpecialUnboxedRParen
+            pure (PTuple Unboxed (first : second : more))
+          else do
+            hasPipe <- optionalTok TkReservedPipe
+            if hasPipe
+              then do
+                trailingBars <- many (expectedTok TkReservedPipe)
+                expectedTok TkSpecialUnboxedRParen
+                pure (PUnboxedSum 0 (2 + length trailingBars) first)
+              else do
+                expectedTok TkSpecialUnboxedRParen
+                pure (PTuple Unboxed [first])
 
 -- | The element parser of
 -- 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser'. The 'Bool' is

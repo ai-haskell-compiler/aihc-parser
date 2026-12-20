@@ -4,3 +4,5 @@ import Aihc.Parser.Internal.Flat.Monad (P)
 import Aihc.Parser.Syntax (Expr)
 
 exprParser :: P Expr
+
+atomExprParser :: P Expr

@@ -4,16 +4,14 @@
 -- Module      : Aihc.Parser.Internal.Flat
 -- Description : Entry points of the flatparse parser
 --
--- The flatparse parser is a second parser for the same AST. It is not
--- complete. The test suite runs it next to the megaparsec parser and makes
--- sure that the two parsers agree.
+-- The flatparse parser is a second parser for the same AST. The test suite
+-- runs it next to the megaparsec parser and makes sure that the two parsers
+-- agree.
 --
 -- Each entry point has the same arguments as the entry point of
 -- "Aihc.Parser" with the same name. The result is 'FlatUnsupported' if the
--- input has a form that the flatparse parser does not support yet. The
--- parser checks the tokens before it starts, thus it does not try a parse
--- that it cannot finish. A parse can still meet a form that is not ported:
--- then the parser stops, and the result is also 'FlatUnsupported'.
+-- parse meets one of the few rare forms that the flatparse parser does not
+-- support. Then the result says nothing about the input.
 --
 -- The parser uses the tokens of the current lexer. The layout algorithm of
 -- the lexer does not run: the flatparse parser does the layout rule itself.
@@ -38,7 +36,6 @@ import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
-import Data.Text qualified as T
 
 -- | The result of the flatparse parser.
 data FlatResult a
@@ -101,109 +98,16 @@ runEntry parser cfg input =
 -- | Run a parser on the tokens of the lexer, with comments.
 runTokens :: P a -> [Extension] -> [LexToken] -> FlatResult (ParseResult a)
 runTokens parser exts rawTokens =
-  case filter (not . isComment . lexTokenKind) rawTokens of
-    tokens
-      | (tok : _) <- unsupportedTokens tokens ->
-          FlatUnsupported ("the token " <> T.pack (show (lexTokenKind tok)) <> " is not supported")
-      | otherwise ->
-          case runP parser (mkExtensionSet exts) tokens of
-            Right value -> FlatParsed (ParseOk value)
-            -- The parser met a form that it does not support. Thus the
-            -- result says nothing about the input.
-            Left (Left reason) -> FlatUnsupported reason
-            Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flatparse parser: parse error")])
+  case runP parser (mkExtensionSet exts) (filter (not . isComment . lexTokenKind) rawTokens) of
+    Right value -> FlatParsed (ParseOk value)
+    -- The parser met a form that it does not support. Thus the result
+    -- says nothing about the input.
+    Left (Left reason) -> FlatUnsupported reason
+    Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flatparse parser: parse error")])
 
 isComment :: LexTokenKind -> Bool
 isComment kind =
   case kind of
     TkLineComment -> True
     TkBlockComment -> True
-    _ -> False
-
--- | The tokens that the ported grammar does not support.
-unsupportedTokens :: [LexToken] -> [LexToken]
-unsupportedTokens tokens =
-  [tok | (prev, tok) <- zip (Nothing : map (Just . lexTokenKind) tokens) tokens, not (supportedToken prev tok)]
-
--- | The token kinds that the ported grammar supports. A token kind is here
--- only when each megaparsec branch that the token can start is ported, or
--- the flatparse branch stops with 'unsupported'. The argument is the kind
--- of the token before.
-supportedToken :: Maybe LexTokenKind -> LexToken -> Bool
-supportedToken prev tok =
-  case lexTokenKind tok of
-    TkKeywordDo -> True
-    TkKeywordCase -> True
-    TkKeywordOf -> True
-    TkKeywordLet -> True
-    TkKeywordIn -> True
-    TkKeywordWhere -> True
-    TkReservedEquals -> True
-    TkReservedRightArrow -> True
-    TkReservedPipe -> True
-    TkSpecialSemicolon -> True
-    -- Multi-way if in explicit braces is not ported.
-    TkSpecialLBrace -> prev /= Just TkKeywordIf
-    TkReservedBackslash -> True
-    TkRecordDot -> True
-    TkSpecialRBrace -> True
-    TkKeywordUnderscore -> True
-    TkReservedAt -> True
-    TkPrefixBang -> True
-    TkPrefixTilde -> True
-    TkReservedLeftArrow -> True
-    TkReservedDoubleColon -> True
-    TkReservedDoubleArrow -> True
-    TkKeywordForall -> True
-    TkKeywordData -> True
-    TkKeywordNewtype -> True
-    TkKeywordClass -> True
-    TkKeywordInstance -> True
-    TkKeywordDeriving -> True
-    TkKeywordDefault -> True
-    TkKeywordForeign -> True
-    TkKeywordImport -> True
-    TkKeywordModule -> True
-    TkKeywordInfix -> True
-    TkKeywordInfixl -> True
-    TkKeywordInfixr -> True
-    TkKeywordType -> True
-    TkKeywordPattern -> True
-    TkPragma {} -> True
-    TkPragmaOpen "RULES" -> True
-    TkPragmaClose -> True
-    TkPrefixPercent -> True
-    TkTypeApp -> True
-    TkVarId {} -> True
-    TkConId {} -> True
-    TkQVarId {} -> True
-    TkQConId {} -> True
-    TkVarSym {} -> True
-    TkConSym {} -> True
-    TkQVarSym {} -> True
-    TkQConSym {} -> True
-    TkReservedColon -> True
-    TkReservedDotDot -> True
-    TkInteger {} -> True
-    TkFloat {} -> True
-    TkChar {} -> True
-    TkCharHash {} -> True
-    TkString {} -> True
-    TkStringHash {} -> True
-    TkSpecialLParen -> True
-    TkSpecialRParen -> True
-    -- Expressions and patterns stop with 'unsupported' at these tokens.
-    TkSpecialUnboxedLParen -> True
-    TkSpecialUnboxedRParen -> True
-    TkTHQuoteTick -> True
-    TkQuasiQuote {} -> True
-    TkImplicitParam {} -> True
-    TkSpecialLBracket -> True
-    TkSpecialRBracket -> True
-    TkSpecialComma -> True
-    TkSpecialBacktick -> True
-    TkKeywordIf -> True
-    TkKeywordThen -> True
-    TkKeywordElse -> True
-    TkEOF -> True
     _ -> False

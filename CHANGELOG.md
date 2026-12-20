@@ -24,7 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
   It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser is not complete, and the public parse functions do not use it.
+  This parser supports the full grammar, except for a few rare forms.
+  The public parse functions do not use it.
   The test suite runs it next to the current parser and makes sure that the two parsers agree.
   The main library does not depend on `flatparse`.
 

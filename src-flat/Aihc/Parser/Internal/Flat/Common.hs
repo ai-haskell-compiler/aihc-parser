@@ -27,6 +27,7 @@ module Aihc.Parser.Internal.Flat.Common
     fixityDeclParser,
     fixityDeclPartsParser,
     varIdTok,
+    thAnyEnabled,
   )
 where
 
@@ -200,3 +201,10 @@ fixityDeclPartsParser = do
       op <- identifierUnqualifiedNameParserC
       expectedTok TkSpecialBacktick
       pure op
+
+-- | 'Aihc.Parser.Internal.Common.thAnyEnabled'.
+thAnyEnabled :: P Bool
+thAnyEnabled = do
+  thEnabled <- isExtensionEnabled TemplateHaskellQuotes
+  thFullEnabled <- isExtensionEnabled TemplateHaskell
+  pure (thEnabled || thFullEnabled)

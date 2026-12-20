@@ -144,7 +144,11 @@ data Env = Env
     envCount :: !Int,
     envExtensions :: !ExtensionSet,
     -- | The layout contexts. The innermost context is first.
-    envLayout :: ![LayoutCtx]
+    envLayout :: ![LayoutCtx],
+    -- | 'True' if the innermost context is the block of a declaration
+    -- quote. A @case@ block directly in this block then opens relative to
+    -- column zero.
+    envQuoteBlock :: !Bool
   }
 
 -- | A layout context.
@@ -168,6 +172,8 @@ data BlockKind
     BlockStrict
   | -- | @of@ and @\\case@.
     BlockCaseAlts
+  | -- | The declarations of a @[d| ... |]@ quote.
+    BlockDeclQuote
 
 -- | A failure of the parser.
 data FlatError
@@ -196,7 +202,8 @@ runP parser extensions tokens =
         { envTokens = listArray (0, count - 1) tokens,
           envCount = count,
           envExtensions = extensions,
-          envLayout = []
+          envLayout = [],
+          envQuoteBlock = False
         }
 
 -- | The state when no token comes after a virtual @;@.
@@ -691,8 +698,9 @@ bracedSemiSep kind item = do
       nondecreasing <- isExtensionEnabled NondecreasingIndentation
       let col = sourceSpanStartCol (lexTokenSpan tok)
           parentIndent =
-            case envLayout env of
-              CtxImplicit indent _ _ : _ -> indent
+            case (kind, envLayout env) of
+              (BlockCaseAlts, _) | envQuoteBlock env -> 0
+              (_, CtxImplicit indent _ _ : _) -> indent
               _ -> 0
           opensEmpty =
             case kind of
@@ -708,7 +716,12 @@ bracedSemiSep kind item = do
         else do
           -- The first token of the block has no virtual @;@ before it.
           FP.put i
-          FP.local (pushCtx (CtxImplicit col True depth)) (semiSep item)
+          let quoteBlock =
+                case kind of
+                  BlockDeclQuote -> True
+                  _ -> False
+              enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
+          FP.local enter (semiSep item)
 
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep1'.
 bracedSemiSep1 :: BlockKind -> P a -> P [a]
@@ -743,7 +756,7 @@ flushesPendingLayout kind =
     _ -> False
 
 pushCtx :: LayoutCtx -> Env -> Env
-pushCtx ctx env = env {envLayout = ctx : envLayout env}
+pushCtx ctx env = env {envLayout = ctx : envLayout env, envQuoteBlock = False}
 
 -- | Run a parser in parentheses or brackets, where the layout algorithm
 -- inserts no virtual token. Call it after the opening token.

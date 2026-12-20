@@ -12,9 +12,6 @@
 -- The megaparsec parser has two parser families: one for types and one for
 -- type signatures. The two families differ only in the context parser, thus
 -- this module has one infix parser and one application parser.
---
--- Missing: Template Haskell splices. "Aihc.Parser.Internal.Flat" gives up
--- before the parse if the input has a splice token.
 module Aihc.Parser.Internal.Flat.Type
   ( typeParser,
     typeSignatureParser,
@@ -30,6 +27,7 @@ module Aihc.Parser.Internal.Flat.Type
 where
 
 import Aihc.Parser.Internal.Flat.Common
+import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
@@ -272,7 +270,9 @@ typeAtomParser = do
     TkString {} -> typeLiteralTypeParser
     TkChar {} -> typeLiteralTypeParser
     TkQuasiQuote {} -> typeQuasiQuoteParser
-    TkTHSplice -> unsupported "type splice"
+    TkTHSplice -> do
+      thAny <- thAnyEnabled
+      if thAny then thSpliceTypeParser else failHere
     TkImplicitParam {} -> do
       ipEnabled <- isExtensionEnabled ImplicitParams
       if ipEnabled then typeImplicitParamParser else failHere
@@ -285,6 +285,19 @@ typeAtomParser = do
     TkQVarId {} -> typeIdentifierParser
     TkQConId {} -> typeIdentifierParser
     _ -> try promotedTypeParser <|> typeStarParser <|> typeIdentifierParser
+
+-- | 'Aihc.Parser.Internal.Type.thSpliceTypeParser'.
+thSpliceTypeParser :: P Type
+thSpliceTypeParser = withSpanAnn TSourceSpan $ do
+  expectedTok TkTHSplice
+  TSplice <$> (parenSpliceBody <|> bareSpliceBody)
+  where
+    parenSpliceBody = withSpanAnn ESourceSpan (EParen <$> parens exprParser)
+    bareSpliceBody =
+      tokenSatisfy $ \tok ->
+        case identifierName tok of
+          Just name -> Just (ESourceSpan (lexTokenSpan tok) (EVar name))
+          Nothing -> Nothing
 
 -- | 'Aihc.Parser.Internal.Type.typeImplicitParamParser'.
 typeImplicitParamParser :: P Type
