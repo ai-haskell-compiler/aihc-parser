@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- End the source span of an implicit layout block at the last token of the block.
+  Before, a virtual `}` before a new line, a closing delimiter, or a keyword such as `in` had the span of the next token.
+  Thus the span of a block, and of each construct that ends with a block, went into the next token.
+  For example, in `f = do x` followed by `g = 1` on the next line, the span of `f` ended in `g`.
+
 ### Changed
 
 - Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.

@@ -124,7 +124,7 @@ openPendingLayout st tok =
             TkSpecialLBrace -> ([], st {layoutPendingLayout = Nothing}, False)
             tkKind
               | closesDelimiter tkKind ->
-                  let anchor = lexTokenSpan tok
+                  let anchor = closeAnchor st tok
                       openTok = virtualSymbolToken "{" anchor
                       closeTok = virtualSymbolToken "}" anchor
                    in ([openTok, closeTok], st {layoutPendingLayout = Nothing}, False)
@@ -136,7 +136,7 @@ openPendingLayout st tok =
               | closesDelimiter tkKind ->
                   -- Closing delimiter immediately after layout-opener (e.g. [d| |])
                   -- produces empty implicit layout {}, then the closer proceeds normally.
-                  let anchor = lexTokenSpan tok
+                  let anchor = closeAnchor st tok
                       openTok = virtualSymbolToken "{" anchor
                       closeTok = virtualSymbolToken "}" anchor
                    in ([openTok, closeTok], st {layoutPendingLayout = Nothing}, False)
@@ -150,7 +150,7 @@ openImplicitLayout spec st tok =
           LayoutCurrentIndent -> currentLayoutIndent (layoutContexts st)
           LayoutColumnZero -> 0
       openTok = virtualSymbolToken "{" (lexTokenSpan tok)
-      closeTok = virtualSymbolToken "}" (lexTokenSpan tok)
+      emptyAnchor = closeAnchor st tok
       newContext =
         LayoutImplicit
           LayoutFrame
@@ -165,7 +165,11 @@ openImplicitLayout spec st tok =
             | layoutNondecreasingIndent st -> col < parentIndent
           _ -> col <= parentIndent
    in if opensEmpty
-        then ([openTok, closeTok], st {layoutPendingLayout = Nothing}, False)
+        then
+          ( [virtualSymbolToken "{" emptyAnchor, virtualSymbolToken "}" emptyAnchor],
+            st {layoutPendingLayout = Nothing},
+            False
+          )
         else
           ( [openTok],
             st
@@ -189,7 +193,7 @@ closeBeforeToken st tok =
           closeBeforeLayoutKeyword
     _ -> ([], st)
   where
-    anchor = lexTokenSpan tok
+    anchor = closeAnchor st tok
 
     closeBeforeLayoutKeyword =
       let !col = tokenStartCol tok
@@ -237,10 +241,9 @@ bolLayout :: LayoutState -> LexToken -> ([LexToken], LayoutState)
 bolLayout st tok
   | not (isBOL st tok) = ([], st)
   | otherwise =
-      case closeImplicitLayouts (lexTokenSpan tok) (\indent _ -> col < indent) (layoutContexts st) of
+      case closeImplicitLayouts semiAnchor (\indent _ -> col < indent) (layoutContexts st) of
         (inserted, contexts') ->
-          let semiAnchor = fromMaybe (lexTokenSpan tok) (layoutPrevTokenEndSpan st)
-              eqSemi =
+          let eqSemi =
                 case currentLayoutIndentMaybe contexts' of
                   Just indent
                     | col == indent,
@@ -251,6 +254,15 @@ bolLayout st tok
            in (inserted <> eqSemi, st {layoutContexts = contexts'})
   where
     !col = tokenStartCol tok
+    semiAnchor = closeAnchor st tok
+
+-- | The span of a virtual @}@, @;@ or empty @{@ that the layout algorithm
+-- inserts before a token: the span of the previous source token. Thus the
+-- span of a block ends at its last token, and not at the token after the
+-- block. Before the first source token, the span is that of the token.
+closeAnchor :: LayoutState -> LexToken -> SourceSpan
+closeAnchor st tok = fromMaybe (lexTokenSpan tok) (layoutPrevTokenEndSpan st)
+{-# INLINE closeAnchor #-}
 
 currentLayoutAllowsSemicolon :: [LayoutContext] -> Bool
 currentLayoutAllowsSemicolon contexts =

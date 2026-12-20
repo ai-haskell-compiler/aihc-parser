@@ -311,6 +311,7 @@ buildTests = do
             testCase "parsed binders carry source spans" test_parsedBindersCarrySourceSpans,
             testCase "function binding matches carry the equation span" test_functionMatchesCarryEquationSpan,
             testCase "every top-level declaration carries a source span" test_everyTopLevelDeclarationCarriesSourceSpan,
+            testCase "implicit layout blocks end at their last token" test_implicitLayoutBlocksEndAtLastToken,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -675,6 +676,39 @@ test_functionMatchesCarryEquationSpan =
                 ELetDecls [DeclSourceSpan localSpan (DeclValue (FunctionBind _ localMatches))] _ ->
                   assertMatchSpan "local function" localSpan localMatches
                 other -> assertFailure ("expected a let expression with one function, got: " <> show other)
+          other -> assertFailure ("unexpected declarations: " <> show other)
+
+-- | A virtual close brace has the span of the token before it. Thus the span
+-- of an implicit layout block does not reach the token after the block.
+test_implicitLayoutBlocksEndAtLastToken :: Assertion
+test_implicitLayoutBlocksEndAtLastToken =
+  let source =
+        T.unlines
+          [ "f = do",
+            "  x",
+            "g = (do y) z",
+            "h = let a = 1 in a"
+          ]
+      (errs, modu) = parseModule defaultConfig source
+   in do
+        assertBool ("expected no parse errors, got: " <> show errs) (null errs)
+        case moduleDecls modu of
+          [ DeclSourceSpan fSpan (DeclValue (PatternBind _ _ (UnguardedRhs _ (ESourceSpan fDoSpan (EDo _ _)) _))),
+            DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ gExpr _))),
+            DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ hExpr _)))
+            ] -> do
+              -- Before the fix, these spans ended in the token @g@ (3:1-3:2).
+              assertSourceSpan "<input>" 1 1 2 4 0 10 fSpan
+              assertSourceSpan "<input>" 1 5 2 4 4 10 fDoSpan
+              case peelExprSourceSpan gExpr of
+                EApp paren _
+                  | EParen (ESourceSpan gDoSpan (EDo _ _)) <- peelExprSourceSpan paren ->
+                      assertSourceSpan "<input>" 3 6 3 10 16 20 gDoSpan
+                other -> assertFailure ("expected an application of a do block, got: " <> show other)
+              case peelExprSourceSpan hExpr of
+                ELetDecls [DeclSourceSpan localSpan _] _ ->
+                  assertSourceSpan "<input>" 4 9 4 14 32 37 localSpan
+                other -> assertFailure ("expected a let expression with one declaration, got: " <> show other)
           other -> assertFailure ("unexpected declarations: " <> show other)
 
 test_parsedBindersCarrySourceSpans :: Assertion
