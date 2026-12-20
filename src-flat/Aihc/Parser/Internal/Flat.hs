@@ -12,7 +12,8 @@
 -- "Aihc.Parser" with the same name. The result is 'FlatUnsupported' if the
 -- input has a form that the flatparse parser does not support yet. The
 -- parser checks the tokens before it starts, thus it does not try a parse
--- that it cannot finish.
+-- that it cannot finish. A parse can still meet a form that is not ported:
+-- then the parser stops, and the result is also 'FlatUnsupported'.
 --
 -- The parser uses the tokens of the current lexer. The layout algorithm of
 -- the lexer does not run: the flatparse parser does the layout rule itself.
@@ -77,11 +78,12 @@ runEntry parser cfg input =
       | (tok : _) <- unsupportedTokens tokens ->
           FlatUnsupported ("the token " <> T.pack (show (lexTokenKind tok)) <> " is not supported")
       | otherwise ->
-          FlatParsed $
-            case runP parser (mkExtensionSet exts) tokens of
-              Right value -> ParseOk value
-              Left (Left reason) -> ParseErr [(noSourceSpan, "unsupported: " <> reason)]
-              Left (Right failSpan) -> ParseErr [(failSpan, "flatparse parser: parse error")]
+          case runP parser (mkExtensionSet exts) tokens of
+            Right value -> FlatParsed (ParseOk value)
+            -- The parser met a form that it does not support. Thus the
+            -- result says nothing about the input.
+            Left (Left reason) -> FlatUnsupported reason
+            Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flatparse parser: parse error")])
   where
     exts = applyImpliedExtensions (parserExtensions cfg)
     rawTokens = scanRawTokens (parserSourceName cfg) exts input
@@ -95,8 +97,15 @@ isComment kind =
 
 -- | The tokens that the ported grammar does not support.
 unsupportedTokens :: [LexToken] -> [LexToken]
-unsupportedTokens = go Nothing []
+unsupportedTokens tokens0 = go Nothing [] tokens0
   where
+    -- A @data@ or @newtype@ declaration has no expressions. Thus a brace in
+    -- it opens a record declaration or a block.
+    recordBraces =
+      case map lexTokenKind (take 1 tokens0) of
+        [TkKeywordData] -> True
+        [TkKeywordNewtype] -> True
+        _ -> False
     -- The arguments are the kind of the previous token and the stack of
     -- open brackets.
     go prev brackets tokens =
@@ -107,21 +116,24 @@ unsupportedTokens = go Nothing []
               brackets' =
                 case kind of
                   TkSpecialLParen -> kind : brackets
+                  TkSpecialUnboxedLParen -> kind : brackets
                   TkSpecialLBracket -> kind : brackets
                   TkSpecialLBrace -> kind : brackets
                   TkSpecialRParen -> drop 1 brackets
+                  TkSpecialUnboxedRParen -> drop 1 brackets
                   TkSpecialRBracket -> drop 1 brackets
                   TkSpecialRBrace -> drop 1 brackets
                   _ -> brackets
               next = go (Just kind) brackets' rest
-           in if supportedToken prev brackets tok then next else tok : next
+           in if supportedToken recordBraces prev brackets tok then next else tok : next
 
 -- | The token kinds that the ported grammar supports. A token kind is here
--- only when each megaparsec branch that the token can start is ported. The
--- arguments are the kind of the token before and the stack of open
--- brackets.
-supportedToken :: Maybe LexTokenKind -> [LexTokenKind] -> LexToken -> Bool
-supportedToken prev brackets tok =
+-- only when each megaparsec branch that the token can start is ported, or
+-- the flatparse branch stops with 'unsupported'. The arguments tell if a
+-- brace can open a record declaration, the kind of the token before and the
+-- stack of open brackets.
+supportedToken :: Bool -> Maybe LexTokenKind -> [LexTokenKind] -> LexToken -> Bool
+supportedToken recordBraces prev brackets tok =
   case lexTokenKind tok of
     TkKeywordDo -> True
     TkKeywordCase -> True
@@ -134,8 +146,8 @@ supportedToken prev brackets tok =
     -- Multi-way if and list comprehensions are not ported.
     TkReservedPipe -> prev /= Just TkKeywordIf && take 1 brackets /= [TkSpecialLBracket]
     TkSpecialSemicolon -> True
-    -- Record braces are not ported.
-    TkSpecialLBrace -> prev `elem` map Just [TkKeywordDo, TkKeywordOf, TkKeywordLet, TkKeywordWhere]
+    -- Record expressions and record patterns are not ported.
+    TkSpecialLBrace -> recordBraces || prev `elem` map Just [TkKeywordDo, TkKeywordOf, TkKeywordLet, TkKeywordWhere]
     TkSpecialRBrace -> True
     TkKeywordUnderscore -> True
     TkReservedAt -> True
@@ -145,6 +157,12 @@ supportedToken prev brackets tok =
     TkReservedDoubleColon -> True
     TkReservedDoubleArrow -> True
     TkKeywordForall -> True
+    TkKeywordData -> True
+    TkKeywordNewtype -> True
+    TkKeywordClass -> True
+    TkKeywordInstance -> True
+    TkKeywordDeriving -> True
+    TkKeywordDefault -> True
     TkVarId {} -> True
     TkConId {} -> True
     TkQVarId {} -> True
@@ -163,6 +181,12 @@ supportedToken prev brackets tok =
     TkStringHash {} -> True
     TkSpecialLParen -> True
     TkSpecialRParen -> True
+    -- Expressions and patterns stop with 'unsupported' at these tokens.
+    TkSpecialUnboxedLParen -> True
+    TkSpecialUnboxedRParen -> True
+    TkTHQuoteTick -> True
+    TkQuasiQuote {} -> True
+    TkImplicitParam {} -> True
     TkSpecialLBracket -> True
     TkSpecialRBracket -> True
     TkSpecialComma -> True

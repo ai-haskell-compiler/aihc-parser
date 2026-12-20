@@ -1,3 +1,5 @@
+{-# LANGUAGE MultiWayIf #-}
+
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Monad
 -- Description : The parser monad of the flatparse parser
@@ -85,6 +87,7 @@ module Aihc.Parser.Internal.Flat.Monad
     semiSep,
     bracedSemiSep,
     bracedSemiSep1,
+    plainSemiSep1,
     delimited,
     withClassicIf,
   )
@@ -284,7 +287,12 @@ hiddenAt env grant i =
 -- | The kinds of the next two tokens, as two @anySingle@ calls of the
 -- megaparsec parser see them in a lookahead. The megaparsec parser sees a
 -- virtual @;@ or @}@ where the layout rule hides a token. This parser gives
--- 'TkSpecialSemicolon' for such a token. Fail if there are not two tokens.
+-- 'TkSpecialSemicolon' for such a token.
+--
+-- If the next token is the visible end of the input, the first
+-- @anySingle@ takes it and the second fails. A megaparsec lookahead that
+-- fails after it consumed a token also consumes the token. Thus this parser
+-- then fails after the token.
 peekTwoTokenKinds :: P (LexTokenKind, LexTokenKind)
 peekTwoTokenKinds = do
   i <- tokIndex
@@ -293,9 +301,10 @@ peekTwoTokenKinds = do
   let kindAt j
         | hiddenAt env grant j = TkSpecialSemicolon
         | otherwise = lexTokenKind (tokenAt env j)
-  if i + 1 < envCount env
-    then pure (kindAt i, kindAt (i + 1))
-    else failHere
+  if
+    | i + 1 < envCount env -> pure (kindAt i, kindAt (i + 1))
+    | i < envCount env && not (hiddenAt env grant i) -> FP.err (FlatFailure (i + 1))
+    | otherwise -> failHere
 
 -- | The tokens from the next token to the end of the input, for a scan in
 -- a lookahead. The flag is 'True' if the layout rule hides the token in the
@@ -554,6 +563,14 @@ bracedSemiSep1 kind item = do
   case items of
     [] -> failHere
     _ -> pure items
+
+-- | 'Aihc.Parser.Internal.Common.plainSemiSep1': items with semicolons
+-- between them, without a block.
+plainSemiSep1 :: P a -> P [a]
+plainSemiSep1 item = do
+  items <- semiSep item
+  guardP (not (null items))
+  pure items
 
 -- | Tokens before which a pending layout block is empty.
 flushesPendingLayout :: LexTokenKind -> Bool

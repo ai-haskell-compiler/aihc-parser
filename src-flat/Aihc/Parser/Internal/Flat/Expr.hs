@@ -17,6 +17,8 @@ module Aihc.Parser.Internal.Flat.Expr
     equationRhsParser,
     functionHeadParser,
     functionBindDecl,
+    functionBindValue,
+    typedSignaturePrefixParser,
     startsWithTypeSig,
     typedBindingOrSignatureParser,
   )
@@ -287,14 +289,27 @@ whereClauseParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.localDeclsParser'.
 --
--- Missing: pragmas, implicit parameters, fixity declarations and
--- multiplicity tags. Each starts with a token that is not supported.
+-- Missing: pragmas, fixity declarations and multiplicity tags. Each starts
+-- with a token that is not supported.
 localDeclsParser :: P Decl
 localDeclsParser = do
   typeSigPrefix <- startsWithTypeSig
-  (if typeSigPrefix then localTypeSigDeclsParser else failHere)
+  implicitParamDeclParser
+    <|> (if typeSigPrefix then localTypeSigDeclsParser else failHere)
     <|> localFunctionDeclParser
     <|> localPatternDeclParser
+
+-- | 'Aihc.Parser.Internal.Expr.implicitParamDeclParser'.
+implicitParamDeclParser :: P Decl
+implicitParamDeclParser = withSpanAnn DeclSourceSpan $ do
+  name <- tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkImplicitParam ident -> Just ident
+      _ -> Nothing
+  expectedTok TkReservedEquals
+  rhsExpr <- exprParser
+  whereDecls <- optional whereClauseParser
+  pure (DeclImplicitParam name rhsExpr whereDecls)
 
 -- | 'Aihc.Parser.Internal.Expr.localTypeSigDeclsParser'.
 localTypeSigDeclsParser :: P Decl
@@ -315,15 +330,21 @@ startsWithTypeSig = do
     expectedTok TkReservedDoubleColon
   pure (isJust found)
 
+-- | 'Aihc.Parser.Internal.Common.typedSignaturePrefixParser'.
+typedSignaturePrefixParser :: P Type -> P ([UnqualifiedName], Type)
+typedSignaturePrefixParser typeSigParser = do
+  names <- binderNameParser `sepBy1` expectedTok TkSpecialComma
+  expectedTok TkReservedDoubleColon
+  ty <- typeSigParser
+  pure (names, ty)
+
 -- | 'Aihc.Parser.Internal.Common.typedBindingOrSignatureParser' with the
 -- binding of 'Aihc.Parser.Internal.Expr.localTypeSigDeclsParser' and
 -- 'Aihc.Parser.Internal.Decl.typeSigOrPatternTypeSigDeclParser'. The two
 -- bindings are the same.
 typedBindingOrSignatureParser :: P Type -> P Decl
 typedBindingOrSignatureParser typeSigParser = do
-  names <- binderNameParser `sepBy1` expectedTok TkSpecialComma
-  expectedTok TkReservedDoubleColon
-  ty <- typeSigParser
+  (names, ty) <- typedSignaturePrefixParser typeSigParser
   nextKind <- peekTokenKind
   if nextKind == Just TkReservedEquals || nextKind == Just TkReservedPipe
     then case names of
@@ -457,20 +478,23 @@ infixOperatorNameParser =
 
 -- | 'Aihc.Parser.Internal.Common.functionBindDecl'.
 functionBindDecl :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
-functionBindDecl span' headForm name pats rhs =
-  DeclValue $
-    case pats of
-      [] -> PatternBind NoMultiplicityTag (PVar name) rhs
-      _ ->
-        FunctionBind
-          name
-          [ Match
-              { matchSourceSpan = span',
-                matchHeadForm = headForm,
-                matchPats = pats,
-                matchRhs = rhs
-              }
-          ]
+functionBindDecl span' headForm name pats rhs = DeclValue (functionBindValue span' headForm name pats rhs)
+
+-- | 'Aihc.Parser.Internal.Common.functionBindValue'.
+functionBindValue :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> ValueDecl
+functionBindValue span' headForm name pats rhs =
+  case pats of
+    [] -> PatternBind NoMultiplicityTag (PVar name) rhs
+    _ ->
+      FunctionBind
+        name
+        [ Match
+            { matchSourceSpan = span',
+              matchHeadForm = headForm,
+              matchPats = pats,
+              matchRhs = rhs
+            }
+        ]
 
 -- | 'Aihc.Parser.Internal.Expr.doExprParser'.
 doExprParser :: P Expr
@@ -622,6 +646,15 @@ simpleAtomExprParser = do
     TkString x -> literal tok (EString x (lexTokenText tok))
     TkStringHash x txt -> literal tok (EStringHash x txt)
     TkKeywordUnderscore -> literal tok (EVar (mkNameAt tok Nothing NameVarId "_"))
+    TkQuasiQuote quoter body -> literal tok (EQuasiQuote quoter body)
+    -- The megaparsec parser takes an implicit parameter before it calls
+    -- 'Aihc.Parser.Internal.Expr.simpleAtomExprParserWith', in
+    -- 'Aihc.Parser.Internal.Expr.recordBaseAtomExprParserWith' and
+    -- 'Aihc.Parser.Internal.Expr.atomExprParserWith'. Each call of this
+    -- parser is in one of the two, or has a keyword as the next token.
+    TkImplicitParam name -> literal tok (EImplicitParam name)
+    TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
+    TkTHQuoteTick -> unsupported "Template Haskell name quotes"
     _ -> varExprParser
   where
     literal tok value = ESourceSpan (lexTokenSpan tok) value <$ anySingle

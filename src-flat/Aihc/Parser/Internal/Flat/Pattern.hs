@@ -19,6 +19,7 @@ module Aihc.Parser.Internal.Flat.Pattern
     apatParser,
     checkPattern,
     binderNameParser,
+    operatorUnqualifiedNameParser,
   )
 where
 
@@ -142,7 +143,7 @@ asApatParser = withSpanAnn PSourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Pattern.nonAsApatParser'.
 --
--- Missing: type binders, explicit type patterns, quasi quotes and splices.
+-- Missing: type binders, explicit type patterns and splices.
 nonAsApatParser :: P Pattern
 nonAsApatParser = do
   tok <- peekToken
@@ -158,6 +159,8 @@ nonAsApatParser = do
     TkStringHash {} -> literalPatternParser
     TkSpecialLBracket -> listPatternParser
     TkSpecialLParen -> parenOrTuplePatternParser
+    TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
+    TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ anySingle
     _ -> varOrConPatternParser
 
 strictPatternParser :: P Pattern

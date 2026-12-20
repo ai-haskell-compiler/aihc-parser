@@ -19,6 +19,11 @@ module Aihc.Parser.Internal.Flat.Type
   ( typeParser,
     typeSignatureParser,
     typeAtomParser,
+    typeAppParser,
+    typeInfixParser,
+    arrowKindParser,
+    forallTelescopeParser,
+    contextItemsParserWith,
   )
 where
 
