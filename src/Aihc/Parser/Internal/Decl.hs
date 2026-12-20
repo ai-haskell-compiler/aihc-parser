@@ -1123,11 +1123,11 @@ typeDataDeclParser = withSpanAnn DeclSourceSpan $ do
 -- No labelled fields, no strictness annotations
 typeDataConDeclParser :: TokParser DataConDecl
 typeDataConDeclParser = withSpanAnn DataConSourceSpan $ do
-  (_forallVars, context) <- dataConQualifiersParser
-  MP.try (typeDataConPrefixParser context) <|> typeDataConInfixParser context
+  (forallVars, context) <- dataConQualifiersParser
+  MP.try (typeDataConPrefixParser forallVars context) <|> typeDataConInfixParser forallVars context
 
-typeDataConPrefixParser :: [Type] -> TokParser DataConDecl
-typeDataConPrefixParser context = do
+typeDataConPrefixParser :: [TyVarBinder] -> [Type] -> TokParser DataConDecl
+typeDataConPrefixParser forallVars context = do
   conName <- constructorUnqualifiedNameParser <|> parens constructorOperatorUnqualifiedNameParser
   -- Parse arguments (no strictness, no records).
   -- Use typeAtomParser to keep adjacent atoms as separate fields instead of
@@ -1135,13 +1135,13 @@ typeDataConPrefixParser context = do
   args <- MP.many typeDataConArgParser
   -- If a constructor operator follows, this declaration is actually infix.
   MP.notFollowedBy constructorOperatorParser
-  pure (PrefixCon [] context conName args)
+  pure (PrefixCon forallVars context conName args)
 
-typeDataConInfixParser :: [Type] -> TokParser DataConDecl
-typeDataConInfixParser context = do
+typeDataConInfixParser :: [TyVarBinder] -> [Type] -> TokParser DataConDecl
+typeDataConInfixParser forallVars context = do
   lhs <- typeDataConArgParser
   op <- constructorOperatorUnqualifiedNameParser <|> backtickConstructorUnqualifiedParser
-  InfixCon [] context lhs op <$> typeDataConArgParser
+  InfixCon forallVars context lhs op <$> typeDataConArgParser
   where
     backtickConstructorUnqualifiedParser = do
       expectedTok TkSpecialBacktick
