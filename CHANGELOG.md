@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Do not add parentheses around a TH splice of a qualified variable before a record dot.
+  The pretty printer now prints `$A.x.field`, not `($A.x).field`.
+  GHC parses the two forms as the same field access.
+
 ## [9.0.0.3] - 2026-12-20
 
 ### Fixed
