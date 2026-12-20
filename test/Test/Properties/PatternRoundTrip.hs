@@ -5,10 +5,10 @@ module Test.Properties.PatternRoundTrip
   )
 where
 
-import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parsePattern)
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addPatternParens)
 import Aihc.Parser.Syntax
+import BothParsers (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parsePattern)
 import Data.Text qualified as T
 import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)

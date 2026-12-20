@@ -5,9 +5,9 @@ module Test.Oracle.Suite
   )
 where
 
-import Aihc.Parser (ParserConfig (..), TraceEntry (..), defaultConfig, parseModuleWithTrace, tokenKindWithoutSpacing)
 import Aihc.Parser.Lex (LexToken (..))
 import Aihc.Parser.Syntax qualified as Syntax
+import BothParsers (ParserConfig (..), TraceEntry (..), defaultConfig, parseModuleWithTrace, tokenKindWithoutSpacing)
 import Control.Monad (when)
 import Data.Text (Text)
 import Data.Text qualified as T

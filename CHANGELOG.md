@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Add a dependency on `flatparse`.
+  The library has a second parser, made with `flatparse`, in the internal module `Aihc.Parser.Internal.Flat`.
+  This parser is not complete, and the public parse functions do not use it.
+  The test suite runs it next to the current parser and makes sure that the two parsers agree.
+
 ## [9.0.0.3] - 2026-12-20
 
 ### Fixed

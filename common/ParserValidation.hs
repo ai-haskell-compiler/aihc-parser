@@ -11,8 +11,8 @@ module ParserValidation
   )
 where
 
-import Aihc.Parser (ParserConfig (..), defaultConfig, formatParseErrors, parseModule)
 import Aihc.Parser.Syntax qualified as Syntax
+import BothParsers (ParserConfig (..), defaultConfig, formatParseErrors, parseModule)
 import Control.DeepSeq (NFData)
 import Data.Algorithm.Diff (PolyDiff (..), getDiff)
 import Data.Data (Data (..))

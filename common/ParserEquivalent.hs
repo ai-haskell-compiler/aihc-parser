@@ -23,16 +23,6 @@ module ParserEquivalent
   )
 where
 
-import Aihc.Parser
-  ( ParseResult (..),
-    ParserConfig (..),
-    defaultConfig,
-    formatParseErrors,
-    parseDecl,
-    parseExpr,
-    parseModule,
-    parsePattern,
-  )
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Shorthand (Shorthand (..))
 import Aihc.Parser.Syntax
@@ -45,6 +35,16 @@ import Aihc.Parser.Syntax
     editionFromExtensionSettings,
     effectiveExtensions,
     parseExtensionSettingName,
+  )
+import BothParsers
+  ( ParseResult (..),
+    ParserConfig (..),
+    defaultConfig,
+    formatParseErrors,
+    parseDecl,
+    parseExpr,
+    parseModule,
+    parsePattern,
   )
 import Data.Aeson ((.!=), (.:), (.:?))
 import Data.Aeson.Types (parseEither, withObject)

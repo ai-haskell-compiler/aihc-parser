@@ -4,7 +4,6 @@
 
 module Main (main) where
 
-import Aihc.Parser
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
@@ -14,6 +13,7 @@ import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Aihc.Parser.Types (mkTokStreamFromTokens)
+import BothParsers
 import Control.DeepSeq (rnf)
 import Control.Exception (ErrorCall, evaluate, try)
 import Data.Char (ord)

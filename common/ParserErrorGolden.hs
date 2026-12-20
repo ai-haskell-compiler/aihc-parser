@@ -12,8 +12,8 @@ module ParserErrorGolden
 where
 
 import Aihc.Cpp (Result (..))
-import Aihc.Parser (ParserConfig (..), defaultConfig, formatParseErrors, parseModule)
 import Aihc.Parser.Syntax qualified as Syntax
+import BothParsers (ParserConfig (..), defaultConfig, formatParseErrors, parseModule)
 import CppSupport (cppEnabledInSource, preprocessForParserWithoutIncludes)
 import Data.Aeson ((.:))
 import Data.Aeson.Key qualified as Key

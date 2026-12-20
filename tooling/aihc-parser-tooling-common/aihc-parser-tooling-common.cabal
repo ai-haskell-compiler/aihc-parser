@@ -13,6 +13,7 @@ description:
 library
   hs-source-dirs: ../../common
   exposed-modules:
+    BothParsers
     ConcurrentProgress
     CppSupport
     ExtensionSupport
