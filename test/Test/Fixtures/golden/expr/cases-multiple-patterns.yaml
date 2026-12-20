@@ -1,0 +1,8 @@
+extensions: [LambdaCase]
+input: |
+  \cases
+    Just x y -> x
+    _ z | z -> z
+ast: |-
+  ELambdaCases [LambdaCaseAlt [PCon "Just" [], PVar "x", PVar "y"] (EVar "x"), LambdaCaseAlt [PWildcard, PVar "z"] (GuardedRhss [GuardedRhs {[GuardExpr (EVar "z")], EVar "z"}])]
+status: pass

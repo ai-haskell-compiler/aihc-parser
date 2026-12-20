@@ -97,15 +97,8 @@ isComment kind =
 
 -- | The tokens that the ported grammar does not support.
 unsupportedTokens :: [LexToken] -> [LexToken]
-unsupportedTokens tokens0 = go Nothing [] tokens0
+unsupportedTokens = go Nothing []
   where
-    -- A @data@ or @newtype@ declaration has no expressions. Thus a brace in
-    -- it opens a record declaration or a block.
-    recordBraces =
-      case map lexTokenKind (take 1 tokens0) of
-        [TkKeywordData] -> True
-        [TkKeywordNewtype] -> True
-        _ -> False
     -- The arguments are the kind of the previous token and the stack of
     -- open brackets.
     go prev brackets tokens =
@@ -125,15 +118,14 @@ unsupportedTokens tokens0 = go Nothing [] tokens0
                   TkSpecialRBrace -> drop 1 brackets
                   _ -> brackets
               next = go (Just kind) brackets' rest
-           in if supportedToken recordBraces prev brackets tok then next else tok : next
+           in if supportedToken prev brackets tok then next else tok : next
 
 -- | The token kinds that the ported grammar supports. A token kind is here
 -- only when each megaparsec branch that the token can start is ported, or
--- the flatparse branch stops with 'unsupported'. The arguments tell if a
--- brace can open a record declaration, the kind of the token before and the
--- stack of open brackets.
-supportedToken :: Bool -> Maybe LexTokenKind -> [LexTokenKind] -> LexToken -> Bool
-supportedToken recordBraces prev brackets tok =
+-- the flatparse branch stops with 'unsupported'. The arguments are the kind
+-- of the token before and the stack of open brackets.
+supportedToken :: Maybe LexTokenKind -> [LexTokenKind] -> LexToken -> Bool
+supportedToken prev brackets tok =
   case lexTokenKind tok of
     TkKeywordDo -> True
     TkKeywordCase -> True
@@ -146,8 +138,10 @@ supportedToken recordBraces prev brackets tok =
     -- Multi-way if and list comprehensions are not ported.
     TkReservedPipe -> prev /= Just TkKeywordIf && take 1 brackets /= [TkSpecialLBracket]
     TkSpecialSemicolon -> True
-    -- Record expressions and record patterns are not ported.
-    TkSpecialLBrace -> recordBraces || prev `elem` map Just [TkKeywordDo, TkKeywordOf, TkKeywordLet, TkKeywordWhere]
+    -- Multi-way if in explicit braces is not ported.
+    TkSpecialLBrace -> prev /= Just TkKeywordIf
+    TkReservedBackslash -> True
+    TkRecordDot -> True
     TkSpecialRBrace -> True
     TkKeywordUnderscore -> True
     TkReservedAt -> True

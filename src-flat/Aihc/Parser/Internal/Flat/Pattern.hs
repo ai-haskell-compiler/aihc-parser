@@ -20,6 +20,7 @@ module Aihc.Parser.Internal.Flat.Pattern
     checkPattern,
     binderNameParser,
     operatorUnqualifiedNameParser,
+    isConLikeName,
   )
 where
 
@@ -226,23 +227,45 @@ floatLiteralParser =
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Pattern.varOrConPatternParser'.
---
--- Missing: record patterns. The token check lets a @{@ through only after
--- @do@, thus a constructor is not followed by @{@ here.
 varOrConPatternParser :: P Pattern
 varOrConPatternParser = do
+  start <- tokIndex
   (tok, name) <- tokenSatisfy $ \tok -> (,) tok <$> identifierName tok
   next <- peekTokenKind
   let ann = lexTokenSpan tok
   case next of
     Just TkSpecialLBrace
-      | isConLikeName name -> unsupported "record patterns are not ported"
+      | isConLikeName name -> do
+          (fields, hasWildcard) <- recordPatternBracesParser
+          recordSpan <- spanFrom start
+          pure (PSourceSpan recordSpan (PRecord name fields hasWildcard))
     _ ->
       pure $
         PSourceSpan ann $
           if isConLikeName name
             then PCon name [] []
             else PVar (nameToUnqualified name)
+
+-- | 'Aihc.Parser.Internal.Pattern.recordPatternFieldListParser' in
+-- braces.
+recordPatternBracesParser :: P ([RecordField Pattern], Bool)
+recordPatternBracesParser = do
+  expectedTok TkSpecialLBrace
+  delimited $ do
+    out <- recordFieldsWithWildcardsParser (sepEndBy recordFieldPatternParser (expectedTok TkSpecialComma))
+    expectedTok TkSpecialRBrace
+    pure out
+
+-- | 'Aihc.Parser.Internal.Pattern.recordFieldPatternParser'.
+recordFieldPatternParser :: P (RecordField Pattern)
+recordFieldPatternParser = do
+  field <- recordFieldNameParser
+  hasEquals <- optionalTok TkReservedEquals
+  if hasEquals
+    then do
+      pat <- subpatternWithBareViewParser
+      pure (RecordField field pat False)
+    else pure (RecordField field (PVar (nameToUnqualified field)) True)
 
 -- | 'Aihc.Parser.Internal.Pattern.listPatternParser'.
 listPatternParser :: P Pattern
@@ -282,39 +305,47 @@ subpatternWithBareViewParser = do
 -- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser', for boxed
 -- parentheses.
 --
--- Missing: unboxed tuples and sums, and record patterns of a constructor
--- operator.
+-- Missing: unboxed tuples and sums.
 parenOrTuplePatternParser :: P Pattern
 parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
   expectedTok TkSpecialLParen
-  delimited $ do
+  content <- delimited $ do
     next <- peekTokenKind
     case next of
       Just TkSpecialRParen -> do
         expectedTok TkSpecialRParen
-        pure (PTuple Boxed [])
+        pure (Right (PTuple Boxed []))
       Just TkSpecialComma -> do
         commas <- some (expectedTok TkSpecialComma)
         expectedTok TkSpecialRParen
-        pure (PBuiltinCon (BuiltinTuple Boxed (length commas + 1)) [] [])
+        pure (Right (PBuiltinCon (BuiltinTuple Boxed (length commas + 1)) [] []))
       _ -> do
         mView <- viewPatternParser
-        maybe tupleOrParenPatternParser pure mView
+        maybe tupleOrParenPatternParser (pure . Right) mView
+  -- A constructor operator in parentheses can have record braces after the
+  -- closing parenthesis. The braces are outside the parentheses, thus the
+  -- check is here.
+  case content of
+    Right pat -> pure pat
+    Left (con, inner) -> do
+      next <- peekTokenKind
+      case next of
+        Just TkSpecialLBrace -> do
+          (fields, hasWildcard) <- recordPatternBracesParser
+          pure (PRecord con fields hasWildcard)
+        _ -> pure inner
   where
     parenOrSymConParser isBareOperator inner =
       case peelPatternSourceSpan inner of
         PVar name
           | isBareOperator,
             unqualifiedNameType name == NameVarSym ->
-              pure inner
+              Right inner
         PCon con [] []
           | isBareOperator,
-            nameType con == NameConSym -> do
-              next <- peekRawTokenKindAt 0
-              case next of
-                Just TkSpecialLBrace -> unsupported "record patterns are not ported"
-                _ -> pure inner
-        _ -> pure (PParen inner)
+            nameType con == NameConSym ->
+              Left (con, inner)
+        _ -> Right (PParen inner)
 
     viewPatternParser = optional . try $ do
       expr <- exprParser <* lookAhead (expectedTok TkReservedRightArrow)
@@ -331,13 +362,13 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
           (_, second) <- parenPatElementParser
           more <- many (expectedTok TkSpecialComma *> (snd <$> parenPatElementParser))
           expectedTok TkSpecialRParen
-          pure (PTuple Boxed (first : second : more))
+          pure (Right (PTuple Boxed (first : second : more)))
         else do
           orAlts <- orPatternAltsParser
           expectedTok TkSpecialRParen
           case orAlts of
-            _ : _ -> pure (POr (first : orAlts))
-            [] -> parenOrSymConParser isBareOp first
+            _ : _ -> pure (Right (POr (first : orAlts)))
+            [] -> pure (parenOrSymConParser isBareOp first)
 
     orPatternAltsParser = do
       orPatterns <- isExtensionEnabled OrPatterns

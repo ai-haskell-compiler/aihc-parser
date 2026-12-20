@@ -26,7 +26,7 @@ where
 
 import Aihc.Parser.Internal.Flat.Common
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, patParser, patternParser)
+import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, isConLikeName, patParser, patternParser)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
@@ -101,11 +101,12 @@ infixOperatorParser =
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParser'.
 --
--- Missing: SCC pragmas, lambdas, @mdo@ and @proc@.
+-- Missing: SCC pragmas, @mdo@ and @proc@.
 lexpParser :: P Expr
 lexpParser = do
   tok <- peekToken
   case lexTokenKind tok of
+    TkReservedBackslash -> lambdaExprParser
     TkKeywordIf -> ifExprParser
     TkKeywordDo -> doExprParser
     TkKeywordCase -> caseExprParser
@@ -130,6 +131,7 @@ lexpBlockParserForToken kind =
     TkKeywordDo -> Just doExprParser
     TkKeywordCase -> Just caseExprParser
     TkKeywordLet -> Just letExprParser
+    TkReservedBackslash -> Just lambdaExprParser
     _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.ifExprParser'.
@@ -162,6 +164,44 @@ caseExprParser = withSpanAnn ESourceSpan $ do
   scrutinee <- exprParser
   expectedTok TkKeywordOf
   ECase scrutinee <$> bracedSemiSep BlockCaseAlts caseAltParser
+
+-- | 'Aihc.Parser.Internal.Expr.lambdaExprParser'. The token after the
+-- backslash selects the form. The megaparsec parser tries the forms in
+-- sequence, but each form fails without consuming a token unless its first
+-- token is there.
+lambdaExprParser :: P Expr
+lambdaExprParser = withSpanAnn ESourceSpan $ do
+  expectedTok TkReservedBackslash
+  next <- peekTokenKind
+  case next of
+    Just TkKeywordCase -> do
+      expectedTok TkKeywordCase
+      ELambdaCase <$> bracedSemiSep BlockCaseAlts caseAltParser
+    Just (TkVarId "cases") -> do
+      lambdaCaseEnabled <- isExtensionEnabled LambdaCase
+      if lambdaCaseEnabled
+        then do
+          expectedTok (TkVarId "cases")
+          ELambdaCases <$> bracedSemiSep BlockCaseAlts lambdaCaseAltParser
+        else lambdaPatsParser
+    _ -> lambdaPatsParser
+  where
+    lambdaPatsParser = do
+      pats <- some apatParser
+      expectedTok TkReservedRightArrow
+      ELambdaPats pats <$> exprParser
+
+-- | 'Aihc.Parser.Internal.Expr.lambdaCaseAltParser'.
+lambdaCaseAltParser :: P LambdaCaseAlt
+lambdaCaseAltParser = withSpan $ do
+  pats <- many apatParser
+  rhs <- rhsParser
+  pure $ \span' ->
+    LambdaCaseAlt
+      { lambdaCaseAltSourceSpan = span',
+        lambdaCaseAltPats = pats,
+        lambdaCaseAltRhs = rhs
+      }
 
 -- | 'Aihc.Parser.Internal.Expr.caseAltParser'.
 caseAltParser :: P (CaseAlt Expr)
@@ -589,15 +629,65 @@ appExprParser = do
       appSpan <- spanFrom start
       pure (ESourceSpan appSpan (foldl EApp first rest))
 
--- | 'Aihc.Parser.Internal.Expr.atomOrRecordExprParser'.
---
--- Missing: record braces and record dots.
+-- | 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 atomOrRecordExprParser :: P Expr
 atomOrRecordExprParser = do
   tok <- peekToken
   if startsAtomOnlyForm (lexTokenKind tok)
     then atomExprParser
-    else simpleAtomExprParser
+    else simpleAtomExprParser >>= applyRecordSuffixes
+
+-- | Record braces and record dots after an atom.
+applyRecordSuffixes :: Expr -> P Expr
+applyRecordSuffixes e = do
+  next <- peekTokenKind
+  case next of
+    Just TkSpecialLBrace -> do
+      (fields, hasWildcard) <- recordBracesParser
+      let result =
+            case peelExprSourceSpan e of
+              EVar name
+                | isConLikeName name ->
+                    ERecordCon name (map normalizeField fields) hasWildcard
+              _ -> ERecordUpd e (map normalizeField fields)
+      applyRecordSuffixes result
+    Just TkRecordDot
+      | recordDotMayFollow e -> do
+          recordDotEnabled <- isExtensionEnabled OverloadedRecordDot
+          if recordDotEnabled
+            then do
+              expectedTok TkRecordDot
+              fieldName <- recordFieldNameParser
+              applyRecordSuffixes (EGetField e fieldName)
+            else pure e
+    _ -> pure e
+  where
+    normalizeField (fieldName, mExpr, sp) =
+      case mExpr of
+        Just expr' -> RecordField fieldName expr' False
+        Nothing -> RecordField fieldName (ESourceSpan sp (EVar fieldName)) True
+
+    recordDotMayFollow expr =
+      case expr of
+        ESourceSpan _ sub -> recordDotMayFollow sub
+        ETypeSyntax TypeSyntaxExplicitNamespace _ -> False
+        _ -> True
+
+-- | 'Aihc.Parser.Internal.Expr.recordBracesParser'.
+recordBracesParser :: P ([(Name, Maybe Expr, SourceSpan)], Bool)
+recordBracesParser = do
+  expectedTok TkSpecialLBrace
+  delimited $ do
+    out <- recordFieldsWithWildcardsParser (sepEndBy recordFieldBindingParser (expectedTok TkSpecialComma))
+    expectedTok TkSpecialRBrace
+    pure out
+
+-- | 'Aihc.Parser.Internal.Expr.recordFieldBindingParser'.
+recordFieldBindingParser :: P (Name, Maybe Expr, SourceSpan)
+recordFieldBindingParser = withSpan $ do
+  fieldName <- recordFieldNameParser
+  mAssign <- optionalTokThen TkReservedEquals exprParser
+  pure (fieldName,mAssign,)
 
 startsAtomOnlyForm :: LexTokenKind -> Bool
 startsAtomOnlyForm kind =
@@ -606,6 +696,7 @@ startsAtomOnlyForm kind =
     TkKeywordDo -> True
     TkKeywordCase -> True
     TkKeywordLet -> True
+    TkReservedBackslash -> True
     _ -> False
 
 -- | 'Aihc.Parser.Internal.Expr.atomExprParser'.
@@ -617,6 +708,7 @@ atomExprParser = do
     TkKeywordDo -> blockAtom doExprParser
     TkKeywordCase -> blockAtom caseExprParser
     TkKeywordLet -> blockAtom letExprParser
+    TkReservedBackslash -> lambdaExprParser
     _ -> simpleAtomExprParser
   where
     blockAtom parser = do
@@ -699,8 +791,7 @@ operatorExprNameParser =
 
 -- | 'Aihc.Parser.Internal.Expr.parenExprParser', for boxed parentheses.
 --
--- Missing: unboxed tuples and sums, record-dot projections and arrow-tail
--- sections.
+-- Missing: unboxed tuples and sums, and arrow-tail sections.
 parenExprParser :: P Expr
 parenExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkSpecialLParen
@@ -732,7 +823,8 @@ parenExprParser = withSpanAnn ESourceSpan $ do
         _ -> False
 
     parseBoxedContent =
-      try parseSectionR
+      try parseProjectionSection
+        <|> try parseSectionR
         <|> do
           mBase <- optional (try negateExprParser <|> lexpParser)
           case mBase of
@@ -759,6 +851,13 @@ parenExprParser = withSpanAnn ESourceSpan $ do
                         Nothing -> do
                           finalExpr <- withTypeSig fullInfix >>= maybeViewPattern
                           finishBoxed (Just finalExpr)
+
+    parseProjectionSection = do
+      recordDotEnabled <- isExtensionEnabled OverloadedRecordDot
+      guardP recordDotEnabled
+      fields <- some (expectedTok TkRecordDot *> recordFieldNameParser)
+      expectedTok TkSpecialRParen
+      pure (EParen (EGetFieldProjection fields))
 
     parseSectionR = do
       op <- reservedAtSectionOperatorParser <|> infixOperatorParser

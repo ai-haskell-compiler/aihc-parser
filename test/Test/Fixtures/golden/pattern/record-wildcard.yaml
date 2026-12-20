@@ -1,0 +1,6 @@
+extensions: [RecordWildCards]
+input: |
+  Rec {field = x, ..}
+ast: |-
+  PRecord "Rec" {"field" = PVar "x", ..}
+status: pass

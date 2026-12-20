@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Common
 -- Description : Shared helpers of the flatparse parser
@@ -13,6 +15,8 @@ module Aihc.Parser.Internal.Flat.Common
     parens,
     sepBy1,
     sepEndBy,
+    recordFieldNameParser,
+    recordFieldsWithWildcardsParser,
   )
 where
 
@@ -62,3 +66,35 @@ sepEndBy p sep = sepEndBy1 <|> pure []
       x <- p
       rest <- (sep *> sepEndBy p sep) <|> pure []
       pure (x : rest)
+
+-- | 'Aihc.Parser.Internal.Common.recordFieldNameParser'.
+recordFieldNameParser :: P Name
+recordFieldNameParser = tokenSatisfy identifierName <|> parens operatorNameParser
+
+-- | 'Aihc.Parser.Internal.Common.operatorNameParser'.
+operatorNameParser :: P Name
+operatorNameParser =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkVarSym op -> Just (mkNameAt tok Nothing NameVarSym op)
+      TkConSym op -> Just (mkNameAt tok Nothing NameConSym op)
+      TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op)
+      TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op)
+      TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+      _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.recordFieldsWithWildcardsParser'. The
+-- 'Bool' is 'True' if the fields end with @..@.
+recordFieldsWithWildcardsParser :: P [a] -> P ([a], Bool)
+recordFieldsWithWildcardsParser fieldsParser = do
+  rwcEnabled <- isExtensionEnabled RecordWildCards
+  fields <- fieldsParser
+  if rwcEnabled
+    then do
+      hasDotDot <- optionalTok TkReservedDotDot
+      if hasDotDot
+        then do
+          _ <- optionalTok TkSpecialComma
+          pure (fields, True)
+        else pure (fields, False)
+    else pure (fields, False)
