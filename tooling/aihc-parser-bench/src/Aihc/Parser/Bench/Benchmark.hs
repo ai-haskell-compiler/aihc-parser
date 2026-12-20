@@ -15,6 +15,7 @@ import Aihc.Parser.Bench.CLI (BenchOptions (..), ParserChoice (..))
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     lexWithAihcExtsWithCpp,
+    lexWithFlatExtsWithCpp,
     parseWithAihcExtsWithCpp,
     parseWithFlatExtsWithCpp,
     parseWithGhcExtsWithCpp,
@@ -210,7 +211,8 @@ selectParser includeMap opts =
    in case (benchParser opts, benchLexerOnly opts) of
         (ParserAihc, True) -> \e -> lexWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (ParserAihc, False) -> \e -> parseWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserFlat, _) -> \e -> parseWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (ParserFlat, True) -> \e -> lexWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (ParserFlat, False) -> \e -> parseWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (ParserHse, _) -> \e -> parseWithHseExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (ParserGhc, _) -> \e -> parseWithGhcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
 

@@ -15,6 +15,7 @@ module Aihc.Parser.Bench.Parsers
     parseWithAihcExts,
     parseWithAihcExtsWithCpp,
     parseWithFlatExtsWithCpp,
+    lexWithFlatExtsWithCpp,
     parseWithHseExts,
     parseWithHseExtsWithCpp,
     parseWithGhcExts,
@@ -36,7 +37,7 @@ import Aihc.Parser.Bench.Prepare
     prepareSourceAndExtensions,
   )
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule)
+import Aihc.Parser.Internal.Flat (FlatResult (..), flatModuleTokens, flatParseModule)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -106,6 +107,15 @@ parseWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName
         FlatUnsupported reason -> ParseFailure ("flatparse parser does not support: " ++ T.unpack reason)
         FlatParsed ([], m) -> m `deepseq` ParseSuccess
         FlatParsed (errs, _) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
+
+-- | Lex with the lexer of the flatparse parser (lexer-only mode). The
+-- tokens are the tokens that the flatparse parser parses, thus there is no
+-- layout step.
+lexWithFlatExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+lexWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+      config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
+   in flatModuleTokens config preprocessedSource `deepseq` ParseSuccess
 
 -- | Lex with aihc-parser using extensions from cabal file (lexer-only mode).
 -- Handles CPP preprocessing if CPP extension is enabled.

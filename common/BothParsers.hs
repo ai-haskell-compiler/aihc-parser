@@ -14,6 +14,10 @@
 --
 -- If the flatparse parser does not support the input yet, only the
 -- megaparsec parser runs.
+--
+-- Each parse function also compares the tokens of the flatparse lexer with
+-- the tokens of the old lexer, without the comments. The token lists must
+-- be equal.
 module BothParsers
   ( module Aihc.Parser,
     parseExpr,
@@ -46,10 +50,13 @@ import Aihc.Parser.Internal.Flat
     flatParsePattern,
     flatParseSignatureType,
     flatParseType,
+    lexFlatTokens,
   )
-import Aihc.Parser.Syntax (Decl, Expr, Module, Pattern, SourceSpan, Type)
+import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
+import Aihc.Parser.Syntax (Decl, Expr, Extension, Module, Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
 import Data.Text (Text)
 import Data.Text qualified as T
+import GHC.Arr (elems)
 
 parseExpr :: ParserConfig -> Text -> ParseResult Expr
 parseExpr = compareEntry "parseExpr" Megaparsec.parseExpr flatParseExpr
@@ -90,14 +97,15 @@ compareEntry ::
   ParseResult a
 compareEntry name megaparsec flat cfg input =
   let expected = megaparsec cfg input
-   in case flat cfg input of
-        FlatUnsupported _ -> expected
-        FlatParsed actual ->
-          case (expected, actual) of
-            (ParseOk a, ParseOk b)
-              | a == b -> expected
-            (ParseErr _, ParseErr _) -> expected
-            _ -> disagree name cfg input (showResult expected) (showResult actual)
+   in checkTokens name cfg (applyImpliedExtensions (parserExtensions cfg)) input $
+        case flat cfg input of
+          FlatUnsupported _ -> expected
+          FlatParsed actual ->
+            case (expected, actual) of
+              (ParseOk a, ParseOk b)
+                | a == b -> expected
+              (ParseErr _, ParseErr _) -> expected
+              _ -> disagree name cfg input (showResult expected) (showResult actual)
 
 showResult :: (Show a) => ParseResult a -> String
 showResult result =
@@ -107,12 +115,45 @@ showResult result =
 
 checkModule :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> ([(SourceSpan, Text)], Module)
 checkModule name cfg input expected@(errs, modu) =
-  case flatParseModule cfg input of
-    FlatUnsupported _ -> expected
-    FlatParsed actual@(flatErrs, flatModu)
-      | null errs && null flatErrs && modu == flatModu -> expected
-      | not (null errs) && not (null flatErrs) -> expected
-      | otherwise -> disagree name cfg input (show expected) (show actual)
+  checkTokens name cfg moduleExts input $
+    case flatParseModule cfg input of
+      FlatUnsupported _ -> expected
+      FlatParsed actual@(flatErrs, flatModu)
+        | null errs && null flatErrs && modu == flatModu -> expected
+        | not (null errs) && not (null flatErrs) -> expected
+        | otherwise -> disagree name cfg input (show expected) (show actual)
+  where
+    moduleExts =
+      applyExtensionSettings
+        (applyImpliedExtensions (parserExtensions cfg))
+        (readModuleHeaderExtensions input)
+
+-- | Compare the tokens of the flatparse lexer with the tokens of the old
+-- lexer, then give the value.
+checkTokens :: String -> ParserConfig -> [Extension] -> Text -> a -> a
+checkTokens name cfg exts input value
+  | expected == actual = value
+  | otherwise =
+      disagree
+        (name <> " (lexer)")
+        cfg
+        input
+        (show (firstDifference expected actual))
+        (show (firstDifference actual expected))
+  where
+    expected = filter (not . isComment . lexTokenKind) (scanRawTokens (parserSourceName cfg) exts input)
+    actual = elems (lexFlatTokens (parserSourceName cfg) exts input)
+    isComment kind =
+      case kind of
+        TkLineComment -> True
+        TkBlockComment -> True
+        _ -> False
+    firstDifference xs ys =
+      take 3 [x | (x, i) <- zip xs [0 :: Int ..], Just x /= lookupIndex i ys]
+    lookupIndex i ys =
+      case drop i ys of
+        y : _ -> Just y
+        [] -> Nothing
 
 disagree :: String -> ParserConfig -> Text -> String -> String -> a
 disagree name cfg input expected actual =

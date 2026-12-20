@@ -282,7 +282,7 @@ benchOptionsParser =
       )
     <*> switch
       ( long "lexer-only"
-          <> help "Lex but don't parse (aihc only)"
+          <> help "Lex but don't parse (aihc and flat only)"
       )
     <*> option
       auto

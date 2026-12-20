@@ -138,7 +138,7 @@ formatHuman :: BenchOptions -> Metrics -> String
 formatHuman opts = formatHumanLabelled (parserName (benchParser opts) ++ modeStr)
   where
     modeStr =
-      if benchLexerOnly opts && benchParser opts == ParserAihc
+      if benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat]
         then ", lexer-only"
         else ""
 
@@ -183,7 +183,7 @@ formatJson :: BenchOptions -> Metrics -> LBS.ByteString
 formatJson opts =
   formatJsonLabelled
     (parserName (benchParser opts))
-    (benchLexerOnly opts && benchParser opts == ParserAihc)
+    (benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat])
 
 -- | Format metrics as JSON under a caller-supplied parser label.
 formatJsonLabelled :: String -> Bool -> Metrics -> LBS.ByteString
@@ -222,7 +222,7 @@ formatCsv :: BenchOptions -> Metrics -> String
 formatCsv opts =
   formatCsvLabelled
     (parserName (benchParser opts))
-    (benchLexerOnly opts && benchParser opts == ParserAihc)
+    (benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat])
 
 -- | Format metrics as a CSV row under a caller-supplied parser label.
 formatCsvLabelled :: String -> Bool -> Metrics -> String

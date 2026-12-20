@@ -136,7 +136,7 @@ import Data.ByteString qualified as BS
 import Data.Maybe (isJust, maybeToList)
 import Data.Text (Text)
 import FlatParse.Stateful qualified as FP
-import GHC.Arr (Array, listArray, unsafeAt)
+import GHC.Arr (Array, numElements, unsafeAt)
 
 -- | The environment of the parser.
 data Env = Env
@@ -185,10 +185,10 @@ data FlatError
 
 type P = FP.Parser Env FlatError
 
--- | Run a parser over a list of tokens. The last token must be 'TkEOF'.
+-- | Run a parser over an array of tokens. The last token must be 'TkEOF'.
 --
 -- A failure gives the span of the token where the parser failed.
-runP :: P a -> ExtensionSet -> [LexToken] -> Either (Either Text SourceSpan) a
+runP :: P a -> ExtensionSet -> Array Int LexToken -> Either (Either Text SourceSpan) a
 runP parser extensions tokens =
   case FP.runParser parser env noGrant (BS.replicate count 0) of
     FP.OK value _ _ -> Right value
@@ -196,10 +196,10 @@ runP parser extensions tokens =
     FP.Err (FlatFailure i) -> Left (Right (consumedSpan env i i))
     FP.Fail -> Left (Right (consumedSpan env count count))
   where
-    count = length tokens
+    count = numElements tokens
     env =
       Env
-        { envTokens = listArray (0, count - 1) tokens,
+        { envTokens = tokens,
           envCount = count,
           envExtensions = extensions,
           envLayout = [],

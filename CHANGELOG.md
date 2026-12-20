@@ -28,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The public parse functions do not use it.
   The test suite runs it next to the current parser and makes sure that the two parsers agree.
   The main library does not depend on `flatparse`.
+- Give the `flat` parser its own lexer, which reads the UTF-8 bytes of the input and writes the tokens into an array.
+  This lexer is approximately 2 times faster than the current lexer and allocates approximately 3 times less memory.
+  For rare forms, such as pragmas and hexadecimal numbers, it uses the current lexer for one token.
+  The test suite makes sure that the two lexers give the same tokens.
+- The `aihc-parser-bench` option `--lexer-only` now also measures the lexer of the `flat` parser.
 
 ## [9.0.0.3] - 2026-12-20
 

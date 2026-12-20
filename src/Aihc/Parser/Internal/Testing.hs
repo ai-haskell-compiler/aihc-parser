@@ -18,6 +18,24 @@ module Aihc.Parser.Internal.Testing
     parseTypeFromTokens,
     readModuleHeaderExtensions,
     scanRawTokens,
+
+    -- * Parts of the lexer for the flatparse lexer
+    LexerEnv (..),
+    LexerState (..),
+    mkLexerEnv,
+    scanOneToken,
+    isIdentStart,
+    isIdentTail,
+    isConIdStart,
+    isVarIdentifierStartChar,
+    isSymbolicOpChar,
+    keywordTokenKind,
+    reservedOpTokenKind,
+    arrowOpTokenKind,
+    unicodeOpTokenKind,
+    prevTokenAllowsTightPrefix,
+    prevTokenAllowsRecordDot,
+    tokenEndsWithHash,
   )
 where
 

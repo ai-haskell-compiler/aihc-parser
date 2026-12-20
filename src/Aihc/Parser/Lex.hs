@@ -33,6 +33,19 @@ module Aihc.Parser.Lex
     layoutTransition,
     stepNextToken,
     closeImplicitLayoutContext,
+    scanOneToken,
+    isIdentStart,
+    isIdentTail,
+    isConIdStart,
+    isVarIdentifierStartChar,
+    isSymbolicOpChar,
+    keywordTokenKind,
+    reservedOpTokenKind,
+    arrowOpTokenKind,
+    unicodeOpTokenKind,
+    prevTokenAllowsTightPrefix,
+    prevTokenAllowsRecordDot,
+    tokenEndsWithHash,
   )
 where
 
