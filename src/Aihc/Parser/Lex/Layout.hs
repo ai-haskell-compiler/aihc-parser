@@ -150,7 +150,7 @@ openImplicitLayout spec st tok =
         case implicitLayoutBaseline spec of
           LayoutCurrentIndent -> currentLayoutIndent (layoutContexts st)
           LayoutColumnZero -> 0
-      openTok = virtualSymbolToken "{" (lexTokenSpan tok)
+      openTok = virtualSymbolToken "{" emptyAnchor
       emptyAnchor = closeAnchor st tok
       newContext =
         LayoutImplicit

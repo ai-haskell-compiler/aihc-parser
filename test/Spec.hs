@@ -313,6 +313,7 @@ buildTests = do
             testCase "every top-level declaration carries a source span" test_everyTopLevelDeclarationCarriesSourceSpan,
             testCase "implicit layout blocks end at their last token" test_implicitLayoutBlocksEndAtLastToken,
             testCase "blocks closed by the parse-error rule end at their last token" test_parseErrorClosedBlocksEndAtLastToken,
+            testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -722,6 +723,17 @@ test_parseErrorClosedBlocksEndAtLastToken =
           -- Before the fix, this span ended at the comma (1:7).
           assertSourceSpan "<input>" 1 2 1 6 1 5 firstDoSpan
         other -> assertFailure ("expected a list of two do blocks, got: " <> show other)
+    ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+
+test_emptyParseErrorClosedBlocksEndAtLastToken :: Assertion
+test_emptyParseErrorClosedBlocksEndAtLastToken =
+  case parseExpr defaultConfig "[case x of, 1]" of
+    ParseOk expr ->
+      case peelExprSourceSpan expr of
+        EList [ESourceSpan caseSpan (ECase _ []), _] ->
+          -- Before the fix, this span ended at the comma (1:12).
+          assertSourceSpan "<input>" 1 2 1 11 1 10 caseSpan
+        other -> assertFailure ("expected a list with an empty case expression, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
 
 test_parsedBindersCarrySourceSpans :: Assertion
