@@ -77,6 +77,7 @@ module Aihc.Parser.Internal.Flat.Monad
     spanFrom,
     isExtensionEnabled,
     peekRawTokenKindAt,
+    peekTwoTokenKinds,
     prevTokenKind,
     layoutSemicolon,
     skipSemicolons,
@@ -260,17 +261,40 @@ visibleToken = do
   env <- FP.ask
   if i < envCount env
     then do
-      let tok = tokenAt env i
-      case envLayout env of
-        CtxImplicit indent semis depth : _ -> do
-          grant <- FP.get
-          pure $
-            if closedByToken indent depth tok || startsLayoutItem indent semis tok && i /= grant
-              then Nothing
-              else Just tok
-        _ -> pure (Just tok)
+      grant <- FP.get
+      pure $
+        if hiddenAt env grant i
+          then Nothing
+          else Just (tokenAt env i)
     else pure Nothing
 {-# INLINE visibleToken #-}
+
+-- | 'True' if the layout rule hides the token at the index. The second
+-- argument is the state: the index of the token after a virtual @;@.
+hiddenAt :: Env -> Int -> Int -> Bool
+hiddenAt env grant i =
+  case envLayout env of
+    CtxImplicit indent semis depth : _ ->
+      let tok = tokenAt env i
+       in closedByToken indent depth tok || startsLayoutItem indent semis tok && i /= grant
+    _ -> False
+{-# INLINE hiddenAt #-}
+
+-- | The kinds of the next two tokens, as two @anySingle@ calls of the
+-- megaparsec parser see them in a lookahead. The megaparsec parser sees a
+-- virtual @;@ or @}@ where the layout rule hides a token. This parser gives
+-- 'TkSpecialSemicolon' for such a token. Fail if there are not two tokens.
+peekTwoTokenKinds :: P (LexTokenKind, LexTokenKind)
+peekTwoTokenKinds = do
+  i <- tokIndex
+  env <- FP.ask
+  grant <- FP.get
+  let kindAt j
+        | hiddenAt env grant j = TkSpecialSemicolon
+        | otherwise = lexTokenKind (tokenAt env j)
+  if i + 1 < envCount env
+    then pure (kindAt i, kindAt (i + 1))
+    else failHere
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token. The arguments are the fields of 'CtxImplicit'.

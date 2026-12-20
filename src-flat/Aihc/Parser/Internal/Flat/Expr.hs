@@ -14,11 +14,14 @@
 -- tells where a branch is missing.
 module Aihc.Parser.Internal.Flat.Expr
   ( exprParser,
+    equationRhsParser,
+    functionHeadParser,
+    functionBindDecl,
   )
 where
 
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Pattern (caseAltPatternParser, checkPattern, patternParser)
+import Aihc.Parser.Internal.Flat.Pattern (apatParser, caseAltPatternParser, checkPattern, patParser, patternParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe)
@@ -82,7 +85,7 @@ infixOperatorParser =
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParser'.
 --
--- Missing: SCC pragmas, @let@, lambdas, @mdo@ and @proc@.
+-- Missing: SCC pragmas, lambdas, @mdo@ and @proc@.
 lexpParser :: P Expr
 lexpParser = do
   tok <- peekToken
@@ -90,6 +93,7 @@ lexpParser = do
     TkKeywordIf -> ifExprParser
     TkKeywordDo -> doExprParser
     TkKeywordCase -> caseExprParser
+    TkKeywordLet -> letExprParser
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
@@ -109,6 +113,7 @@ lexpBlockParserForToken kind =
     TkKeywordIf -> Just ifExprParser
     TkKeywordDo -> Just doExprParser
     TkKeywordCase -> Just caseExprParser
+    TkKeywordLet -> Just letExprParser
     _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.ifExprParser'.
@@ -156,26 +161,41 @@ caseAltParser = withSpan $ do
 
 -- | 'Aihc.Parser.Internal.Expr.rhsParser': the right-hand side of a case
 -- alternative.
---
--- Missing: @where@ clauses, and @let@ guards.
 rhsParser :: P (Rhs Expr)
-rhsParser = do
+rhsParser = rhsParserWithArrow RhsArrowCase
+
+-- | 'Aihc.Parser.Internal.Expr.equationRhsParser'.
+equationRhsParser :: P (Rhs Expr)
+equationRhsParser = rhsParserWithArrow RhsArrowEquation
+
+data RhsArrowKind = RhsArrowCase | RhsArrowEquation
+
+rhsArrowTok :: RhsArrowKind -> P ()
+rhsArrowTok RhsArrowCase = expectedTok TkReservedRightArrow
+rhsArrowTok RhsArrowEquation = expectedTok TkReservedEquals
+
+-- | 'Aihc.Parser.Internal.Expr.rhsParserWithBodyParser'.
+rhsParserWithArrow :: RhsArrowKind -> P (Rhs Expr)
+rhsParserWithArrow arrowKind = do
   tok <- peekToken
-  case lexTokenKind tok of
-    TkReservedPipe -> guardedRhssParser
-    TkReservedRightArrow -> unguardedRhsParser
+  case (lexTokenKind tok, arrowKind) of
+    (TkReservedPipe, _) -> guardedRhssParser arrowKind
+    (TkReservedRightArrow, RhsArrowCase) -> unguardedRhsParser arrowKind
+    (TkReservedEquals, RhsArrowEquation) -> unguardedRhsParser arrowKind
     _ -> failHere
 
-unguardedRhsParser :: P (Rhs Expr)
-unguardedRhsParser = withSpan $ do
-  expectedTok TkReservedRightArrow
+unguardedRhsParser :: RhsArrowKind -> P (Rhs Expr)
+unguardedRhsParser arrowKind = withSpan $ do
+  rhsArrowTok arrowKind
   body <- exprParser
-  pure (\span' -> UnguardedRhs span' body Nothing)
+  whereDecls <- optional whereClauseParser
+  pure (\span' -> UnguardedRhs span' body whereDecls)
 
-guardedRhssParser :: P (Rhs Expr)
-guardedRhssParser = withSpan $ do
-  grhss <- some guardedRhsParser
-  pure (\span' -> GuardedRhss span' grhss Nothing)
+guardedRhssParser :: RhsArrowKind -> P (Rhs Expr)
+guardedRhssParser arrowKind = withSpan $ do
+  grhss <- some (guardedRhsParser arrowKind)
+  whereDecls <- optional whereClauseParser
+  pure (\span' -> GuardedRhss span' grhss whereDecls)
 
 -- | 'Aihc.Parser.Internal.Expr.guardedRhsParserWithBodyParser'.
 --
@@ -183,12 +203,12 @@ guardedRhssParser = withSpan $ do
 -- fallback closes an implicit layout block and tries the comma again. That
 -- second try always fails, because the virtual @}@ comes before the comma.
 -- Thus a plain list of guards gives the same result.
-guardedRhsParser :: P (GuardedRhs Expr)
-guardedRhsParser = withSpan $ do
+guardedRhsParser :: RhsArrowKind -> P (GuardedRhs Expr)
+guardedRhsParser arrowKind = withSpan $ do
   expectedTok TkReservedPipe
   first <- guardQualifierParser
   rest <- many (expectedTok TkSpecialComma *> guardQualifierParser)
-  expectedTok TkReservedRightArrow
+  rhsArrowTok arrowKind
   body <- exprParser
   pure $ \span' ->
     GuardedRhs
@@ -197,12 +217,203 @@ guardedRhsParser = withSpan $ do
         guardedRhsBody = body
       }
 
--- | 'Aihc.Parser.Internal.Expr.guardBindOrExprParser' for a case
--- alternative.
+-- | 'Aihc.Parser.Internal.Expr.guardQualifierParser'. The guard expression
+-- parsers of the two arrow kinds differ only in the @::@ suffix, which is
+-- not ported.
 guardQualifierParser :: P GuardQualifier
-guardQualifierParser =
+guardQualifierParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkKeywordLet -> try guardLetParser <|> guardBindOrExprParser
+    _ -> guardBindOrExprParser
+
+-- | 'Aihc.Parser.Internal.Expr.guardBindOrExprParser'.
+guardBindOrExprParser :: P GuardQualifier
+guardBindOrExprParser =
   withSpanAnn GuardSourceSpan $
     exprOrPatternBindParser exprParser exprParser GuardPat GuardExpr
+
+-- | 'Aihc.Parser.Internal.Expr.guardLetParser'.
+guardLetParser :: P GuardQualifier
+guardLetParser = withSpanAnn GuardSourceSpan $ GuardLet <$> parseLetDeclsStmtParser
+
+-- | 'Aihc.Parser.Internal.Expr.letExprParser'.
+letExprParser :: P Expr
+letExprParser = withSpanAnn ESourceSpan $ do
+  decls <- parseLetDeclsParser
+  expectedTok TkKeywordIn
+  ELetDecls decls <$> exprParser
+
+-- | 'Aihc.Parser.Internal.Expr.parseLetDeclsParser'.
+parseLetDeclsParser :: P [Decl]
+parseLetDeclsParser = expectedTok TkKeywordLet *> bracedDeclsMaybeEmpty
+
+-- | 'Aihc.Parser.Internal.Expr.parseLetDeclsStmtParser'.
+parseLetDeclsStmtParser :: P [Decl]
+parseLetDeclsStmtParser = do
+  decls <- parseLetDeclsParser
+  next <- peekTokenKind
+  case next of
+    Just TkKeywordIn -> failHere
+    _ -> pure decls
+
+-- | 'Aihc.Parser.Internal.Expr.bracedDeclsMaybeEmpty'.
+bracedDeclsMaybeEmpty :: P [Decl]
+bracedDeclsMaybeEmpty = bracedSemiSep BlockStrict localDeclsParser
+
+-- | 'Aihc.Parser.Internal.Expr.whereClauseParser'.
+whereClauseParser :: P [Decl]
+whereClauseParser = do
+  expectedTok TkKeywordWhere
+  bracedDeclsMaybeEmpty
+
+-- | 'Aihc.Parser.Internal.Expr.localDeclsParser'.
+--
+-- Missing: pragmas, implicit parameters, fixity declarations, type
+-- signatures and multiplicity tags. Each starts with a token that is not
+-- supported.
+localDeclsParser :: P Decl
+localDeclsParser = localFunctionDeclParser <|> localPatternDeclParser
+
+-- | 'Aihc.Parser.Internal.Expr.localFunctionDeclParser'.
+localFunctionDeclParser :: P Decl
+localFunctionDeclParser = withSpan $ do
+  (headForm, name, pats) <- try $ do
+    headParts <- functionHeadParser
+    _ <- lookAhead (expectedTok TkReservedEquals <|> expectedTok TkReservedPipe)
+    pure headParts
+  (\rhs span' -> DeclSourceSpan span' (functionBindDecl span' headForm name pats rhs)) <$> equationRhsParser
+
+-- | 'Aihc.Parser.Internal.Expr.localPatternDeclParser'.
+localPatternDeclParser :: P Decl
+localPatternDeclParser = withSpanAnn DeclSourceSpan $ do
+  pat <- patternParser
+  DeclValue . PatternBind NoMultiplicityTag pat <$> equationRhsParser
+
+-- | 'Aihc.Parser.Internal.Common.functionHeadParserWith' with 'patParser'
+-- and 'apatParser'.
+functionHeadParser :: P (MatchHeadForm, UnqualifiedName, [Pattern])
+functionHeadParser = do
+  (firstKind, secondKind) <- lookAhead peekTwoTokenKinds
+  case firstKind of
+    TkVarId {}
+      | startsPrefixHead secondKind -> prefixHeadParser
+      | otherwise -> try infixHeadParser <|> prefixHeadParser
+    TkSpecialLParen ->
+      try parenthesizedInfixHeadParser
+        <|> try infixHeadParser
+        <|> prefixHeadParser
+    _ -> infixHeadParser
+  where
+    startsPrefixHead kind =
+      case kind of
+        TkVarId {} -> True
+        TkConId {} -> True
+        TkQConId {} -> True
+        TkInteger {} -> True
+        TkFloat {} -> True
+        TkChar {} -> True
+        TkCharHash {} -> True
+        TkString {} -> True
+        TkStringHash {} -> True
+        TkSpecialLParen -> True
+        TkSpecialUnboxedLParen -> True
+        TkSpecialLBracket -> True
+        TkKeywordUnderscore -> True
+        TkPrefixBang -> True
+        TkPrefixTilde -> True
+        TkPrefixMinus -> True
+        TkQuasiQuote {} -> True
+        TkTypeApp -> True
+        TkReservedEquals -> True
+        TkReservedPipe -> True
+        _ -> False
+
+    prefixHeadParser = do
+      name <- functionBinderNameParser
+      pats <- many apatParser
+      pure (MatchHeadPrefix, name, pats)
+
+    infixHeadParser = do
+      lhsPat <- patParser
+      op <- infixOperatorNameParser
+      rhsPat <- patParser
+      pure (MatchHeadInfix, op, [lhsPat, rhsPat])
+
+    parenthesizedInfixHeadParser = do
+      expectedTok TkSpecialLParen
+      (lhsPat, op, rhsPat) <- delimited $ do
+        lhsPat <- patParser
+        op <- infixOperatorNameParser
+        rhsPat <- patParser
+        expectedTok TkSpecialRParen
+        pure (lhsPat, op, rhsPat)
+      tailPats <- many apatParser
+      nPlusK <- isExtensionEnabled NPlusKPatterns
+      guardP (not (nPlusK && null tailPats && isNPlusKHead lhsPat op))
+      pure (MatchHeadInfix, op, [lhsPat, rhsPat] <> tailPats)
+
+    isNPlusKHead lhsPat op =
+      unqualifiedNameType op == NameVarSym
+        && unqualifiedNameText op == "+"
+        && case peelPatternSourceSpan lhsPat of
+          PVar var -> unqualifiedNameType var == NameVarId
+          _ -> False
+
+-- | 'Aihc.Parser.Internal.Common.functionBinderNameParser'.
+functionBinderNameParser :: P UnqualifiedName
+functionBinderNameParser =
+  variableIdentifierParser
+    <|> (expectedTok TkSpecialLParen *> delimited (variableOperatorParser <* expectedTok TkSpecialRParen))
+  where
+    variableIdentifierParser =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
+          _ -> Nothing
+    variableOperatorParser =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkVarSym ident -> Just (mkUnqualifiedNameAt tok NameVarSym ident)
+          TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
+          _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.infixOperatorNameParser'.
+infixOperatorNameParser :: P UnqualifiedName
+infixOperatorNameParser =
+  symbolicOperatorParser <|> backtickIdentifierParser
+  where
+    symbolicOperatorParser =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
+          _ -> Nothing
+    backtickIdentifierParser = do
+      expectedTok TkSpecialBacktick
+      op <-
+        tokenSatisfy $ \tok ->
+          case lexTokenKind tok of
+            TkVarId name -> Just (mkUnqualifiedNameAt tok NameVarId name)
+            _ -> Nothing
+      expectedTok TkSpecialBacktick
+      pure op
+
+-- | 'Aihc.Parser.Internal.Common.functionBindDecl'.
+functionBindDecl :: SourceSpan -> MatchHeadForm -> UnqualifiedName -> [Pattern] -> Rhs Expr -> Decl
+functionBindDecl span' headForm name pats rhs =
+  DeclValue $
+    case pats of
+      [] -> PatternBind NoMultiplicityTag (PVar name) rhs
+      _ ->
+        FunctionBind
+          name
+          [ Match
+              { matchSourceSpan = span',
+                matchHeadForm = headForm,
+                matchPats = pats,
+                matchRhs = rhs
+              }
+          ]
 
 -- | 'Aihc.Parser.Internal.Expr.doExprParser'.
 doExprParser :: P Expr
@@ -219,9 +430,17 @@ doExprParser = withSpanAnn ESourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Expr.doStmtParser'.
 --
--- Missing: @let@ and @rec@ statements.
+-- Missing: @rec@ statements.
 doStmtParser :: P (DoStmt Expr)
-doStmtParser = doBindOrExprStmtParser
+doStmtParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkKeywordLet -> try doLetStmtParser <|> doBindOrExprStmtParser
+    _ -> doBindOrExprStmtParser
+
+-- | 'Aihc.Parser.Internal.Expr.doLetStmtParser'.
+doLetStmtParser :: P (DoStmt Expr)
+doLetStmtParser = withSpanAnn DoSourceSpan $ DoLetDecls <$> parseLetDeclsStmtParser
 
 -- | 'Aihc.Parser.Internal.Expr.doBindOrExprStmtParser'.
 doBindOrExprStmtParser :: P (DoStmt Expr)
@@ -305,6 +524,7 @@ startsAtomOnlyForm kind =
     TkKeywordIf -> True
     TkKeywordDo -> True
     TkKeywordCase -> True
+    TkKeywordLet -> True
     _ -> False
 
 -- | 'Aihc.Parser.Internal.Expr.atomExprParser'.
@@ -315,6 +535,7 @@ atomExprParser = do
     TkKeywordIf -> blockAtom ifExprParser
     TkKeywordDo -> blockAtom doExprParser
     TkKeywordCase -> blockAtom caseExprParser
+    TkKeywordLet -> blockAtom letExprParser
     _ -> simpleAtomExprParser
   where
     blockAtom parser = do
@@ -548,6 +769,9 @@ identifierName tok =
 mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
 mkNameAt tok qualifier ty txt =
   Name qualifier ty txt (lexTokenSpan tok)
+
+mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
+mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt (lexTokenSpan tok)
 
 startsInfixOperator :: LexTokenKind -> Bool
 startsInfixOperator kind =

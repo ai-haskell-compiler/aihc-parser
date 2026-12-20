@@ -99,6 +99,7 @@ library flat
   visibility: public
   exposed-modules: Aihc.Parser.Internal.Flat
   other-modules:
+    Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
@@ -162,6 +163,7 @@ test-suite spec
     Aihc.Parser.Internal.Errors
     Aihc.Parser.Internal.Expr
     Aihc.Parser.Internal.Flat
+    Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern

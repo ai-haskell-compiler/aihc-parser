@@ -28,6 +28,7 @@ module Aihc.Parser.Internal.Flat
 where
 
 import Aihc.Parser (ParseResult (..), ParserConfig (..))
+import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
@@ -62,7 +63,7 @@ flatParseSignatureType _ _ = FlatUnsupported "types are not ported"
 
 -- | The flatparse version of 'Aihc.Parser.parseDecl'.
 flatParseDecl :: ParserConfig -> Text -> FlatResult (ParseResult Decl)
-flatParseDecl _ _ = FlatUnsupported "declarations are not ported"
+flatParseDecl = runEntry (declParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseModule'.
 flatParseModule :: ParserConfig -> Text -> FlatResult ([(SourceSpan, Text)], Module)
@@ -124,12 +125,16 @@ supportedToken prev brackets tok =
     TkKeywordDo -> True
     TkKeywordCase -> True
     TkKeywordOf -> True
+    TkKeywordLet -> True
+    TkKeywordIn -> True
+    TkKeywordWhere -> True
+    TkReservedEquals -> True
     TkReservedRightArrow -> True
     -- Multi-way if and list comprehensions are not ported.
     TkReservedPipe -> prev /= Just TkKeywordIf && take 1 brackets /= [TkSpecialLBracket]
     TkSpecialSemicolon -> True
     -- Record braces are not ported.
-    TkSpecialLBrace -> prev == Just TkKeywordDo || prev == Just TkKeywordOf
+    TkSpecialLBrace -> prev `elem` map Just [TkKeywordDo, TkKeywordOf, TkKeywordLet, TkKeywordWhere]
     TkSpecialRBrace -> True
     TkKeywordUnderscore -> True
     TkReservedAt -> True

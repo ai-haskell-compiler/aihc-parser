@@ -15,6 +15,8 @@
 module Aihc.Parser.Internal.Flat.Pattern
   ( patternParser,
     caseAltPatternParser,
+    patParser,
+    apatParser,
     checkPattern,
   )
 where
