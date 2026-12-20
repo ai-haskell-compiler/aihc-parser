@@ -27,7 +27,7 @@ where
 import Aihc.Parser.Internal.Flat.Common
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, isConLikeName, patParser, patternParser)
-import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
+import Aihc.Parser.Internal.Flat.Type (typeAtomParser, typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe, isJust)
@@ -423,8 +423,22 @@ localFunctionDeclParser = withSpan $ do
 -- | 'Aihc.Parser.Internal.Expr.localPatternDeclParser'.
 localPatternDeclParser :: P Decl
 localPatternDeclParser = withSpanAnn DeclSourceSpan $ do
+  linearEnabled <- isExtensionEnabled LinearTypes
+  multTag <-
+    if linearEnabled
+      then try localMultiplicityTagParser <|> pure NoMultiplicityTag
+      else pure NoMultiplicityTag
   pat <- patternParser
-  DeclValue . PatternBind NoMultiplicityTag pat <$> equationRhsParser
+  DeclValue . PatternBind multTag pat <$> equationRhsParser
+
+-- | 'Aihc.Parser.Internal.Expr.localMultiplicityTagParser'.
+localMultiplicityTagParser :: P MultiplicityTag
+localMultiplicityTagParser = do
+  expectedTok TkPrefixPercent
+  kind <- peekTokenKind
+  case kind of
+    Just (TkInteger 1 _) -> LinearMultiplicityTag <$ anySingle
+    _ -> ExplicitMultiplicityTag <$> typeAtomParser
 
 -- | 'Aihc.Parser.Internal.Common.functionHeadParserWith' with 'patParser'
 -- and 'apatParser'.

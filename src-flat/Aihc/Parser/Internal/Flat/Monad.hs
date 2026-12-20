@@ -108,6 +108,9 @@ module Aihc.Parser.Internal.Flat.Monad
     plainSemiSep1,
     delimited,
     withClassicIf,
+    askEnv,
+    skipToIndex,
+    moduleBlock,
   )
 where
 
@@ -356,9 +359,13 @@ takePragmaWithSpan f = do
 
 -- | 'True' if the layout rule hides the token at the index. The second
 -- argument is the state: the index of the token after a virtual @;@.
+--
+-- A token before the state is a pragma that comes before a virtual @;@.
+-- The layout rule passed it already, thus it is not hidden.
 hiddenAt :: Env -> Int -> Int -> Bool
 hiddenAt env grant i =
   case envLayout env of
+    _ | i < grant -> False
     CtxImplicit indent semis depth : _ ->
       let tok = tokenAt env i
        in closedByToken indent depth tok || startsLayoutItem indent semis tok && i /= grant
@@ -753,3 +760,48 @@ withClassicIf = FP.local (\env -> env {envLayout = go (envLayout env)})
         CtxImplicit indent semis (Just n) : rest -> CtxImplicit indent semis (Just (n + 1)) : rest
         ctx : rest -> ctx : go rest
         [] -> []
+
+-- | The environment of the parser.
+askEnv :: P Env
+askEnv = FP.ask
+{-# INLINE askEnv #-}
+
+-- | Move forward to the token index. The index must not be less than the
+-- index of the next token.
+skipToIndex :: Int -> P ()
+skipToIndex j = do
+  i <- tokIndex
+  when (j > i) (FP.skip (j - i))
+
+-- | The top-level block of a module, and then the end of the input. The
+-- result has the span of the @}@ token if the block has explicit braces.
+--
+-- The block opens at the next token, also if the token is a pragma. This is
+-- the same as in the layout algorithm of the lexer, which applies the
+-- layout rule to pragma tokens.
+moduleBlock :: P a -> P (a, Maybe SourceSpan)
+moduleBlock body = do
+  i <- tokIndex
+  env <- FP.ask
+  let tok = tokenAt env i
+  case lexTokenKind tok of
+    TkSpecialLBrace -> do
+      expectedTok TkSpecialLBrace
+      (out, closeSpan) <-
+        FP.local (pushCtx CtxOpaque) $ do
+          out <- body
+          closeSpan <-
+            tokenSatisfy $ \t ->
+              case lexTokenKind t of
+                TkSpecialRBrace -> Just (lexTokenSpan t)
+                _ -> Nothing
+          pure (out, closeSpan)
+      eofTok
+      pure (out, Just closeSpan)
+    _ -> do
+      let col = sourceSpanStartCol (lexTokenSpan tok)
+      -- The first token of the block has no virtual @;@ before it.
+      FP.put i
+      out <- FP.local (pushCtx (CtxImplicit col True Nothing)) body
+      eofTok
+      pure (out, Nothing)

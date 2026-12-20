@@ -16,6 +16,7 @@ module Aihc.Parser.Internal.Testing
     parseModuleHeaderFromTokens,
     parsePatternFromTokens,
     parseTypeFromTokens,
+    readModuleHeaderExtensions,
     scanRawTokens,
   )
 where

@@ -102,6 +102,7 @@ library flat
     Aihc.Parser.Internal.Flat.Common
     Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
+    Aihc.Parser.Internal.Flat.Module
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
     Aihc.Parser.Internal.Flat.Type
@@ -168,6 +169,7 @@ test-suite spec
     Aihc.Parser.Internal.Flat.Common
     Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
+    Aihc.Parser.Internal.Flat.Module
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
     Aihc.Parser.Internal.Flat.Type

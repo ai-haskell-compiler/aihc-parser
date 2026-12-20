@@ -31,10 +31,11 @@ where
 import Aihc.Parser (ParseResult (..), ParserConfig (..))
 import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
+import Aihc.Parser.Internal.Flat.Module (moduleParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), scanRawTokens)
+import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -69,10 +70,37 @@ flatParseDecl = runEntry (declParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseModule'.
 flatParseModule :: ParserConfig -> Text -> FlatResult ([(SourceSpan, Text)], Module)
-flatParseModule _ _ = FlatUnsupported "modules are not ported"
+flatParseModule cfg input =
+  case runTokens moduleParser exts tokens of
+    FlatUnsupported reason -> FlatUnsupported reason
+    FlatParsed (ParseOk modu) -> FlatParsed ([], modu)
+    FlatParsed (ParseErr errs) -> FlatParsed (errs, emptyModule)
+  where
+    -- The module parser of "Aihc.Parser" reads the LANGUAGE and OPTIONS
+    -- pragmas of the module header before it lexes the module.
+    exts =
+      applyExtensionSettings
+        (applyImpliedExtensions (parserExtensions cfg))
+        (readModuleHeaderExtensions input)
+    tokens = scanRawTokens (parserSourceName cfg) exts input
+    emptyModule =
+      Module
+        { moduleSourceSpan = noSourceSpan,
+          moduleHead = Nothing,
+          moduleLanguagePragmas = [],
+          moduleImports = [],
+          moduleDecls = []
+        }
 
 runEntry :: P a -> ParserConfig -> Text -> FlatResult (ParseResult a)
 runEntry parser cfg input =
+  runTokens parser exts (scanRawTokens (parserSourceName cfg) exts input)
+  where
+    exts = applyImpliedExtensions (parserExtensions cfg)
+
+-- | Run a parser on the tokens of the lexer, with comments.
+runTokens :: P a -> [Extension] -> [LexToken] -> FlatResult (ParseResult a)
+runTokens parser exts rawTokens =
   case filter (not . isComment . lexTokenKind) rawTokens of
     tokens
       | (tok : _) <- unsupportedTokens tokens ->
@@ -84,9 +112,6 @@ runEntry parser cfg input =
             -- result says nothing about the input.
             Left (Left reason) -> FlatUnsupported reason
             Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flatparse parser: parse error")])
-  where
-    exts = applyImpliedExtensions (parserExtensions cfg)
-    rawTokens = scanRawTokens (parserSourceName cfg) exts input
 
 isComment :: LexTokenKind -> Bool
 isComment kind =
@@ -158,7 +183,8 @@ supportedToken prev brackets tok =
     TkKeywordDeriving -> True
     TkKeywordDefault -> True
     TkKeywordForeign -> True
-    TkKeywordImport -> prev == Just TkKeywordForeign
+    TkKeywordImport -> True
+    TkKeywordModule -> True
     TkKeywordInfix -> True
     TkKeywordInfixl -> True
     TkKeywordInfixr -> True

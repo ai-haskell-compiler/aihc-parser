@@ -19,6 +19,7 @@ module Aihc.Parser.Internal.Flat.Pattern
     apatParser,
     checkPattern,
     binderNameParser,
+    identifierUnqualifiedNameParser,
     operatorUnqualifiedNameParser,
     isConLikeName,
     lpatParser,
