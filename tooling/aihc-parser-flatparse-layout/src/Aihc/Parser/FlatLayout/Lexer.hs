@@ -25,13 +25,14 @@ import Aihc.Parser.FlatLayout.Tokens
 import Control.Monad (forM_)
 import Control.Monad.ST (ST, runST)
 import Data.Array.Base (unsafeAt, unsafeRead, unsafeWrite)
-import Data.Array.ST (STUArray, getBounds, newArray_)
+import Data.Array.ST (STUArray, newArray_)
 import Data.Array.Unboxed (UArray)
 import Data.Array.Unsafe (unsafeFreeze)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Internal qualified as BSI
 import Data.Char (isAsciiLower, isAsciiUpper)
+import Data.Int (Int32)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -45,23 +46,27 @@ type LexError = (Int, Text)
 
 type L s = FB.ParserST s LexError
 
--- | The growable arrays of the lexer.
+-- | The growable arrays of the lexer. Offsets are 'Int32', which is
+-- sufficient for a source smaller than 2 GiB.
 data Bufs s = Bufs
-  { bufTags :: !(STUArray s Int Word8),
-    bufStarts :: !(STUArray s Int Int),
-    bufEnds :: !(STUArray s Int Int),
-    bufLineStarts :: !(STUArray s Int Int)
+  { bufCapacity :: !Int,
+    bufTags :: !(STUArray s Int Word8),
+    bufStarts :: !(STUArray s Int Int32),
+    bufEnds :: !(STUArray s Int Int32),
+    bufLineStarts :: !(STUArray s Int Int32)
   }
 
 -- | Lex a source. The result is the tag bytes for flatparse and the token
 -- table. The last token is always 'TagEOF'.
 lexSource :: Text -> Either Text (ByteString, TokTable)
 lexSource src = runST $ do
-  ref <- newBufs (BS.length bytes `div` 4 + 16) >>= newSTRef
+  -- Usual Haskell source has fewer than one token for each 2 bytes, so the
+  -- arrays seldom grow.
+  ref <- newBufs (BS.length bytes `div` 2 + 16) >>= newSTRef
   result <- FB.runParserST (tokens ref len 0 0) bytes
   case result of
     FB.OK count _ -> do
-      Bufs tags starts ends lineStarts <- readSTRef ref
+      Bufs _ tags starts ends lineStarts <- readSTRef ref
       tagBytes <- copyTags tags count
       starts' <- unsafeFreeze starts
       ends' <- unsafeFreeze ends
@@ -89,7 +94,7 @@ lexSource src = runST $ do
 
 newBufs :: Int -> ST s (Bufs s)
 newBufs n =
-  Bufs
+  Bufs n
     <$> newArray_ (0, n - 1)
     <*> newArray_ (0, n - 1)
     <*> newArray_ (0, n - 1)
@@ -99,13 +104,12 @@ newBufs n =
 push :: STRef s (Bufs s) -> Int -> Tag -> Int -> Int -> Int -> ST s ()
 push ref i tag start end lineStart = do
   b0 <- readSTRef ref
-  (_, hi) <- getBounds (bufTags b0)
   b <-
-    if i <= hi
+    if i < bufCapacity b0
       then pure b0
       else do
-        b1 <- newBufs (2 * (hi + 1))
-        let copy from to = forM_ [0 .. hi] (\k -> unsafeRead from k >>= unsafeWrite to k)
+        b1 <- newBufs (2 * bufCapacity b0)
+        let copy from to = forM_ [0 .. bufCapacity b0 - 1] (\k -> unsafeRead from k >>= unsafeWrite to k)
         copy (bufTags b0) (bufTags b1)
         copy (bufStarts b0) (bufStarts b1)
         copy (bufEnds b0) (bufEnds b1)
@@ -113,9 +117,9 @@ push ref i tag start end lineStart = do
         writeSTRef ref b1
         pure b1
   unsafeWrite (bufTags b) i (fromIntegral (fromEnum tag))
-  unsafeWrite (bufStarts b) i start
-  unsafeWrite (bufEnds b) i end
-  unsafeWrite (bufLineStarts b) i lineStart
+  unsafeWrite (bufStarts b) i (fromIntegral start)
+  unsafeWrite (bufEnds b) i (fromIntegral end)
+  unsafeWrite (bufLineStarts b) i (fromIntegral lineStart)
 
 copyTags :: STUArray s Int Word8 -> Int -> ST s ByteString
 copyTags tags count = do
@@ -194,7 +198,29 @@ blockComment len lineStart0 = do
         FB.<|> FB.err (open, "unterminated block comment")
 
 isSymbolChar :: Char -> Bool
-isSymbolChar c = c `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
+isSymbolChar c =
+  case c of
+    '!' -> True
+    '#' -> True
+    '$' -> True
+    '%' -> True
+    '&' -> True
+    '*' -> True
+    '+' -> True
+    '.' -> True
+    '/' -> True
+    '<' -> True
+    '=' -> True
+    '>' -> True
+    '?' -> True
+    '@' -> True
+    '\\' -> True
+    '^' -> True
+    '|' -> True
+    '-' -> True
+    '~' -> True
+    ':' -> True
+    _ -> False
 
 isIdentChar :: Char -> Bool
 isIdentChar c = FB.isLatinLetter c || FB.isDigit c || c == '_' || c == '\''
@@ -229,23 +255,33 @@ token start = do
 varIdOrKeyword :: L s Tag
 varIdOrKeyword = keyword <$> FB.byteStringOf (FB.skipSome (FB.skipSatisfyAscii isIdentChar))
   where
+    -- Compare with the keywords of the same length only.
     keyword name =
-      case name of
-        "_" -> TagUnderscore
-        "let" -> TagLet
-        "in" -> TagIn
-        "where" -> TagWhere
-        "case" -> TagCase
-        "of" -> TagOf
-        "do" -> TagDo
-        "if" -> TagIf
-        "then" -> TagThen
-        "else" -> TagElse
-        "module" -> TagModule
-        _
-          | name `elem` reserved -> TagUnsupported
-          | otherwise -> TagVarId
-    reserved = ["class", "data", "default", "deriving", "foreign", "import", "infix", "infixl", "infixr", "instance", "newtype", "type"]
+      case BS.length name of
+        1 -> is "_" TagUnderscore TagVarId
+        2 -> is "in" TagIn $ is "of" TagOf $ is "do" TagDo $ is "if" TagIf TagVarId
+        3 -> is "let" TagLet TagVarId
+        4 ->
+          is "case" TagCase $
+            is "then" TagThen $
+              is "else" TagElse $
+                is "data" TagUnsupported $
+                  is "type" TagUnsupported TagVarId
+        5 -> is "where" TagWhere $ is "class" TagUnsupported $ is "infix" TagUnsupported TagVarId
+        6 ->
+          is "module" TagModule $
+            is "import" TagUnsupported $
+              is "infixl" TagUnsupported $
+                is "infixr" TagUnsupported TagVarId
+        7 ->
+          is "default" TagUnsupported $
+            is "foreign" TagUnsupported $
+              is "newtype" TagUnsupported TagVarId
+        8 -> is "deriving" TagUnsupported $ is "instance" TagUnsupported TagVarId
+        _ -> TagVarId
+      where
+        is :: ByteString -> Tag -> Tag -> Tag
+        is k t other = if name == k then t else other
 
 -- | A constructor, a module name, or a qualified name.
 conIdOrQualified :: L s Tag
@@ -280,8 +316,12 @@ symbol = classify <$> FB.byteStringOf (FB.skipSome (FB.skipSatisfyAscii isSymbol
         "<-" -> TagLeftArrow
         "->" -> TagRightArrow
         "\\" -> TagBackslash
+        "::" -> TagUnsupported
+        ".." -> TagUnsupported
+        "=>" -> TagUnsupported
+        "@" -> TagUnsupported
+        "~" -> TagUnsupported
         _
-          | name `elem` ["::", "..", "=>", "@", "~"] -> TagUnsupported
           | BS.head name == 58 -> TagConSym
           | otherwise -> TagVarSym
 

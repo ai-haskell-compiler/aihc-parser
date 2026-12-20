@@ -33,40 +33,41 @@ where
 import Data.List (intercalate)
 import Data.Text (Text)
 import Data.Text qualified as T
+import GHC.Generics (Generic)
 
 data Module = Module (Maybe Text) (Block Decl)
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | The kind of a block: with explicit braces from the source, or with
 -- virtual braces from the layout rule.
 data BlockKind = Explicit | Implicit
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | A block: its kind, its items, and the separator before each item after
 -- the first. A block in layout can also have semicolons from the source.
 data Block a = Block BlockKind [a] [Sep]
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | A semicolon from the source or a virtual semicolon.
 data Sep = SepExplicit | SepVirtual
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Decl = Decl Text [Pat] Rhs (Maybe (Block Decl))
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Rhs
   = Plain Exp
   | Guarded [(Exp, Exp)]
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Alt = Alt Pat Rhs (Maybe (Block Decl))
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Stmt
   = BindStmt Pat Exp
   | LetStmt (Block Decl)
   | ExpStmt Exp
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Exp
   = Var Text
@@ -82,12 +83,12 @@ data Exp
   | Paren Exp
   | Tuple [Exp]
   | List [Exp]
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Op
   = OpSym Text
   | OpBacktick Text
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 data Pat
   = PVar Text
@@ -96,7 +97,7 @@ data Pat
   | PLit Text
   | PParen Pat
   | PTuple [Pat]
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | A token of the layout-resolved stream.
 data LayoutToken
@@ -104,7 +105,7 @@ data LayoutToken
     RealToken Text
   | -- | A virtual @{@, @;@, or @}@ from the layout rule.
     VirtualToken Text
-  deriving (Eq, Show)
+  deriving (Eq, Show, Generic)
 
 -- | The token stream of a module, with the virtual layout tokens.
 layoutTokens :: Module -> [LayoutToken]

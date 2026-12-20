@@ -51,10 +51,8 @@ where
 import Aihc.Parser.FlatLayout.Lexer (lexSource)
 import Aihc.Parser.FlatLayout.Syntax
 import Aihc.Parser.FlatLayout.Tokens
-import Control.Applicative (many, some)
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.Bits (shiftL)
-import Data.Functor (void)
 import Data.Text (Text)
 import Data.Text qualified as T
 import FlatParse.Stateful qualified as FP
@@ -115,11 +113,13 @@ tokIndex = do
   FP.Pos remaining <- FP.getPos
   env <- FP.ask
   pure (tokTableCount (envTable env) - remaining)
+{-# INLINE tokIndex #-}
 
 -- | The value of the 'Int' state that grants token @i@ in a block with
 -- indentation @m@.
 grant :: Int -> Int -> Int
 grant i m = (i `shiftL` 24) + m
+{-# INLINE grant #-}
 
 -- | Fail if the layout rule hides token @i@ from the current block.
 layoutGuard :: Int -> P ()
@@ -127,44 +127,85 @@ layoutGuard i = do
   env <- FP.ask
   case envCtx env of
     CtxImplicit m
-      | tokenAtLineStart (envTable env) i,
-        tokenCol (envTable env) i <= m -> do
-          granted <- FP.get
-          unless (granted == grant i m) FP.failed
+      | tokenAtLineStart (envTable env) i -> hiddenAtLineStart env m
     _ -> pure ()
+  where
+    -- The slow path: a token at the start of a line.
+    hiddenAtLineStart env m =
+      when (tokenCol (envTable env) i <= m) $ do
+        granted <- FP.get
+        unless (granted == grant i m) FP.failed
+{-# INLINE layoutGuard #-}
 
--- | Take the next token if the layout rule does not hide it.
-anyTok :: P (Int, Tag)
-anyTok = do
+-- | The tag of the next token. The token stays in the input. Fail if the
+-- layout rule hides it.
+--
+-- The grammar dispatches on this tag with @case@, so that it reads each
+-- token once and does not try one alternative after another.
+peekTag :: P Tag
+peekTag = do
   i <- tokIndex
   layoutGuard i
-  w <- FP.anyWord8
-  pure (i, toEnum (fromIntegral w))
+  w <- FP.lookahead FP.anyWord8
+  pure (toEnum (fromIntegral w))
+{-# INLINE peekTag #-}
 
--- | Look at the next token. Fail if the layout rule hides it.
-peek :: P Tag
-peek = FP.lookahead (snd <$> anyTok)
+-- | Skip the next token. Use it only after 'peekTag'.
+skipTok :: P ()
+skipTok = FP.skip 1
+{-# INLINE skipTok #-}
 
--- | Take a token of the given tag. Return its index.
-tag :: Tag -> P Int
+-- | Take the next token and return its text. Use it only after 'peekTag'.
+takeText :: P Text
+takeText = do
+  i <- tokIndex
+  env <- FP.ask
+  skipTok
+  pure (tokenText (envTable env) i)
+{-# INLINE takeText #-}
+
+-- | Take a token of the given tag.
+tag :: Tag -> P ()
 tag t = do
-  (i, t') <- anyTok
-  if t == t' then pure i else FP.failed
+  t' <- peekTag
+  if t == t' then skipTok else FP.failed
+{-# INLINE tag #-}
 
+-- | Take a token of the given tag and return its text.
 tagText :: Tag -> P Text
 tagText t = do
-  i <- tag t
-  env <- FP.ask
-  pure (tokenText (envTable env) i)
+  t' <- peekTag
+  if t == t' then takeText else FP.failed
+{-# INLINE tagText #-}
 
--- | Run a parser. Change a failure into an error at the next token.
-commit :: Text -> P a -> P a
-commit expecting p = do
+-- | An error at the next token. 'FP.<|>' runs it at the position where the
+-- failed alternative started.
+errorHere :: Text -> P a
+errorHere expecting = do
   i <- tokIndex
-  FP.cut p (ParseError i expecting)
+  FP.err (ParseError i expecting)
+
+-- | Run a parser. Change a failure into an error at the next token. The
+-- error value is made only when the parser fails.
+commit :: Text -> P a -> P a
+commit expecting p = p FP.<|> errorHere expecting
+{-# INLINE commit #-}
 
 expect :: Tag -> Text -> P ()
-expect t expecting = void (commit expecting (tag t))
+expect t expecting = tag t FP.<|> errorHere expecting
+{-# INLINE expect #-}
+
+-- | Zero or more. The loop makes no 'Maybe'.
+manyP :: P a -> P [a]
+manyP p = go
+  where
+    go = FP.withOption p (\x -> (x :) <$> go) (pure [])
+{-# INLINE manyP #-}
+
+-- | One or more.
+someP :: P a -> P [a]
+someP p = (:) <$> p <*> manyP p
+{-# INLINE someP #-}
 
 -------------------------------------------------------------------------------
 -- Layout
@@ -192,7 +233,7 @@ block :: P a -> P (Block a)
 block item = explicitBlock FP.<|> implicitBlock
   where
     explicitBlock = do
-      _ <- tag TagLBrace
+      tag TagLBrace
       FP.local (\e -> e {envCtx = CtxExplicit}) $ do
         (xs, seps) <- items item
         expect TagRBrace "'}'"
@@ -225,36 +266,39 @@ block item = explicitBlock FP.<|> implicitBlock
 items :: P a -> P ([a], [Sep])
 items item = go [] [] Nothing
   where
-    go acc seps lastSep = do
-      mx <- FP.optional item
-      let (acc', seps') =
-            case (mx, lastSep, acc) of
-              (Nothing, _, _) -> (acc, seps)
-              (Just x, Just s, _ : _) -> (x : acc, s : seps)
-              (Just x, _, _) -> (x : acc, seps)
+    go acc seps lastSep =
+      FP.withOption
+        item
+        ( \x -> case (lastSep, acc) of
+            (Just s, _ : _) -> next (x : acc) (s : seps)
+            _ -> next (x : acc) seps
+        )
+        (next acc seps)
+    next acc seps =
       FP.withOption
         semi
-        (go acc' seps' . Just)
-        (pure (reverse acc', reverse seps'))
+        (go acc seps . Just)
+        (pure (reverse acc, reverse seps))
 
 -------------------------------------------------------------------------------
 -- Grammar
 
 moduleP :: P Module
 moduleP = do
-  name <- FP.optional $ do
-    _ <- tag TagModule
-    n <- commit "module name" (tagText TagConId)
-    expect TagWhere "'where'"
-    pure n
+  name <- FP.withOption (tag TagModule) (const (Just <$> header)) (pure Nothing)
   body <- block decl
   expect TagEOF "a declaration or end of input"
   pure (Module name body)
+  where
+    header = do
+      n <- commit "module name" (tagText TagConId)
+      expect TagWhere "'where'"
+      pure n
 
 decl :: P Decl
 decl = do
   name <- tagText TagVarId
-  pats <- many apat
+  pats <- manyP apat
   r <- commit "'=' or '|'" (rhs TagEquals "'='")
   Decl name pats r <$> optionalWhere
 
@@ -262,56 +306,63 @@ rhs :: Tag -> Text -> P Rhs
 rhs arrowTag arrowName = plain FP.<|> guarded
   where
     plain = do
-      _ <- tag arrowTag
+      tag arrowTag
       Plain <$> commit "an expression" expr
-    guarded = Guarded <$> some guardAlt
+    guarded = Guarded <$> someP guardAlt
     guardAlt = do
-      _ <- tag TagPipe
+      tag TagPipe
       g <- commit "a guard" expr
       expect arrowTag arrowName
       e <- commit "an expression" expr
       pure (g, e)
 
 optionalWhere :: P (Maybe (Block Decl))
-optionalWhere = FP.optional (tag TagWhere *> block decl)
+optionalWhere = FP.withOption (tag TagWhere) (const (Just <$> block decl)) (pure Nothing)
 
 expr :: P Exp
 expr = do
   e <- lexp
-  rest <- many ((,) <$> operator <*> commit "an expression" lexp)
+  rest <- manyP ((,) <$> operator <*> commit "an expression" lexp)
   pure (if null rest then e else Infix e rest)
 
 operator :: P Op
-operator =
-  (OpSym <$> tagText TagVarSym)
-    FP.<|> (OpSym <$> tagText TagConSym)
-    FP.<|> backtick
+operator = do
+  t <- peekTag
+  case t of
+    TagVarSym -> OpSym <$> takeText
+    TagConSym -> OpSym <$> takeText
+    TagBacktick -> skipTok >> backtick
+    _ -> FP.failed
   where
     backtick = do
-      _ <- tag TagBacktick
-      v <- commit "an identifier" (tagText TagVarId FP.<|> tagText TagConId)
+      v <- commit "an identifier" name
       expect TagBacktick "'`'"
       pure (OpBacktick v)
+    name = do
+      t <- peekTag
+      case t of
+        TagVarId -> takeText
+        TagConId -> takeText
+        _ -> FP.failed
 
 lexp :: P Exp
 lexp = do
-  t <- peek
+  t <- peekTag
   case t of
-    TagBackslash -> lambda
-    TagLet -> letExpr
-    TagIf -> ifExpr
-    TagCase -> caseExpr
-    TagDo -> doExpr
+    TagBackslash -> skipTok >> lambda
+    TagLet -> skipTok >> letExpr
+    TagIf -> skipTok >> ifExpr
+    TagCase -> skipTok >> caseExpr
+    TagDo -> skipTok >> doExpr
     _ -> fexp
   where
+    -- Each parser below starts after its keyword.
     lambda = do
-      _ <- tag TagBackslash
-      ps <- commit "a pattern" (some apat)
+      ps <- commit "a pattern" (someP apat)
       expect TagRightArrow "'->'"
       Lambda ps <$> commit "an expression" expr
 
     letExpr = do
-      _ <- tag TagLet
       ds <- block decl
       expect TagIn "'in'"
       Let ds <$> commit "an expression" expr
@@ -320,24 +371,21 @@ lexp = do
     -- virtual semicolon comes when @then@ or @else@ is at the indentation
     -- of the enclosing @do@ block.
     ifExpr = do
-      _ <- tag TagIf
       c <- commit "an expression" expr
-      s1 <- FP.optional semi
+      s1 <- optionalSemi
       expect TagThen "'then'"
       t <- commit "an expression" expr
-      s2 <- FP.optional semi
+      s2 <- optionalSemi
       expect TagElse "'else'"
       If c s1 t s2 <$> commit "an expression" expr
 
     caseExpr = do
-      _ <- tag TagCase
       scrut <- commit "an expression" expr
       expect TagOf "'of'"
       Case scrut <$> block alt
 
-    doExpr = do
-      _ <- tag TagDo
-      Do <$> block stmt
+    doExpr = Do <$> block stmt
+    optionalSemi = FP.withOption semi (pure . Just) (pure Nothing)
 
 alt :: P Alt
 alt = do
@@ -346,11 +394,16 @@ alt = do
   Alt p r <$> optionalWhere
 
 stmt :: P Stmt
-stmt = letStmt FP.<|> bindStmt FP.<|> (ExpStmt <$> expr)
+stmt = do
+  t <- peekTag
+  case t of
+    TagLet -> skipTok >> letStmt
+    -- A pattern and an expression can start the same way. The parser tries
+    -- the pattern first and backtracks when no @<-@ follows.
+    _ -> bindStmt FP.<|> (ExpStmt <$> expr)
   where
     -- A @let@ statement, or a @let@ expression when @in@ follows.
     letStmt = do
-      _ <- tag TagLet
       ds <- block decl
       FP.branch
         (tag TagIn)
@@ -359,58 +412,63 @@ stmt = letStmt FP.<|> bindStmt FP.<|> (ExpStmt <$> expr)
 
     bindStmt = do
       p <- pat
-      _ <- tag TagLeftArrow
+      tag TagLeftArrow
       BindStmt p <$> commit "an expression" expr
 
 fexp :: P Exp
 fexp = do
   f <- aexp
-  args <- many aexp
+  args <- manyP aexp
   pure (if null args then f else App f args)
 
 aexp :: P Exp
-aexp =
-  (Var <$> tagText TagVarId)
-    FP.<|> (Con <$> tagText TagConId)
-    FP.<|> (Lit <$> tagText TagLiteral)
-    FP.<|> parens
-    FP.<|> list
+aexp = do
+  t <- peekTag
+  case t of
+    TagVarId -> Var <$> takeText
+    TagConId -> Con <$> takeText
+    TagLiteral -> Lit <$> takeText
+    TagLParen -> skipTok >> parens
+    TagLBracket -> skipTok >> list
+    _ -> FP.failed
   where
-    parens = do
-      _ <- tag TagLParen
+    -- Each parser below starts after its opening bracket.
+    parens =
       FP.branch (tag TagRParen) (pure (Tuple [])) $ do
         e <- commit "an expression" expr
-        es <- many (tag TagComma *> commit "an expression" expr)
+        es <- manyP (tag TagComma *> commit "an expression" expr)
         expect TagRParen "')' or ','"
         pure (if null es then Paren e else Tuple (e : es))
 
-    list = do
-      _ <- tag TagLBracket
+    list =
       FP.branch (tag TagRBracket) (pure (List [])) $ do
         e <- commit "an expression" expr
-        es <- many (tag TagComma *> commit "an expression" expr)
+        es <- manyP (tag TagComma *> commit "an expression" expr)
         expect TagRBracket "']' or ','"
         pure (List (e : es))
 
 pat :: P Pat
-pat = conApp FP.<|> apat
-  where
-    conApp = do
-      c <- tagText TagConId
-      args <- some apat
-      pure (PCon c args)
+pat = do
+  t <- peekTag
+  case t of
+    -- A constructor with zero or more arguments.
+    TagConId -> PCon <$> takeText <*> manyP apat
+    _ -> apat
 
 apat :: P Pat
-apat =
-  (PVar <$> tagText TagVarId)
-    FP.<|> ((`PCon` []) <$> tagText TagConId)
-    FP.<|> (PWildcard <$ tag TagUnderscore)
-    FP.<|> (PLit <$> tagText TagLiteral)
-    FP.<|> parens
+apat = do
+  t <- peekTag
+  case t of
+    TagVarId -> PVar <$> takeText
+    TagConId -> (`PCon` []) <$> takeText
+    TagUnderscore -> PWildcard <$ skipTok
+    TagLiteral -> PLit <$> takeText
+    TagLParen -> skipTok >> parens
+    _ -> FP.failed
   where
+    -- After the opening parenthesis.
     parens = do
-      _ <- tag TagLParen
       p <- pat
-      ps <- many (tag TagComma *> pat)
-      _ <- tag TagRParen
+      ps <- manyP (tag TagComma *> pat)
+      tag TagRParen
       pure (if null ps then PParen p else PTuple (p : ps))

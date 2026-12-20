@@ -27,6 +27,7 @@ import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Unsafe qualified as BSU
+import Data.Int (Int32)
 import Data.Text (Text)
 import Data.Text.Unsafe qualified as TU
 
@@ -75,10 +76,10 @@ data TokTable = TokTable
     tokTableSource :: !Text,
     -- | The UTF-8 bytes of the source, the same bytes as 'tokTableSource'.
     tokTableSourceBytes :: !ByteString,
-    tokTableStarts :: !(UArray Int Int),
-    tokTableEnds :: !(UArray Int Int),
+    tokTableStarts :: !(UArray Int Int32),
+    tokTableEnds :: !(UArray Int Int32),
     -- | The byte offset of the start of the line of each token.
-    tokTableLineStarts :: !(UArray Int Int)
+    tokTableLineStarts :: !(UArray Int Int32)
   }
 
 -- | The source text of token @i@. The result shares the source; it is not a
@@ -87,13 +88,17 @@ tokenText :: TokTable -> Int -> Text
 tokenText table i =
   TU.takeWord8 (end - start) (TU.dropWord8 start (tokTableSource table))
   where
-    start = unsafeAt (tokTableStarts table) i
-    end = unsafeAt (tokTableEnds table) i
+    start = offsetAt (tokTableStarts table) i
+    end = offsetAt (tokTableEnds table) i
 
 -- | Token @i@ is the first token on its line.
 tokenAtLineStart :: TokTable -> Int -> Bool
 tokenAtLineStart table i =
   i == 0 || unsafeAt (tokTableEnds table) (i - 1) <= unsafeAt (tokTableLineStarts table) i
+
+offsetAt :: UArray Int Int32 -> Int -> Int
+offsetAt arr i = fromIntegral (unsafeAt arr i)
+{-# INLINE offsetAt #-}
 
 -- | The column of token @i@, from 1. A tab moves to the next multiple of 8
 -- plus 1, and a UTF-8 character counts as one column. The function scans the
@@ -102,13 +107,13 @@ tokenCol :: TokTable -> Int -> Int
 tokenCol table i =
   columnBetween
     (tokTableSourceBytes table)
-    (unsafeAt (tokTableLineStarts table) i)
-    (unsafeAt (tokTableStarts table) i)
+    (offsetAt (tokTableLineStarts table) i)
+    (offsetAt (tokTableStarts table) i)
 
 -- | The line of token @i@, from 1. This scans the source; use it for error
 -- messages only.
 tokenLine :: TokTable -> Int -> Int
-tokenLine table i = fst (offsetLineCol (tokTableSourceBytes table) (unsafeAt (tokTableStarts table) i))
+tokenLine table i = fst (offsetLineCol (tokTableSourceBytes table) (offsetAt (tokTableStarts table) i))
 
 -- | The line and column of a byte offset. This scans the source; use it for
 -- error messages only.
