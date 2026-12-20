@@ -38,11 +38,13 @@ test-suite spec
   main-is: Main.hs
   hs-source-dirs: test
   build-depends:
+    QuickCheck >=2.14 && <2.20,
     aihc-parser >=9.0 && <9.1,
     aihc-parser-flatparse-layout,
     base >=4.19 && <5,
     tasty >=1.5 && <1.6,
     tasty-hunit >=0.10 && <0.11,
+    tasty-quickcheck >=0.11.1 && <0.12,
     text >=2.1.2 && <2.2,
 
   ghc-options: -Wall
