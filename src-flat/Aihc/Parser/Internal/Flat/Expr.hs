@@ -33,8 +33,6 @@ import Aihc.Parser.Syntax
 import Data.Maybe (fromMaybe, isJust)
 
 -- | 'Aihc.Parser.Internal.Expr.exprParser'.
---
--- Missing: SCC pragmas.
 exprParser :: P Expr
 exprParser = exprParserWithTypeSigParser typeSignatureParser
 
@@ -47,7 +45,18 @@ exprParserWithTypeSigParser typeSigParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.exprCoreParserWithoutTypeSig'.
 exprCoreParserWithoutTypeSig :: P Expr
-exprCoreParserWithoutTypeSig = exprInfixChainParser lexpParser
+exprCoreParserWithoutTypeSig = do
+  mSCC <- takePragma sccPragma
+  case mSCC of
+    Just pragma -> EPragma pragma <$> exprCoreParserWithoutTypeSig
+    Nothing -> exprInfixChainParser lexpParser
+
+-- | 'Aihc.Parser.Internal.Expr.getSCCPragma'.
+sccPragma :: Pragma -> Maybe Pragma
+sccPragma p =
+  case pragmaType p of
+    PragmaSCC _ -> Just p
+    _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.maybeViewPattern'.
 maybeViewPattern :: Expr -> P Expr
@@ -101,9 +110,16 @@ infixOperatorParser =
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParser'.
 --
--- Missing: SCC pragmas, @mdo@ and @proc@.
+-- Missing: @mdo@ and @proc@.
 lexpParser :: P Expr
 lexpParser = do
+  mSCC <- takePragma sccPragma
+  case mSCC of
+    Just pragma -> EPragma pragma <$> lexpParser
+    Nothing -> lexpBaseParser
+
+lexpBaseParser :: P Expr
+lexpBaseParser = do
   tok <- peekToken
   case lexTokenKind tok of
     TkReservedBackslash -> lambdaExprParser
@@ -334,7 +350,9 @@ whereClauseParser = do
 localDeclsParser :: P Decl
 localDeclsParser = do
   typeSigPrefix <- startsWithTypeSig
-  implicitParamDeclParser
+  pragmaDeclParser
+    <|> implicitParamDeclParser
+    <|> fixityDeclParser
     <|> (if typeSigPrefix then localTypeSigDeclsParser else failHere)
     <|> localFunctionDeclParser
     <|> localPatternDeclParser
@@ -747,6 +765,7 @@ simpleAtomExprParser = do
     TkImplicitParam name -> literal tok (EImplicitParam name)
     TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
     TkTHQuoteTick -> unsupported "Template Haskell name quotes"
+    TkKeywordType -> unsupported "explicit type namespace"
     _ -> varExprParser
   where
     literal tok value = ESourceSpan (lexTokenSpan tok) value <$ anySingle

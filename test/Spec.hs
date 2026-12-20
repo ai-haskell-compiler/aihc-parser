@@ -314,6 +314,7 @@ buildTests = do
             testCase "implicit layout blocks end at their last token" test_implicitLayoutBlocksEndAtLastToken,
             testCase "blocks closed by the parse-error rule end at their last token" test_parseErrorClosedBlocksEndAtLastToken,
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
+            testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -734,6 +735,18 @@ test_emptyParseErrorClosedBlocksEndAtLastToken =
           -- Before the fix, this span ended at the comma (1:12).
           assertSourceSpan "<input>" 1 2 1 11 1 10 caseSpan
         other -> assertFailure ("expected a list with an empty case expression, got: " <> show other)
+    ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+
+test_pragmaItemsHavePragmaSpan :: Assertion
+test_pragmaItemsHavePragmaSpan =
+  case parseDecl defaultConfig "instance C T where\n  {-# INLINE f #-}\n  f = x" of
+    ParseOk (DeclSourceSpan _ (DeclInstance inst)) ->
+      case instanceDeclItems inst of
+        [InstanceItemSourceSpan pragmaSpan (InstanceItemPragma _), _] ->
+          -- Before the fix, this span was the empty span at 2:3.
+          assertSourceSpan "<input>" 2 3 2 19 21 37 pragmaSpan
+        other -> assertFailure ("expected a pragma item and a value item, got: " <> show other)
+    ParseOk other -> assertFailure ("expected an instance declaration, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
 
 test_parsedBindersCarrySourceSpans :: Assertion

@@ -157,6 +157,17 @@ supportedToken prev brackets tok =
     TkKeywordInstance -> True
     TkKeywordDeriving -> True
     TkKeywordDefault -> True
+    TkKeywordForeign -> True
+    TkKeywordImport -> prev == Just TkKeywordForeign
+    TkKeywordInfix -> True
+    TkKeywordInfixl -> True
+    TkKeywordInfixr -> True
+    TkKeywordType -> True
+    TkKeywordPattern -> True
+    TkPragma {} -> True
+    TkPragmaOpen "RULES" -> True
+    TkPragmaClose -> True
+    TkPrefixPercent -> True
     TkVarId {} -> True
     TkConId {} -> True
     TkQVarId {} -> True

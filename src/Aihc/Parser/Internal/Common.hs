@@ -24,6 +24,7 @@ module Aihc.Parser.Internal.Common
     tokenSatisfy,
     hiddenPragma,
     optionalHiddenPragma,
+    pragmaWithSpanParser,
     moduleNameParser,
     nameToUnqualified,
     mkUnqualifiedNameAt,
@@ -413,25 +414,39 @@ hiddenPragma expectedLabel f = do
     Nothing -> fail expectedLabel
 
 optionalHiddenPragma :: (Pragma -> Maybe a) -> TokParser (Maybe a)
-optionalHiddenPragma f = do
+optionalHiddenPragma f = fmap snd <$> optionalHiddenPragmaWithSpan f
+
+-- | Take the first pending pragma that @f@ accepts, with the span of its
+-- token.
+optionalHiddenPragmaWithSpan :: (Pragma -> Maybe a) -> TokParser (Maybe (SourceSpan, a))
+optionalHiddenPragmaWithSpan f = do
   pst <- MP.getParserState
   case spanNoMatch (tokStreamPendingPragmas (MP.stateInput pst)) of
-    (ignored, pragmaTok : rest)
-      | Just result <- f pragmaTok -> do
+    (ignored, (pragmaSpan, pragma) : rest)
+      | Just result <- f pragma -> do
           MP.updateParserState $ \st ->
             st {MP.stateInput = setTokStreamPendingPragmas (ignored <> rest) (MP.stateInput st)}
-          pure (Just result)
-      | otherwise -> pure Nothing
+          pure (Just (pragmaSpan, result))
     _ -> pure Nothing
   where
     spanNoMatch pragmas =
       case pragmas of
-        pragmaTok : rest
-          | Just _ <- f pragmaTok -> ([], pragmaTok : rest)
+        entry@(_, pragma) : rest
+          | Just _ <- f pragma -> ([], entry : rest)
           | otherwise ->
               let (ignored, remaining) = spanNoMatch rest
-               in (pragmaTok : ignored, remaining)
+               in (entry : ignored, remaining)
         [] -> ([], [])
+
+-- | Take the first pending pragma. The result has the span of the pragma
+-- token. A pragma is not a token of the stream, so 'withSpan' cannot give
+-- this span.
+pragmaWithSpanParser :: String -> TokParser (SourceSpan, Pragma)
+pragmaWithSpanParser expectedLabel = do
+  mResult <- optionalHiddenPragmaWithSpan Just
+  case mResult of
+    Just result -> pure result
+    Nothing -> fail expectedLabel
 
 moduleNameParser :: TokParser Text
 moduleNameParser =

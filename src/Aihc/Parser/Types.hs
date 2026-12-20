@@ -100,7 +100,7 @@ data TokStream = TokStream
     -- | Hidden pragmas that appeared before the next source token.
     -- Parsers may inspect these explicitly, but they never participate in the
     -- ordinary token stream.
-    tokStreamPendingPragmas :: [Pragma],
+    tokStreamPendingPragmas :: [(SourceSpan, Pragma)],
     tokStreamPrevToken :: Maybe LexToken,
     tokStreamExtensionSet :: ExtensionSet,
     -- | Whether this stream has already emitted TkEOF.
@@ -232,7 +232,7 @@ setTokStreamLayout layoutState buffer ts =
     (tokStreamWarnings ts)
 
 -- | Replace the pending hidden pragmas of a stream.
-setTokStreamPendingPragmas :: [Pragma] -> TokStream -> TokStream
+setTokStreamPendingPragmas :: [(SourceSpan, Pragma)] -> TokStream -> TokStream
 setTokStreamPendingPragmas pendingPragmas ts =
   buildTokStream
     (tokStreamRawTokens ts)
@@ -308,7 +308,7 @@ discardTraceRange start end ts =
     _ -> ts
 
 -- | Build a stream whose memoized successor is computed from its fields.
-buildTokStream :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
+buildTokStream :: [LexToken] -> LayoutState -> [LexToken] -> [(SourceSpan, Pragma)] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
 buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace warnings =
   let ts =
         TokStream
@@ -328,7 +328,7 @@ buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSe
 -- | Advance through layout and hidden tokens until the stream is ready for
 -- 'stepOne'. Keeping the stream fields separate lets a token step normalize
 -- its successor without first allocating an intermediate 'TokStream'.
-normalizeTokStreamParts :: [LexToken] -> LayoutState -> [LexToken] -> [Pragma] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
+normalizeTokStreamParts :: [LexToken] -> LayoutState -> [LexToken] -> [(SourceSpan, Pragma)] -> Maybe LexToken -> ExtensionSet -> Bool -> Maybe Trace -> [ParserWarning] -> TokStream
 normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken extensionSet eofEmitted trace warnings
   | eofEmitted = finish rawTokens layoutState buffer pendingPragmas
   | otherwise = go rawTokens layoutState buffer pendingPragmas
@@ -341,7 +341,7 @@ normalizeTokStreamParts rawTokens layoutState buffer pendingPragmas prevToken ex
         tok : rest ->
           case lexTokenKind tok of
             TkPragma pragma' ->
-              go rawTokens' layoutState' rest (pendingPragmas' <> [pragma'])
+              go rawTokens' layoutState' rest (pendingPragmas' <> [(lexTokenSpan tok, pragma')])
             TkLineComment -> go rawTokens' layoutState' rest pendingPragmas'
             TkBlockComment -> go rawTokens' layoutState' rest pendingPragmas'
             _ -> finish rawTokens' layoutState' buffer' pendingPragmas'

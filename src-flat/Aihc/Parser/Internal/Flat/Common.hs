@@ -17,6 +17,16 @@ module Aihc.Parser.Internal.Flat.Common
     sepEndBy,
     recordFieldNameParser,
     recordFieldsWithWildcardsParser,
+    operatorNameParser,
+    stringTextParser,
+    identifierUnqualifiedNameParserC,
+    hiddenPragma,
+    warningPragmaParser,
+    pragmaDeclParser,
+    pragmaWithSpanParser,
+    fixityDeclParser,
+    fixityDeclPartsParser,
+    varIdTok,
   )
 where
 
@@ -98,3 +108,95 @@ recordFieldsWithWildcardsParser fieldsParser = do
           pure (fields, True)
         else pure (fields, False)
     else pure (fields, False)
+
+-- | 'Aihc.Parser.Internal.Common.stringTextParser'.
+stringTextParser :: P Text
+stringTextParser =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkString txt -> Just txt
+      _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.identifierUnqualifiedNameParser'.
+identifierUnqualifiedNameParserC :: P UnqualifiedName
+identifierUnqualifiedNameParserC =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
+      TkConId ident -> Just (mkUnqualifiedNameAt tok NameConId ident)
+      _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.varIdTok'.
+varIdTok :: Text -> P ()
+varIdTok expected =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkVarId ident | ident == expected -> Just ()
+      _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.hiddenPragma': take a pending pragma that
+-- the function accepts, or fail.
+hiddenPragma :: (Pragma -> Maybe a) -> P a
+hiddenPragma f = takePragma f >>= maybe failHere pure
+
+-- | 'Aihc.Parser.Internal.Import.warningPragmaParser'.
+warningPragmaParser :: P Pragma
+warningPragmaParser =
+  hiddenPragma $ \p -> case pragmaType p of
+    PragmaWarning _ -> Just p
+    PragmaDeprecated _ -> Just p
+    _ -> Nothing
+
+-- | 'Aihc.Parser.Internal.Common.pragmaWithSpanParser': take the first
+-- pending pragma, with the span of its token.
+pragmaWithSpanParser :: P (SourceSpan, Pragma)
+pragmaWithSpanParser = takePragmaWithSpan Just >>= maybe failHere pure
+
+-- | 'Aihc.Parser.Internal.Decl.pragmaDeclParser'.
+pragmaDeclParser :: P Decl
+pragmaDeclParser = do
+  (pragmaSpan, pragma) <- pragmaWithSpanParser
+  pure (DeclSourceSpan pragmaSpan (DeclPragma pragma))
+
+-- | 'Aihc.Parser.Internal.Decl.fixityDeclParser'.
+fixityDeclParser :: P Decl
+fixityDeclParser = withSpanAnn DeclSourceSpan $ do
+  (parsedAssoc, prec, mNamespace, ops) <- fixityDeclPartsParser
+  pure (DeclFixity parsedAssoc mNamespace prec ops)
+
+-- | 'Aihc.Parser.Internal.Decl.fixityDeclPartsParser'.
+fixityDeclPartsParser :: P (FixityAssoc, Maybe Int, Maybe IEEntityNamespace, [UnqualifiedName])
+fixityDeclPartsParser = do
+  assoc <-
+    (Infix <$ expectedTok TkKeywordInfix)
+      <|> (InfixL <$ expectedTok TkKeywordInfixl)
+      <|> (InfixR <$ expectedTok TkKeywordInfixr)
+  prec <- optional precedence
+  mNamespace <-
+    optional
+      ( (IEEntityNamespaceType <$ expectedTok TkKeywordType)
+          <|> (IEEntityNamespaceData <$ expectedTok TkKeywordData)
+      )
+  ops <- fixityOperatorParser `sepBy1` expectedTok TkSpecialComma
+  pure (assoc, prec, mNamespace, ops)
+  where
+    precedence =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkInteger n _
+            | n <= 9 -> Just (fromInteger n)
+          _ -> Nothing
+    fixityOperatorParser = symbolic <|> backtick
+    symbolic =
+      tokenSatisfy $ \tok ->
+        case lexTokenKind tok of
+          TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
+          TkConSym op -> Just (mkUnqualifiedNameAt tok NameConSym op)
+          TkReservedColon -> Just (mkUnqualifiedNameAt tok NameConSym ":")
+          TkReservedRightArrow -> Just (mkUnqualifiedNameAt tok NameVarSym "->")
+          _ -> Nothing
+    backtick = do
+      expectedTok TkSpecialBacktick
+      op <- identifierUnqualifiedNameParserC
+      expectedTok TkSpecialBacktick
+      pure op

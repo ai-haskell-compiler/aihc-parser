@@ -24,6 +24,7 @@ module Aihc.Parser.Internal.Flat.Type
     arrowKindParser,
     forallTelescopeParser,
     contextItemsParserWith,
+    typeInfixOperatorParser,
   )
 where
 

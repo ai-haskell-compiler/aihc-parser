@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   For example, in `f = do x` followed by `g = 1` on the next line, the span of `f` ended in `g`.
   The fix also applies to a block that the parse-error rule closes. For example, in `[do x, do y]`, the span of the first `do` block ended at the comma.
   An empty block that the parse-error rule closes now also ends at the token before it. For example, in `[case x of, 1]`, the span of the `case` expression ended at the comma.
+- Give a pragma declaration, a class pragma item, and an instance pragma item the span of the pragma.
+  Before, the span was empty, at the start of the token after the pragma or at the start of the pragma.
 - Do not add parentheses around a TH splice of a qualified variable before a record dot.
   The pretty printer now prints `$A.x.field`, not `($A.x).field`.
   GHC parses the two forms as the same field access.

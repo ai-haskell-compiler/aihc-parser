@@ -21,6 +21,7 @@ module Aihc.Parser.Internal.Flat.Pattern
     binderNameParser,
     operatorUnqualifiedNameParser,
     isConLikeName,
+    lpatParser,
   )
 where
 
@@ -161,6 +162,7 @@ nonAsApatParser = do
     TkSpecialLBracket -> listPatternParser
     TkSpecialLParen -> parenOrTuplePatternParser
     TkSpecialUnboxedLParen -> unsupported "unboxed tuples and sums"
+    TkKeywordType -> unsupported "explicit type namespace"
     TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ anySingle
     _ -> varOrConPatternParser
 

@@ -32,9 +32,6 @@ instanceOverlapPragmaParser =
     PragmaInstanceOverlap _ -> Just p
     _ -> Nothing
 
-anyPragmaParser :: String -> TokParser Pragma
-anyPragmaParser expectedLabel = hiddenPragma expectedLabel Just
-
 -- | Report core:
 --
 -- > decl -> gendecl
@@ -164,7 +161,9 @@ startsWithNPlusK pat =
 
 -- | Parse a pragma declaration (e.g. {-# INLINE f #-}, {-# SPECIALIZE ... #-})
 pragmaDeclParser :: TokParser Decl
-pragmaDeclParser = withSpanAnn DeclSourceSpan $ DeclPragma <$> anyPragmaParser "pragma declaration"
+pragmaDeclParser = do
+  (pragmaSpan, pragma) <- pragmaWithSpanParser "pragma declaration"
+  pure (DeclSourceSpan pragmaSpan (DeclPragma pragma))
 
 -- | Parse a @RULES@ pragma:
 --
@@ -878,9 +877,9 @@ classDeclItemParser =
         _ -> (if typeSigPrefix then classTypeSigItemParser else classDefaultItemParser)
 
 classPragmaItemParser :: TokParser ClassDeclItem
-classPragmaItemParser =
-  withSpanAnn ClassItemSourceSpan $
-    ClassItemPragma <$> anyPragmaParser "pragma declaration"
+classPragmaItemParser = do
+  (pragmaSpan, pragma) <- pragmaWithSpanParser "pragma declaration"
+  pure (ClassItemSourceSpan pragmaSpan (ClassItemPragma pragma))
 
 classTypeSigItemParser :: TokParser ClassDeclItem
 classTypeSigItemParser = typeSigItemParser ClassItemSourceSpan ClassItemTypeSig
@@ -968,9 +967,9 @@ instanceDeclItemParser =
         _ -> (if typeSigPrefix then instanceTypeSigItemParser else instanceValueItemParser)
 
 instancePragmaItemParser :: TokParser InstanceDeclItem
-instancePragmaItemParser = withSpanAnn InstanceItemSourceSpan $ do
-  pragma <- anyPragmaParser "pragma declaration"
-  pure (InstanceItemPragma pragma)
+instancePragmaItemParser = do
+  (pragmaSpan, pragma) <- pragmaWithSpanParser "pragma declaration"
+  pure (InstanceItemSourceSpan pragmaSpan (InstanceItemPragma pragma))
 
 instanceTypeSigItemParser :: TokParser InstanceDeclItem
 instanceTypeSigItemParser = typeSigItemParser InstanceItemSourceSpan InstanceItemTypeSig

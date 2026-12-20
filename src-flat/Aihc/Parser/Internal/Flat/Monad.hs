@@ -1,4 +1,4 @@
-{-# LANGUAGE MultiWayIf #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Monad
@@ -47,6 +47,21 @@
 --
 -- * 'layoutSemicolon' takes a virtual @;@. It writes the index of the token
 --   after the @;@ to the state. Then the token primitives see the token.
+--
+-- = Pragmas
+--
+-- The lexer gives a pragma as a 'TkPragma' token. The layout algorithm of
+-- the megaparsec parser processes a pragma token as an ordinary token, thus
+-- it can put a virtual token before the pragma. Then the token stream sets
+-- the pragma aside as a pending pragma. A pending pragma stays until the
+-- parser takes a token that is not a virtual token or a @;@.
+--
+-- This parser keeps the pragma tokens in the array, and the layout rule
+-- applies to them. The token primitives step over a pragma token that the
+-- layout rule does not hide. The pending pragmas are the pragma tokens from
+-- the next index that the parser can see ('pendingPragmas'). After a virtual
+-- @;@ before a later token, the next index can stay before pragma tokens,
+-- thus the state can be the index of a later token.
 module Aihc.Parser.Internal.Flat.Monad
   ( P,
     Env (..),
@@ -80,6 +95,9 @@ module Aihc.Parser.Internal.Flat.Monad
     isExtensionEnabled,
     peekRawTokenKindAt,
     peekTwoTokenKinds,
+    pendingPragmas,
+    takePragma,
+    takePragmaWithSpan,
     scanTokens,
     prevTokenKind,
     layoutSemicolon,
@@ -97,6 +115,7 @@ import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
   ( Extension (NondecreasingIndentation),
     ExtensionSet,
+    Pragma,
     SourceSpan,
     memberExtension,
     mergeSourceSpans,
@@ -109,7 +128,7 @@ import Aihc.Parser.Syntax
   )
 import Control.Monad (unless, when)
 import Data.ByteString qualified as BS
-import Data.Maybe (maybeToList)
+import Data.Maybe (isJust, maybeToList)
 import Data.Text (Text)
 import FlatParse.Stateful qualified as FP
 import GHC.Arr (Array, listArray, unsafeAt)
@@ -260,18 +279,80 @@ guardP ok = unless ok failHere
 
 -- | The next token if the parser can see it. See the section on layout.
 visibleToken :: P (Maybe LexToken)
-visibleToken = do
+visibleToken = fmap snd <$> visibleIndexedToken
+{-# INLINE visibleToken #-}
+
+-- | The next token if the parser can see it, with the count of tokens to
+-- skip to take it. The count includes the pragma tokens before the token.
+visibleIndexedToken :: P (Maybe (Int, LexToken))
+visibleIndexedToken = do
   i <- tokIndex
   env <- FP.ask
-  if i < envCount env
-    then do
-      grant <- FP.get
-      pure $
-        if hiddenAt env grant i
-          then Nothing
-          else Just (tokenAt env i)
-    else pure Nothing
-{-# INLINE visibleToken #-}
+  grant <- FP.get
+  pure $
+    case visibleIndexFrom env grant i of
+      Just j -> Just (j - i + 1, tokenAt env j)
+      Nothing -> Nothing
+{-# INLINE visibleIndexedToken #-}
+
+-- | The index of the next token that the parser can see, from index @i@.
+-- The search steps over the pragma tokens that the layout rule does not
+-- hide. 'Nothing' if the layout rule hides a token first.
+visibleIndexFrom :: Env -> Int -> Int -> Maybe Int
+visibleIndexFrom env grant = go
+  where
+    go j
+      | j >= envCount env = Nothing
+      | hiddenAt env grant j = Nothing
+      | isPragmaToken (tokenAt env j) = go (j + 1)
+      | otherwise = Just j
+{-# INLINE visibleIndexFrom #-}
+
+isPragmaToken :: LexToken -> Bool
+isPragmaToken tok =
+  case lexTokenKind tok of
+    TkPragma _ -> True
+    _ -> False
+{-# INLINE isPragmaToken #-}
+
+-- | The pending pragmas: the pragma tokens from the next index, up to a
+-- token that is not a pragma or that the layout rule hides.
+pendingPragmas :: P [Pragma]
+pendingPragmas = do
+  i <- tokIndex
+  env <- FP.ask
+  grant <- FP.get
+  let go j
+        | j >= envCount env = []
+        | hiddenAt env grant j = []
+        | otherwise =
+            case lexTokenKind (tokenAt env j) of
+              TkPragma pragma -> pragma : go (j + 1)
+              _ -> []
+  pure (go i)
+
+-- | 'Aihc.Parser.Internal.Common.optionalHiddenPragma': take the first
+-- pending pragma that the function accepts.
+--
+-- The megaparsec parser can take a pending pragma after other pending
+-- pragmas and keep them. This parser takes a pragma only if it is the first
+-- pending pragma.
+takePragma :: (Pragma -> Maybe a) -> P (Maybe a)
+takePragma f = fmap snd <$> takePragmaWithSpan f
+
+-- | 'takePragma', and the span of the pragma token.
+takePragmaWithSpan :: (Pragma -> Maybe a) -> P (Maybe (SourceSpan, a))
+takePragmaWithSpan f = do
+  pragmas <- pendingPragmas
+  case break (isJust . f) pragmas of
+    (_, []) -> pure Nothing
+    ([], pragma : _) -> do
+      i <- tokIndex
+      env <- FP.ask
+      result <- maybe failHere pure (f pragma)
+      FP.skip 1
+      pure (Just (lexTokenSpan (tokenAt env i), result))
+    _ -> unsupported "a pragma after another pending pragma"
 
 -- | 'True' if the layout rule hides the token at the index. The second
 -- argument is the state: the index of the token after a virtual @;@.
@@ -298,13 +379,28 @@ peekTwoTokenKinds = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  let kindAt j
-        | hiddenAt env grant j = TkSpecialSemicolon
-        | otherwise = lexTokenKind (tokenAt env j)
-  if
-    | i + 1 < envCount env -> pure (kindAt i, kindAt (i + 1))
-    | i < envCount env && not (hiddenAt env grant i) -> FP.err (FlatFailure (i + 1))
-    | otherwise -> failHere
+  let kindOf (_, kind, hidden)
+        | hidden = TkSpecialSemicolon
+        | otherwise = kind
+  case streamFrom env grant i of
+    first : second : _ -> pure (kindOf first, kindOf second)
+    [(j, _, False)] -> FP.err (FlatFailure (j + 1))
+    _ -> failHere
+
+-- | The tokens from index @i@ as the megaparsec parser sees them: the index,
+-- the kind, and 'True' if the layout rule hides the token. The list has no
+-- pragma token that the layout rule does not hide.
+streamFrom :: Env -> Int -> Int -> [(Int, LexTokenKind, Bool)]
+streamFrom env grant = go
+  where
+    go j
+      | j >= envCount env = []
+      | otherwise =
+          let tok = tokenAt env j
+              hidden = hiddenAt env grant j
+           in if isPragmaToken tok && not hidden
+                then go (j + 1)
+                else (j, lexTokenKind tok, hidden) : go (j + 1)
 
 -- | The tokens from the next token to the end of the input, for a scan in
 -- a lookahead. The flag is 'True' if the layout rule hides the token in the
@@ -314,15 +410,14 @@ peekTwoTokenKinds = do
 -- A megaparsec scan sees the virtual tokens only outside the brackets that
 -- the scan opened, because the layout algorithm inserts no virtual token in
 -- brackets. Thus a scan must use the flag only at its bracket depth zero.
+--
+-- A pragma token is in the list only if the layout rule hides it.
 scanTokens :: P [(LexTokenKind, Bool)]
 scanTokens = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  let go j
-        | j >= envCount env = []
-        | otherwise = (lexTokenKind (tokenAt env j), hiddenAt env grant j) : go (j + 1)
-  pure (go i)
+  pure [(kind, hidden) | (_, kind, hidden) <- streamFrom env grant i]
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token. The arguments are the fields of 'CtxImplicit'.
@@ -367,15 +462,28 @@ peekTokenKind = fmap lexTokenKind <$> visibleToken
 
 -- | The kind of the token at an offset from the next token. This ignores
 -- the layout rule. Use it only for a token in a context without layout.
+-- The offset does not count pragma tokens.
 peekRawTokenKindAt :: Int -> P (Maybe LexTokenKind)
 peekRawTokenKindAt offset = do
   i <- tokIndex
   env <- FP.ask
-  let j = i + offset
+  let valid j = j >= 0 && j < envCount env
+      kindAt j = lexTokenKind (tokenAt env j)
+      isPragmaAt j = isPragmaToken (tokenAt env j)
+      forward j n
+        | not (valid j) = Nothing
+        | isPragmaAt j = forward (j + 1) n
+        | n == 0 = Just (kindAt j)
+        | otherwise = forward (j + 1) (n - 1)
+      backward j n
+        | not (valid j) = Nothing
+        | isPragmaAt j = backward (j - 1) n
+        | n == 1 = Just (kindAt j)
+        | otherwise = backward (j - 1) (n - 1)
   pure $
-    if j >= 0 && j < envCount env
-      then Just (lexTokenKind (tokenAt env j))
-      else Nothing
+    if offset >= 0
+      then forward i offset
+      else backward (i - 1) (negate offset)
 
 -- | The kind of the token before the next token.
 prevTokenKind :: P (Maybe LexTokenKind)
@@ -392,11 +500,23 @@ anySingle = tokenSatisfy Just
 -- | Take the next token if the function accepts it.
 tokenSatisfy :: (LexToken -> Maybe a) -> P a
 tokenSatisfy f = do
-  mTok <- visibleToken
-  case mTok >>= f of
-    Just value -> value <$ FP.skip 1
-    Nothing -> failHere
+  mTok <- visibleIndexedToken
+  case mTok of
+    Just (n, tok)
+      | Just value <- f tok -> value <$ skipTo n tok
+    _ -> failHere
 {-# INLINE tokenSatisfy #-}
+
+-- | Take the token after @n - 1@ pragma tokens. A @;@ token keeps the
+-- pending pragmas in the megaparsec parser, thus a @;@ after a pragma is
+-- not supported.
+skipTo :: Int -> LexToken -> P ()
+skipTo n tok
+  | n > 1,
+    TkSpecialSemicolon <- lexTokenKind tok =
+      unsupported "a semicolon after a pragma"
+  | otherwise = FP.skip n
+{-# INLINE skipTo #-}
 
 expectedTok :: LexTokenKind -> P ()
 expectedTok expected =
@@ -407,14 +527,17 @@ expectedTok expected =
 -- | Take the next token if it has the given kind, and tell if it did.
 optionalTok :: LexTokenKind -> P Bool
 optionalTok expected = do
-  isNext <- nextTokenIs expected
-  if isNext then True <$ FP.skip 1 else pure False
+  mTok <- visibleIndexedToken
+  case mTok of
+    Just (n, tok)
+      | lexTokenKind tok == expected -> True <$ skipTo n tok
+    _ -> pure False
 {-# INLINE optionalTok #-}
 
 optionalTokThen :: LexTokenKind -> P a -> P (Maybe a)
 optionalTokThen expected parser = do
-  isNext <- nextTokenIs expected
-  if isNext then Just <$> (FP.skip 1 *> parser) else pure Nothing
+  found <- optionalTok expected
+  if found then Just <$> parser else pure Nothing
 {-# INLINE optionalTokThen #-}
 
 eofTok :: P ()
@@ -446,8 +569,14 @@ spanFrom start = do
   pure (consumedSpan env start end)
 {-# INLINE spanFrom #-}
 
+-- | The span of the tokens from index @start0@ to index @end0@.
+--
+-- A span does not start at a pragma token: the megaparsec parser does not
+-- take pragmas as tokens. A span can end at a pragma that a parser took. The
+-- megaparsec parser then takes a virtual token after the pragma, and the
+-- span of a virtual token is that of the source token before it.
 consumedSpan :: Env -> Int -> Int -> SourceSpan
-consumedSpan env start end
+consumedSpan env start0 end0
   | start < envCount env =
       let next = lexTokenSpan (tokenAt env start)
        in if end > start
@@ -455,6 +584,12 @@ consumedSpan env start end
             else emptySpanAtStart next
   | otherwise = emptySpanAtEnd (lexTokenSpan (tokenAt env (envCount env - 1)))
   where
+    isPragmaAt j = isPragmaToken (tokenAt env j)
+    start = skipForward start0
+    skipForward j
+      | j < envCount env && isPragmaAt j = skipForward (j + 1)
+      | otherwise = j
+    end = max start end0
     emptySpanAtStart sp =
       sp
         { sourceSpanEndLine = sourceSpanStartLine sp,
@@ -477,21 +612,31 @@ isExtensionEnabled ext = memberExtension ext . envExtensions <$> FP.ask
 
 -- | Take a @;@: a virtual @;@ of the layout algorithm or a @;@ token. Tell
 -- if there was one.
+--
+-- The virtual @;@ can come after pending pragmas. Then the next index
+-- stays before the pragmas, and the state is the index after the @;@.
 layoutSemicolon :: P Bool
 layoutSemicolon = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  let virtualSemi =
+  let firstNonVisiblePragma j
+        | j < envCount env,
+          isPragmaToken (tokenAt env j),
+          not (hiddenAt env grant j) =
+            firstNonVisiblePragma (j + 1)
+        | otherwise = j
+      k = firstNonVisiblePragma i
+      virtualSemi =
         case envLayout env of
           CtxImplicit indent semis depth : _
-            | i < envCount env,
-              i /= grant ->
-                let tok = tokenAt env i
+            | k < envCount env,
+              k /= grant ->
+                let tok = tokenAt env k
                  in not (closedByToken indent depth tok) && startsLayoutItem indent semis tok
           _ -> False
   if virtualSemi
-    then True <$ FP.put i
+    then True <$ FP.put k
     else optionalTok TkSpecialSemicolon
 
 -- | 'Aihc.Parser.Internal.Common.skipSemicolons'.
