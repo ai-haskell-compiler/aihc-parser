@@ -1,0 +1,49 @@
+cabal-version: 3.8
+name: aihc-parser-flatparse-layout
+version: 0.1.0.0
+build-type: Simple
+license: Unlicense
+author: David Himmelstrup
+maintainer: lemmih@gmail.com
+category: Development
+synopsis: Prototype of parser-driven layout with flatparse
+description:
+  An experiment. The parser decides where the layout blocks close, and the
+  token stream does not change. The parser runs with flatparse over the
+  tokens of the aihc-parser lexer. The grammar is a small part of Haskell.
+  See README.md.
+
+extra-doc-files: README.md
+
+library
+  exposed-modules:
+    Aihc.Parser.FlatLayout
+    Aihc.Parser.FlatLayout.Syntax
+    Aihc.Parser.FlatLayout.Tokens
+
+  hs-source-dirs: src
+  build-depends:
+    aihc-parser >=9.0 && <9.1,
+    array >=0.5 && <0.6,
+    base >=4.19 && <5,
+    bytestring >=0.10.8 && <0.13,
+    flatparse >=0.5.6 && <0.6,
+    text >=2.1.2 && <2.2,
+
+  ghc-options: -Wall
+  default-language: GHC2021
+
+test-suite spec
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  hs-source-dirs: test
+  build-depends:
+    aihc-parser >=9.0 && <9.1,
+    aihc-parser-flatparse-layout,
+    base >=4.19 && <5,
+    tasty >=1.5 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    text >=2.1.2 && <2.2,
+
+  ghc-options: -Wall
+  default-language: GHC2021
