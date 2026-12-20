@@ -1268,7 +1268,7 @@ closeImplicitLayout :: TokParser Bool
 closeImplicitLayout = do
   pst <- MP.getParserState
   let ts = MP.stateInput pst
-  case closeImplicitLayoutContext (tokStreamLayoutState ts) of
+  case closeImplicitLayoutContext (lexTokenSpan <$> tokStreamPrevToken ts) (tokStreamLayoutState ts) of
     Nothing -> pure False
     Just laySt' -> do
       let inserted = layoutBuffer laySt'

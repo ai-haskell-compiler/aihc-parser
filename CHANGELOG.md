@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Before, a virtual `}` before a new line, a closing delimiter, or a keyword such as `in` had the span of the next token.
   Thus the span of a block, and of each construct that ends with a block, went into the next token.
   For example, in `f = do x` followed by `g = 1` on the next line, the span of `f` ended in `g`.
+  The fix also applies to a block that the parse-error rule closes. For example, in `[do x, do y]`, the span of the first `do` block ended at the comma.
 
 ### Changed
 

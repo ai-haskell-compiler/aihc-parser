@@ -10,6 +10,7 @@ where
 
 import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core (Extension, SourceSpan)
+import Control.Applicative ((<|>))
 import Data.Maybe (fromMaybe)
 
 ordinaryLayout :: ImplicitLayoutSpec
@@ -499,9 +500,14 @@ prependInserted preInserted pendingInserted bolInserted tok =
     _ -> preInserted <> (pendingInserted <> (bolInserted <> [tok]))
 {-# INLINE prependInserted #-}
 
-closeImplicitLayoutContext :: LayoutState -> Maybe LayoutState
-closeImplicitLayoutContext st =
-  case (layoutContexts st, layoutPrevTokenEndSpan st) of
+-- | Close the innermost implicit layout context for the parse-error rule.
+-- The first argument is the span of the last token that the parser took.
+-- The virtual @}@ gets this span. Thus the span of the block ends at its last
+-- token. The layout state can know a later token: the token stream looks at
+-- the next token before the parser asks for it.
+closeImplicitLayoutContext :: Maybe SourceSpan -> LayoutState -> Maybe LayoutState
+closeImplicitLayoutContext prevSpan st =
+  case (layoutContexts st, prevSpan <|> layoutPrevTokenEndSpan st) of
     -- Only a source token opens an implicit context, so an open context always
     -- has a preceding source token to anchor the virtual brace to.
     (LayoutImplicit _ : rest, Just anchor) ->
