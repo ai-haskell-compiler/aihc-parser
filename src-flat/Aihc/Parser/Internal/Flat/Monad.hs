@@ -78,6 +78,7 @@ module Aihc.Parser.Internal.Flat.Monad
     isExtensionEnabled,
     peekRawTokenKindAt,
     peekTwoTokenKinds,
+    scanTokens,
     prevTokenKind,
     layoutSemicolon,
     skipSemicolons,
@@ -295,6 +296,24 @@ peekTwoTokenKinds = do
   if i + 1 < envCount env
     then pure (kindAt i, kindAt (i + 1))
     else failHere
+
+-- | The tokens from the next token to the end of the input, for a scan in
+-- a lookahead. The flag is 'True' if the layout rule hides the token in the
+-- current context. The megaparsec parser sees a virtual @;@ or @}@ before
+-- such a token.
+--
+-- A megaparsec scan sees the virtual tokens only outside the brackets that
+-- the scan opened, because the layout algorithm inserts no virtual token in
+-- brackets. Thus a scan must use the flag only at its bracket depth zero.
+scanTokens :: P [(LexTokenKind, Bool)]
+scanTokens = do
+  i <- tokIndex
+  env <- FP.ask
+  grant <- FP.get
+  let go j
+        | j >= envCount env = []
+        | otherwise = (lexTokenKind (tokenAt env j), hiddenAt env grant j) : go (j + 1)
+  pure (go i)
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token. The arguments are the fields of 'CtxImplicit'.

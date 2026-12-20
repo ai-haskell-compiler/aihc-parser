@@ -32,6 +32,7 @@ import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
+import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), scanRawTokens)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
@@ -55,11 +56,11 @@ flatParsePattern = runEntry (patternParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseType'.
 flatParseType :: ParserConfig -> Text -> FlatResult (ParseResult Type)
-flatParseType _ _ = FlatUnsupported "types are not ported"
+flatParseType = runEntry (typeParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseSignatureType'.
 flatParseSignatureType :: ParserConfig -> Text -> FlatResult (ParseResult Type)
-flatParseSignatureType _ _ = FlatUnsupported "types are not ported"
+flatParseSignatureType = runEntry (typeSignatureParser <* eofTok)
 
 -- | The flatparse version of 'Aihc.Parser.parseDecl'.
 flatParseDecl :: ParserConfig -> Text -> FlatResult (ParseResult Decl)
@@ -141,6 +142,9 @@ supportedToken prev brackets tok =
     TkPrefixBang -> True
     TkPrefixTilde -> True
     TkReservedLeftArrow -> True
+    TkReservedDoubleColon -> True
+    TkReservedDoubleArrow -> True
+    TkKeywordForall -> True
     TkVarId {} -> True
     TkConId {} -> True
     TkQVarId {} -> True

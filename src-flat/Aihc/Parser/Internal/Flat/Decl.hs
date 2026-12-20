@@ -8,17 +8,18 @@
 -- name of the megaparsec parser that it copies, and it makes the same AST
 -- with the same spans.
 --
--- Only value declarations are ported. The other declarations start with a
--- keyword or a pragma that "Aihc.Parser.Internal.Flat" does not accept, and
--- type signatures need the @::@ token, which it does not accept either.
+-- Only value declarations and type signatures are ported. The other
+-- declarations start with a keyword or a pragma that
+-- "Aihc.Parser.Internal.Flat" does not accept.
 module Aihc.Parser.Internal.Flat.Decl
   ( declParser,
   )
 where
 
-import Aihc.Parser.Internal.Flat.Expr (equationRhsParser, exprParser, functionBindDecl, functionHeadParser)
+import Aihc.Parser.Internal.Flat.Expr (equationRhsParser, exprParser, functionBindDecl, functionHeadParser, startsWithTypeSig, typedBindingOrSignatureParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
+import Aihc.Parser.Internal.Flat.Type (typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 
@@ -32,14 +33,24 @@ declParser = do
         if exprFallback
           then try valueDeclParser <|> exprDeclParser
           else valueDeclParser
+      sigOrValueDecl = do
+        typeSigPrefix <- startsWithTypeSig
+        if typeSigPrefix
+          then typeSigOrPatternTypeSigDeclParser
+          else valueDecl
       fallbackDecl = do
+        typeSigPrefix <- startsWithTypeSig
         exprFallback <- exprDeclEnabled
-        try valueDeclParser
+        (if typeSigPrefix then typeSigOrPatternTypeSigDeclParser else failHere)
+          <|> try valueDeclParser
           <|> patternBindDeclParser
           <|> (if exprFallback then exprDeclParser else failHere)
   case tokKind of
     TkVarId {} ->
       case nextTokKind of
+        TkReservedDoubleColon -> sigOrValueDecl
+        TkSpecialComma -> sigOrValueDecl
+        TkReservedEquals -> valueDecl
         TkVarSym "+" -> do
           nPlusK <- isExtensionEnabled NPlusKPatterns
           if nPlusK
@@ -96,6 +107,12 @@ patternBindDeclParser :: P Decl
 patternBindDeclParser = try $ withSpanAnn DeclSourceSpan $ do
   pat <- patternParser
   DeclValue . PatternBind NoMultiplicityTag pat <$> equationRhsParser
+
+-- | 'Aihc.Parser.Internal.Decl.typeSigOrPatternTypeSigDeclParser'.
+typeSigOrPatternTypeSigDeclParser :: P Decl
+typeSigOrPatternTypeSigDeclParser =
+  withSpanAnn DeclSourceSpan $
+    typedBindingOrSignatureParser typeSignatureParser
 
 -- | 'Aihc.Parser.Internal.Decl.valueDeclParser'.
 valueDeclParser :: P Decl

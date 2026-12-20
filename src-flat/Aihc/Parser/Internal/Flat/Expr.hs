@@ -17,21 +17,35 @@ module Aihc.Parser.Internal.Flat.Expr
     equationRhsParser,
     functionHeadParser,
     functionBindDecl,
+    startsWithTypeSig,
+    typedBindingOrSignatureParser,
   )
 where
 
+import Aihc.Parser.Internal.Flat.Common
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Pattern (apatParser, caseAltPatternParser, checkPattern, patParser, patternParser)
+import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, patParser, patternParser)
+import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
+import Data.Maybe (fromMaybe, isJust)
 
 -- | 'Aihc.Parser.Internal.Expr.exprParser'.
 --
--- Missing: SCC pragmas and the @::@ type signature suffix.
+-- Missing: SCC pragmas.
 exprParser :: P Expr
-exprParser = exprInfixChainParser lexpParser
+exprParser = exprParserWithTypeSigParser typeSignatureParser
+
+-- | 'Aihc.Parser.Internal.Expr.exprParserWithTypeSigParser'.
+exprParserWithTypeSigParser :: P Type -> P Expr
+exprParserWithTypeSigParser typeSigParser = do
+  base <- exprCoreParserWithoutTypeSig
+  mType <- optionalTokThen TkReservedDoubleColon typeSigParser
+  pure (maybe base (ETypeSig base) mType)
+
+-- | 'Aihc.Parser.Internal.Expr.exprCoreParserWithoutTypeSig'.
+exprCoreParserWithoutTypeSig :: P Expr
+exprCoreParserWithoutTypeSig = exprInfixChainParser lexpParser
 
 -- | 'Aihc.Parser.Internal.Expr.maybeViewPattern'.
 maybeViewPattern :: Expr -> P Expr
@@ -206,8 +220,8 @@ guardedRhssParser arrowKind = withSpan $ do
 guardedRhsParser :: RhsArrowKind -> P (GuardedRhs Expr)
 guardedRhsParser arrowKind = withSpan $ do
   expectedTok TkReservedPipe
-  first <- guardQualifierParser
-  rest <- many (expectedTok TkSpecialComma *> guardQualifierParser)
+  first <- guardQualifierParser arrowKind
+  rest <- many (expectedTok TkSpecialComma *> guardQualifierParser arrowKind)
   rhsArrowTok arrowKind
   body <- exprParser
   pure $ \span' ->
@@ -217,21 +231,25 @@ guardedRhsParser arrowKind = withSpan $ do
         guardedRhsBody = body
       }
 
--- | 'Aihc.Parser.Internal.Expr.guardQualifierParser'. The guard expression
--- parsers of the two arrow kinds differ only in the @::@ suffix, which is
--- not ported.
-guardQualifierParser :: P GuardQualifier
-guardQualifierParser = do
+-- | 'Aihc.Parser.Internal.Expr.guardQualifierParser'.
+guardQualifierParser :: RhsArrowKind -> P GuardQualifier
+guardQualifierParser arrowKind = do
   tok <- peekToken
   case lexTokenKind tok of
-    TkKeywordLet -> try guardLetParser <|> guardBindOrExprParser
-    _ -> guardBindOrExprParser
+    TkKeywordLet -> try guardLetParser <|> guardBindOrExprParser arrowKind
+    _ -> guardBindOrExprParser arrowKind
 
 -- | 'Aihc.Parser.Internal.Expr.guardBindOrExprParser'.
-guardBindOrExprParser :: P GuardQualifier
-guardBindOrExprParser =
+guardBindOrExprParser :: RhsArrowKind -> P GuardQualifier
+guardBindOrExprParser arrowKind =
   withSpanAnn GuardSourceSpan $
-    exprOrPatternBindParser exprParser exprParser GuardPat GuardExpr
+    exprOrPatternBindParser (guardExprParser arrowKind) exprParser GuardPat GuardExpr
+
+-- | 'Aihc.Parser.Internal.Expr.guardExprParser'. An equation guard can
+-- have a type signature, a case guard cannot.
+guardExprParser :: RhsArrowKind -> P Expr
+guardExprParser RhsArrowEquation = exprParserWithTypeSigParser typeParser
+guardExprParser RhsArrowCase = exprCoreParserWithoutTypeSig
 
 -- | 'Aihc.Parser.Internal.Expr.guardLetParser'.
 guardLetParser :: P GuardQualifier
@@ -269,11 +287,50 @@ whereClauseParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.localDeclsParser'.
 --
--- Missing: pragmas, implicit parameters, fixity declarations, type
--- signatures and multiplicity tags. Each starts with a token that is not
--- supported.
+-- Missing: pragmas, implicit parameters, fixity declarations and
+-- multiplicity tags. Each starts with a token that is not supported.
 localDeclsParser :: P Decl
-localDeclsParser = localFunctionDeclParser <|> localPatternDeclParser
+localDeclsParser = do
+  typeSigPrefix <- startsWithTypeSig
+  (if typeSigPrefix then localTypeSigDeclsParser else failHere)
+    <|> localFunctionDeclParser
+    <|> localPatternDeclParser
+
+-- | 'Aihc.Parser.Internal.Expr.localTypeSigDeclsParser'.
+localTypeSigDeclsParser :: P Decl
+localTypeSigDeclsParser =
+  withSpanAnn DeclSourceSpan $
+    typedBindingOrSignatureParser typeParser
+
+-- | 'Aihc.Parser.Internal.Common.startsWithTypeSig': does the input start
+-- with @name1, name2, ... ::@?
+--
+-- The megaparsec parser also tries an operator in parentheses with a
+-- smaller set of operators. That branch can never run, because the first
+-- branch consumes the parenthesis.
+startsWithTypeSig :: P Bool
+startsWithTypeSig = do
+  found <- optional . try . lookAhead $ do
+    _ <- binderNameParser `sepBy1` expectedTok TkSpecialComma
+    expectedTok TkReservedDoubleColon
+  pure (isJust found)
+
+-- | 'Aihc.Parser.Internal.Common.typedBindingOrSignatureParser' with the
+-- binding of 'Aihc.Parser.Internal.Expr.localTypeSigDeclsParser' and
+-- 'Aihc.Parser.Internal.Decl.typeSigOrPatternTypeSigDeclParser'. The two
+-- bindings are the same.
+typedBindingOrSignatureParser :: P Type -> P Decl
+typedBindingOrSignatureParser typeSigParser = do
+  names <- binderNameParser `sepBy1` expectedTok TkSpecialComma
+  expectedTok TkReservedDoubleColon
+  ty <- typeSigParser
+  nextKind <- peekTokenKind
+  if nextKind == Just TkReservedEquals || nextKind == Just TkReservedPipe
+    then case names of
+      [name] ->
+        DeclValue . PatternBind NoMultiplicityTag (PTypeSig (PVar name) ty) <$> equationRhsParser
+      _ -> failHere
+    else pure (DeclTypeSig names ty)
 
 -- | 'Aihc.Parser.Internal.Expr.localFunctionDeclParser'.
 localFunctionDeclParser :: P Decl
@@ -609,8 +666,8 @@ operatorExprNameParser =
 
 -- | 'Aihc.Parser.Internal.Expr.parenExprParser', for boxed parentheses.
 --
--- Missing: unboxed tuples and sums, record-dot projections, arrow-tail
--- sections, type signatures, and view patterns.
+-- Missing: unboxed tuples and sums, record-dot projections and arrow-tail
+-- sections.
 parenExprParser :: P Expr
 parenExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkSpecialLParen
@@ -628,7 +685,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       negOperand <- negateOperandParser
       let negBase = ENegate negOperand
       rest <- many (try ((,) <$> infixOperatorParser <*> lexpParser))
-      finalExpr <- maybeViewPattern (foldInfixL buildInfix negBase rest)
+      finalExpr <- withTypeSig (foldInfixL buildInfix negBase rest) >>= maybeViewPattern
       expectedTok TkSpecialRParen
       pure $
         case lexTokenKind minusTok of
@@ -651,7 +708,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
               mOp <- optional infixOperatorParser
               case mOp of
                 Nothing -> do
-                  finalExpr <- maybeViewPattern base
+                  finalExpr <- withTypeSig base >>= maybeViewPattern
                   finishBoxed (Just finalExpr)
                 Just op -> do
                   closedAfterOperator <- optionalTok TkSpecialRParen
@@ -667,7 +724,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
                           expectedTok TkSpecialRParen
                           pure (EParen (ESectionL fullInfix trailOp))
                         Nothing -> do
-                          finalExpr <- maybeViewPattern fullInfix
+                          finalExpr <- withTypeSig fullInfix >>= maybeViewPattern
                           finishBoxed (Just finalExpr)
 
     parseSectionR = do
@@ -675,6 +732,10 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       rhs <- exprParser
       expectedTok TkSpecialRParen
       pure (EParen (ESectionR op rhs))
+
+    withTypeSig e = do
+      mType <- optionalTokThen TkReservedDoubleColon typeSignatureParser
+      pure (maybe e (ETypeSig e) mType)
 
     reservedAtSectionOperatorParser =
       tokenSatisfy $ \tok ->
@@ -754,24 +815,7 @@ parseListTail first = arithFromToTailParser <|> commaTailParser <|> singletonTai
       pure (EList [first])
 
 -------------------------------------------------------------------------------
--- Copies of pure helpers from "Aihc.Parser.Internal.Common". This library can
--- import only the exposed modules of the main library.
-
-identifierName :: LexToken -> Maybe Name
-identifierName tok =
-  case lexTokenKind tok of
-    TkVarId ident -> Just (mkNameAt tok Nothing NameVarId ident)
-    TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
-    TkQVarId modName ident -> Just (mkNameAt tok (Just modName) NameVarId ident)
-    TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
-    _ -> Nothing
-
-mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
-mkNameAt tok qualifier ty txt =
-  Name qualifier ty txt (lexTokenSpan tok)
-
-mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
-mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt (lexTokenSpan tok)
+-- Helpers
 
 startsInfixOperator :: LexTokenKind -> Bool
 startsInfixOperator kind =

@@ -99,10 +99,12 @@ library flat
   visibility: public
   exposed-modules: Aihc.Parser.Internal.Flat
   other-modules:
+    Aihc.Parser.Internal.Flat.Common
     Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
+    Aihc.Parser.Internal.Flat.Type
 
   hs-source-dirs: src-flat
   build-depends:
@@ -163,10 +165,12 @@ test-suite spec
     Aihc.Parser.Internal.Errors
     Aihc.Parser.Internal.Expr
     Aihc.Parser.Internal.Flat
+    Aihc.Parser.Internal.Flat.Common
     Aihc.Parser.Internal.Flat.Decl
     Aihc.Parser.Internal.Flat.Expr
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
+    Aihc.Parser.Internal.Flat.Type
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
     Aihc.Parser.Internal.Module

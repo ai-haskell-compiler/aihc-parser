@@ -18,14 +18,16 @@ module Aihc.Parser.Internal.Flat.Pattern
     patParser,
     apatParser,
     checkPattern,
+    binderNameParser,
   )
 where
 
+import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad
+import Aihc.Parser.Internal.Flat.Type (typeParser)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), checkPatternWith)
 import Aihc.Parser.Syntax
-import Data.Text (Text)
 
 -- | 'Aihc.Parser.Internal.CheckPattern.checkPattern': convert an expression
 -- to a pattern, or fail without consuming a token.
@@ -35,10 +37,11 @@ checkPattern expr = do
   either (const failHere) pure (checkPatternWith nPlusK expr)
 
 -- | 'Aihc.Parser.Internal.Pattern.patternParser'.
---
--- Missing: the @::@ type signature suffix.
 patternParser :: P Pattern
-patternParser = nPlusKOrPatParser
+patternParser = do
+  pat <- nPlusKOrPatParser
+  mType <- optionalTokThen TkReservedDoubleColon typeParser
+  pure (maybe pat (PTypeSig pat) mType)
 
 -- | 'Aihc.Parser.Internal.Pattern.caseAltPatternParser'.
 caseAltPatternParser :: P Pattern
@@ -428,24 +431,6 @@ operatorUnqualifiedNameParser =
       TkReservedColon -> Just (mkUnqualifiedNameAt tok NameConSym ":")
       TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
       _ -> Nothing
-
-identifierName :: LexToken -> Maybe Name
-identifierName tok =
-  case lexTokenKind tok of
-    TkVarId ident -> Just (mkNameAt tok Nothing NameVarId ident)
-    TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
-    TkQVarId modName ident -> Just (mkNameAt tok (Just modName) NameVarId ident)
-    TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
-    _ -> Nothing
-
-mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
-mkNameAt tok qualifier ty txt = Name qualifier ty txt (lexTokenSpan tok)
-
-mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
-mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt (lexTokenSpan tok)
-
-nameToUnqualified :: Name -> UnqualifiedName
-nameToUnqualified name = UnqualifiedName (nameType name) (nameText name) (nameSourceSpan name)
 
 isConLikeName :: Name -> Bool
 isConLikeName = isConLikeNameType . nameType
