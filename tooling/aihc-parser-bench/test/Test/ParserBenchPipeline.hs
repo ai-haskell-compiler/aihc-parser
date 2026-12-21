@@ -14,9 +14,11 @@ import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     collectCppIncludes,
     extensionsWithAihc,
+    extensionsWithFlat,
     extensionsWithGhc,
     extensionsWithHse,
     importsWithAihcExtsWithCpp,
+    importsWithFlatExtsWithCpp,
     importsWithGhcExtsWithCpp,
     importsWithHseExtsWithCpp,
     parseWithAihcExts,
@@ -60,6 +62,7 @@ test_extensionsTaskBeforeCpp = do
         \x = = 1\n\
         \#endif\n"
   extensionsWithAihc "M.hs" source @?= ParseSuccess
+  extensionsWithFlat "M.hs" source @?= ParseSuccess
   extensionsWithHse "M.hs" source @?= ParseSuccess
   extensionsWithGhc "M.hs" (Just "Haskell2010") source @?= ParseSuccess
 
@@ -74,6 +77,7 @@ test_importsTaskSkipsDeclarations = do
         \x = = 1\n"
       run f = f False Map.empty "M.hs" [] [] (Just "Haskell2010") [] source
   run importsWithAihcExtsWithCpp @?= ParseSuccess
+  run importsWithFlatExtsWithCpp @?= ParseSuccess
   run importsWithHseExtsWithCpp @?= ParseSuccess
   run importsWithGhcExtsWithCpp @?= ParseSuccess
 

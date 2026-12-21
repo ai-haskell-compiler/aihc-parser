@@ -12,6 +12,7 @@
 -- the same modules.
 module Aihc.Parser.Internal.Flat.Module
   ( moduleParser,
+    moduleImportsParser,
   )
 where
 
@@ -86,6 +87,26 @@ moduleParser = do
       case pragmaType p of
         PragmaLanguage _ -> True
         _ -> False
+
+-- | The module header and the imports of a module. The parser stops at the
+-- first item of the module body that is not an import. It does not parse
+-- the declarations, thus it does not find errors in them.
+--
+-- For a module that the megaparsec parser parses without errors, the result
+-- is the same as 'moduleHead' and 'moduleImports' of 'moduleParser'.
+moduleImportsParser :: P (Maybe ModuleHead, [ImportDecl])
+moduleImportsParser = do
+  start <- tokIndex
+  prelude <- leadingPragmas
+  env <- askEnv
+  let first = start + length prelude
+  skipToIndex first
+  case lexTokenKind (tokenAt env first) of
+    TkSpecialSemicolon -> unsupported "a semicolon before the first token of a module"
+    _ -> pure ()
+  mHeader <- optional moduleHeaderParser
+  imports <- moduleBlockStart (declLikeItems importDeclParser)
+  pure (mHeader, imports)
 
 -- | The pragma tokens at the index, with their spans.
 leadingPragmas :: P [(SourceSpan, Pragma)]
