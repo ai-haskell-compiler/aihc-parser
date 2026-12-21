@@ -23,7 +23,7 @@ import ParserGolden (ExpectedStatus (..))
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
 import System.Timeout (timeout)
-import Test.Tasty (DependencyType (AllFinish), TestTree, after, sequentialTestGroup)
+import Test.Tasty (DependencyType (AllFinish), TestTree, after, inOrderTestGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, testCaseInfo)
 
 data PerfCase = PerfCase
@@ -69,14 +69,12 @@ parserPerformanceTests = do
   fixtureCases <- loadPerfCases
   pure $
     after AllFinish ("$2 != \"" <> performanceGroupName <> "\"") $
-      sequentialTestGroup
+      inOrderTestGroup
         performanceGroupName
-        AllFinish
-        [ sequentialTestGroup
+        [ inOrderTestGroup
             "parse-under-1s"
-            AllFinish
-            [ sequentialTestGroup "fixtures" AllFinish (map mkPerfCaseTest fixtureCases),
-              sequentialTestGroup "generated" AllFinish (map mkPerfCaseTest generatedPerfCases)
+            [ inOrderTestGroup "fixtures" (map mkPerfCaseTest fixtureCases),
+              inOrderTestGroup "generated" (map mkPerfCaseTest generatedPerfCases)
             ]
         ]
 
