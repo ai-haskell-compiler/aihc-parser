@@ -1,9 +1,10 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE MagicHash #-}
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE UnboxedTuples #-}
-{-# OPTIONS_GHC -fmax-worker-args=16 #-}
+{-# OPTIONS_GHC -fmax-worker-args=32 #-}
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Lexer
@@ -11,30 +12,34 @@
 --
 -- This lexer gives the same tokens as the lexer of "Aihc.Parser" before
 -- its layout algorithm, without the comments. It writes the tokens directly
--- into an array.
+-- into the arrays of a 'Tokens' value (see
+-- "Aihc.Parser.Internal.Flat.Tokens").
 --
 -- The lexer reads the UTF-8 bytes of the input 'Text'. The position, the
--- line, the column and the other lexer state are arguments of the main
--- loop. Thus the lexer makes no state record for each step.
+-- line, the column, the token arrays and the other lexer state are
+-- arguments of the main loop. A step returns an unboxed tuple. Thus the
+-- lexer makes no state record and no result record for each step. The
+-- option @-fmax-worker-args@ lets GHC pass all the arguments of the main
+-- loop unboxed.
 --
 -- The lexer reads the frequent forms itself: white space, comments,
 -- identifiers, operators, special characters, decimal integers, and
--- character and string literals without escapes. For each other form, the
+-- character and string literals with escapes. For each other form, the
 -- lexer gives one step to the old lexer ('scanOneToken'). The old lexer
 -- then reads the trivia and the token at this position. Thus the two lexers
--- agree on the rare forms, such as pragmas, line directives, escapes,
--- floating point literals, Template Haskell quotes and quasi-quotes.
+-- agree on the rare forms, such as pragmas, line directives, invalid
+-- escapes, floating point literals and quasi-quotes.
 module Aihc.Parser.Internal.Flat.Lexer
   ( lexFlatTokens,
   )
 where
 
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), packPositions, wordsPerToken)
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
     LexerEnv (..),
     LexerState (..),
-    TokenOrigin (..),
     arrowOpTokenKind,
     isConIdStart,
     isIdentStart,
@@ -50,6 +55,7 @@ import Aihc.Parser.Internal.Testing
     tokenEndsWithHash,
     unicodeOpTokenKind,
   )
+import Aihc.Parser.Internal.Types (SourceSpan (PackedSourceSpan))
 import Aihc.Parser.Syntax
   ( Extension (..),
     NumericType (TInteger),
@@ -64,33 +70,56 @@ import Aihc.Parser.Syntax
     pattern SourceSpan,
   )
 import Control.Monad.ST (ST, runST)
+import Data.Array.Base (STUArray, unsafeNewArray_, unsafeRead, unsafeWrite)
+import Data.Array.Unsafe (unsafeFreeze)
+import Data.Bits (shiftL, (.|.))
 import Data.Char (chr, isDigit, isSpace)
 import Data.Maybe (fromMaybe)
+import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Array qualified as A
 import Data.Text.Internal (Text (..))
 import Data.Text.Unsafe (Iter (..), iterArray)
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
 import GHC.Arr
-  ( Array,
-    STArray (..),
+  ( STArray (..),
+    listArray,
     newSTArray,
     numElementsSTArray,
     unsafeFreezeSTArray,
     unsafeReadSTArray,
     unsafeWriteSTArray,
   )
+import GHC.Exts (Int (I#), Int#)
 
 -- | The tokens of the input, without comments. The last token is 'TkEOF'.
 -- The source name goes into the spans of the tokens.
-lexFlatTokens :: FilePath -> [Extension] -> Text -> Array Int LexToken
-lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
-  buf0 <- newBuf (len0 `quot` 3 + 16)
-  Buf marr count <- go buf0 off0 1 1 True noPrevious True False (T.pack sourceName)
-  case marr of
+lexFlatTokens :: FilePath -> [Extension] -> Text -> Tokens
+lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
+  let cap0 = len0 `quot` 3 + 16
+  kinds0 <- newSTArray (0, cap0 - 1) emptySlot
+  spans0 <- newSTArray (0, cap0 - 1) emptySpanSlot
+  ws0 <- unsafeNewArray_ (0, wordsPerToken * cap0 - 1)
+  namesRef <- newSTRef (1, [srcName0])
+  Final kinds spans ws count <- go kinds0 spans0 ws0 0 namesRef off0 1 1 True noPrevious True False srcName0 0
+  (nameCount, names) <- readSTRef namesRef
+  frozenKinds <- case kinds of
     STArray _ _ _ m -> unsafeFreezeSTArray (STArray 0 (count - 1) count m)
+  frozenSpans <- case spans of
+    STArray _ _ _ m -> unsafeFreezeSTArray (STArray 0 (count - 1) count m)
+  frozenWords <- unsafeFreeze ws
+  pure
+    Tokens
+      { tokensCount = count,
+        tokensKinds = frozenKinds,
+        tokensSpans = frozenSpans,
+        tokensWords = frozenWords,
+        tokensNames = listArray (0, nameCount - 1) (reverse names),
+        tokensInput = input
+      }
   where
+    srcName0 = T.pack sourceName
     end = off0 + len0
     lenv = mkLexerEnv exts
     extSet = lexerExtensions lenv
@@ -131,17 +160,26 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
     isSymbolicAt i = isSymbolicOpChar (charAt i)
     {-# INLINE isSymbolicAt #-}
 
-    -- The main loop. The arguments are the token buffer, the byte index,
+    -- The main loop. The arguments are the token arrays, the count of
+    -- tokens, the source names (see 'internName'), the byte index,
     -- the line, the column, whether only white space comes before the
     -- index on its line, the kind of the previous token ('noPrevious'
     -- before the first token), whether trivia
     -- comes directly before the index, whether the lexer is inside a pragma
-    -- that 'TkPragmaOpen' opened, and the source name.
+    -- that 'TkPragmaOpen' opened, the source name, and the index of the
+    -- source name.
+    --
+    -- Before a step, the loop makes sure that the arrays have space for
+    -- one more token. A step adds at most one token.
     --
     -- The loop and the helpers that it calls have no local definitions
     -- that use the loop arguments. Thus a step allocates no closures.
     go ::
-      Buf s ->
+      STArray s Int LexTokenKind ->
+      STArray s Int SourceSpan ->
+      STUArray s Int Word64 ->
+      Int ->
+      Names s ->
       Int ->
       Int ->
       Int ->
@@ -150,49 +188,28 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
       Bool ->
       Bool ->
       Text ->
-      ST s (Buf s)
-    go !buf !p !line !col !atLS prev !hadTriv !inPrag !src
-      | p >= end =
-          push
-            buf
-            LexToken
-              { lexTokenKind = TkEOF,
-                lexTokenText = "",
-                lexTokenSpan = mkSpan src line col line col p p,
-                lexTokenOrigin = FromSource,
-                lexTokenAtLineStart = atLS
-              }
+      Int ->
+      ST s (Final s)
+    go !kinds !spans !ws !n !names !p !line !col !atLS prev !hadTriv !inPrag !src !nameIx
+      | n >= numElementsSTArray kinds = do
+          Final kinds' spans' ws' _ <- grow kinds spans ws n
+          go kinds' spans' ws' n names p line col atLS prev hadTriv inPrag src nameIx
+      | p >= end = do
+          writeToken kinds spans ws n TkEOF line col line col (p - off0) (p - off0) atLS src nameIx
+          pure (Final kinds spans ws (n + 1))
       | otherwise =
           case stepAt p prev hadTriv of
-            Step e kind txt ->
-              case advance arr p e line col atLS of
-                (# line', col', atLS' #) -> do
-                  buf' <-
-                    push
-                      buf
-                      LexToken
-                        { lexTokenKind = kind,
-                          lexTokenText = txt,
-                          lexTokenSpan = mkSpan src line col line' col' p e,
-                          lexTokenOrigin = FromSource,
-                          lexTokenAtLineStart = atLS
-                        }
-                  go buf' e line' col' atLS' kind False inPrag src
-            Trivia e ->
-              case advance arr p e line col atLS of
-                (# line', col', atLS' #)
-                  -- A block comment without a line break keeps the line
-                  -- start flag.
-                  | A.unsafeIndex arr p == 123 && line' == line ->
-                      go buf e line' col' atLS prev True inPrag src
-                  | otherwise -> go buf e line' col' atLS' prev True inPrag src
-            NeedOldLexer -> do
-              result <- oldLexerStep buf p line col atLS prev hadTriv inPrag src
+            (# _, TkEOF #) -> do
+              result <- oldLexerStep kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx
               case result of
-                OldLexerDone buf' -> pure buf'
-                OldLexerNext buf' st' ->
+                OldLexerDone n' -> pure (Final kinds spans ws n')
+                OldLexerNext n' st' nameIx' ->
                   go
-                    buf'
+                    kinds
+                    spans
+                    ws
+                    n'
+                    names
                     (end - textByteLength (lexerInput st'))
                     (lexerLine st')
                     (lexerCol st')
@@ -201,12 +218,33 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
                     (lexerHadTrivia st')
                     (lexerInPragma st')
                     (lexerLogicalSourceName st')
+                    nameIx'
+            (# e#, TkBlockComment #) ->
+              let e = I# e#
+               in case advance arr p e line col atLS of
+                    (# line', col', atLS' #)
+                      -- A block comment without a line break keeps the line
+                      -- start flag.
+                      | A.unsafeIndex arr p == 123 && line' == line ->
+                          go kinds spans ws n names e line' col' atLS prev True inPrag src nameIx
+                      | otherwise -> go kinds spans ws n names e line' col' atLS' prev True inPrag src nameIx
+            (# e#, kind #) ->
+              let e = I# e#
+               in case advance arr p e line col atLS of
+                    (# line', col', atLS' #) -> do
+                      writeToken kinds spans ws n kind line col line' col' (p - off0) (e - off0) atLS src nameIx
+                      go kinds spans ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
 
-    -- Give one step to the old lexer. The result is the buffer and the
-    -- state of the old lexer after the step. This function does not call
-    -- the main loop, thus the main loop is a simple loop.
+    -- Give one step to the old lexer. The result is the count of tokens,
+    -- the state of the old lexer after the step, and the index of its
+    -- source name. This function does not call the main loop, thus the
+    -- main loop is a simple loop.
     oldLexerStep ::
-      Buf s ->
+      STArray s Int LexTokenKind ->
+      STArray s Int SourceSpan ->
+      STUArray s Int Word64 ->
+      Int ->
+      Names s ->
       Int ->
       Int ->
       Int ->
@@ -215,17 +253,44 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
       Bool ->
       Bool ->
       Text ->
-      ST s (OldLexerResult s)
-    oldLexerStep buf p line col atLS prev hadTriv inPrag src =
+      Int ->
+      ST s OldLexerResult
+    oldLexerStep kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx =
       case scanOneToken lenv st of
-        Nothing -> pure (OldLexerDone buf)
+        Nothing -> pure (OldLexerDone n)
         Just (tok, st') ->
           case lexTokenKind tok of
-            TkLineComment -> pure (OldLexerNext buf st')
-            TkBlockComment -> pure (OldLexerNext buf st')
-            TkEOF -> OldLexerDone <$> push buf tok
-            _ -> (`OldLexerNext` st') <$> push buf tok
+            TkLineComment -> comment st'
+            TkBlockComment -> comment st'
+            kind ->
+              case lexTokenSpan tok of
+                sp@SourceSpan {} -> do
+                  let tokName = sourceSpanSourceName sp
+                  tokIx <- internName names nameIx src tokName
+                  writeToken
+                    kinds
+                    spans
+                    ws
+                    n
+                    kind
+                    (sourceSpanStartLine sp)
+                    (sourceSpanStartCol sp)
+                    (sourceSpanEndLine sp)
+                    (sourceSpanEndCol sp)
+                    (sourceSpanStartOffset sp)
+                    (sourceSpanEndOffset sp)
+                    (lexTokenAtLineStart tok)
+                    tokName
+                    tokIx
+                  case kind of
+                    TkEOF -> pure (OldLexerDone (n + 1))
+                    _ -> do
+                      nextIx <- internName names tokIx tokName (lexerLogicalSourceName st')
+                      pure (OldLexerNext (n + 1) st' nextIx)
       where
+        comment st' = do
+          nextIx <- internName names nameIx src (lexerLogicalSourceName st')
+          pure (OldLexerNext n st' nextIx)
         st =
           LexerState
             { lexerInput = slice p end,
@@ -249,19 +314,19 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
           | b >= 0x80 ->
               case iterArray arr p of
                 Iter c _
-                  | isSpace c -> Trivia (spaceEnd p)
+                  | isSpace c -> trivia (spaceEnd p)
                   | otherwise -> scanToken p prev hadTriv
-          | isAsciiSpace b || b == 10 || b == 9 -> Trivia (spaceEnd p)
+          | isAsciiSpace b || b == 10 || b == 9 -> trivia (spaceEnd p)
         45
-          | byteAt (p + 1) == 45 && isLineCommentAt (p + 2) -> Trivia (findNewline (p + 2))
+          | byteAt (p + 1) == 45 && isLineCommentAt (p + 2) -> trivia (findNewline (p + 2))
         123
           | byteAt (p + 1) == 45 ->
               if byteAt (p + 2) == 35
-                then NeedOldLexer
+                then needOldLexer p
                 else case blockCommentEnd (p + 2) 1 of
-                  -1 -> NeedOldLexer
-                  e -> Trivia e
-        35 -> NeedOldLexer
+                  -1 -> needOldLexer p
+                  e -> trivia e
+        35 -> needOldLexer p
         _ -> scanToken p prev hadTriv
 
     -- The token at index @p@. The arguments are the index, the kind of the
@@ -275,11 +340,11 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
                 Iter c w
                   | isIdentStart c -> identifierAt p c w
                   | isSymbolicOpChar c -> operatorAt p c prev hadTriv
-                  | otherwise -> NeedOldLexer
+                  | otherwise -> needOldLexer p
           | isAsciiIdentStart b -> identifierAt p (chr (fromIntegral b)) 1
           | isAsciiDigit b -> numberAt p
         45
-          | minusNeedsOldLexer -> NeedOldLexer
+          | minusNeedsOldLexer -> needOldLexer p
           | otherwise -> operatorAt p '-' prev hadTriv
         123 -> simple p 1 TkSpecialLBrace
         40
@@ -302,7 +367,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
         64 -> atSignAt p prev hadTriv
         36 -> dollarAt p prev hadTriv
         63
-          | hasImplicitParams && isVarIdentifierStartChar (charAt (p + 1)) -> NeedOldLexer
+          | hasImplicitParams && isVarIdentifierStartChar (charAt (p + 1)) -> needOldLexer p
           | otherwise -> operatorAt p '?' prev hadTriv
         124
           | hasThQuotes && byteAt (p + 1) == 124 && byteAt (p + 2) == 93 ->
@@ -311,10 +376,10 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
           | otherwise -> operatorAt p '|' prev hadTriv
         b
           | isAsciiSymbolic b -> operatorAt p (chr (fromIntegral b)) prev hadTriv
-          | otherwise -> NeedOldLexer
+          | otherwise -> needOldLexer p
 
     simple :: Int -> Int -> LexTokenKind -> Step
-    simple p n kind = Step (p + n) kind (slice p (p + n))
+    simple p n = step (p + n)
     {-# INLINE simple #-}
 
     identifierAt :: Int -> Char -> Int -> Step
@@ -341,7 +406,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
               kind
                 | byteAt (q + 1) == 58 = TkQConSym modName opChars
                 | otherwise = TkQVarSym modName opChars
-           in Step opEnd kind (slice p opEnd)
+           in step opEnd kind
       | qualified =
           let modName = slice p (segStart - 1)
               name = slice segStart q
@@ -350,7 +415,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
                 | name == "do" && has QualifiedDo = TkQualifiedDo modName
                 | name == "mdo" && has QualifiedDo && has RecursiveDo = TkQualifiedMdo modName
                 | otherwise = TkQVarId modName name
-           in Step q kind (slice p q)
+           in step q kind
       | otherwise =
           let txt = slice p q
               kind =
@@ -359,7 +424,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
                   Nothing
                     | lastCon -> TkConId txt
                     | otherwise -> TkVarId txt
-           in Step q kind txt
+           in step q kind
 
     operatorAt :: Int -> Char -> LexTokenKind -> Bool -> Step
     operatorAt p c prev hadTriv
@@ -371,8 +436,8 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
         isVarIdentifierStartChar (charAt e) =
           if
             | tokenEndsWithHash prev ->
-                Step e (TkError "unexpected record-dot access after hash-ending token") (slice p e)
-            | hasRecordDot && prevTokenAllowsRecordDot prev -> Step e TkRecordDot (slice p e)
+                step e (TkError "unexpected record-dot access after hash-ending token")
+            | hasRecordDot && prevTokenAllowsRecordDot prev -> step e TkRecordDot
             | otherwise -> plainOperator p e c
       | otherwise = plainOperator p e c
       where
@@ -390,7 +455,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
                 | hasUnicode -> unicodeOpTokenKind hasArrows txt c
                 | c == ':' -> TkConSym txt
                 | otherwise -> TkVarSym txt
-       in Step e kind txt
+       in step e kind
 
     -- @!@, @~@ and @%@ are prefix operators before an atom when they are
     -- in a prefix position.
@@ -408,7 +473,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
       | isSymbolicOpChar next = operatorAt p '@' prev hadTriv
       | not hadTriv = simple p 1 TkReservedAt
       | canStartTypeAtom next = simple p 1 TkTypeApp
-      | otherwise = Step (p + 1) (TkVarSym "@") (slice p (p + 1))
+      | otherwise = step (p + 1) (TkVarSym "@")
       where
         next = charAt (p + 1)
 
@@ -440,17 +505,17 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
     -- @|]@ that closes the quote.
     plainLeftBracket :: Int -> Step
     plainLeftBracket p
-      | isIdentStart (charAt (p + 1)) && byteAt (quoterEnd (p + 1)) == 124 = NeedOldLexer
+      | isIdentStart (charAt (p + 1)) && byteAt (quoterEnd (p + 1)) == 124 = needOldLexer p
       | otherwise = simple p 1 TkSpecialLBracket
 
     numberAt :: Int -> Step
     numberAt p
-      | A.unsafeIndex arr p == 48 && isBaseMarker (byteAt (p + 1)) = NeedOldLexer
-      | b1 == 46 && isAsciiDigit (byteAt (e + 1)) = NeedOldLexer
-      | b1 == 101 || b1 == 69 || b1 == 95 = NeedOldLexer
-      | b1 == 35 && hasMagicHash = NeedOldLexer
-      | e - p > 18 = NeedOldLexer
-      | otherwise = Step e (TkInteger (toInteger (digitsValue p e 0)) TInteger) (slice p e)
+      | A.unsafeIndex arr p == 48 && isBaseMarker (byteAt (p + 1)) = needOldLexer p
+      | b1 == 46 && isAsciiDigit (byteAt (e + 1)) = needOldLexer p
+      | b1 == 101 || b1 == 69 || b1 == 95 = needOldLexer p
+      | b1 == 35 && hasMagicHash = needOldLexer p
+      | e - p > 18 = needOldLexer p
+      | otherwise = step e (TkInteger (toInteger (digitsValue p e 0)) TInteger)
       where
         e = digitsEnd p
         b1 = byteAt e
@@ -460,7 +525,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
     -- lexer.
     charLiteralAt :: Int -> Step
     charLiteralAt p
-      | p + 1 >= end = NeedOldLexer
+      | p + 1 >= end = needOldLexer p
       | b1 == 92 =
           -- An escape. A valid character literal has one escape and then
           -- the closing quote.
@@ -469,28 +534,28 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
               | code >= 0,
                 byteAt q == 39 ->
                   charToken (q + 1) (chr code)
-              | otherwise -> NeedOldLexer
+              | otherwise -> needOldLexer p
       | b1 == 39 =
           -- @''@: a type name quote, or a form for the old lexer.
           if hasThQuotes && (isIdentStart c2 || c2 == '(' || c2 == '[')
             then simple p 2 TkTHTypeQuoteTick
-            else NeedOldLexer
-      | c1 < ' ' || c1 == '\DEL' = NeedOldLexer
+            else needOldLexer p
+      | c1 < ' ' || c1 == '\DEL' = needOldLexer p
       | byteAt (p + 1 + w1) == 39 = charToken (p + 2 + w1) c1
       -- Not a valid character literal: the body has more than one
       -- character.
       | hasThQuotes = simple p 1 TkTHQuoteTick
       | isPromotionStart (charAt (horizontalSpaceEnd (p + 1))) =
-          Step (p + 1) (TkVarSym "'") (slice p (p + 1))
-      | otherwise = NeedOldLexer
+          step (p + 1) (TkVarSym "'")
+      | otherwise = needOldLexer p
       where
         b1 = A.unsafeIndex arr (p + 1)
         c1 = charAt (p + 1)
         w1 = charWidth b1
         c2 = charAt (p + 2)
         charToken e c
-          | hasMagicHash && byteAt e == 35 = NeedOldLexer
-          | otherwise = Step e (TkChar c) (slice p e)
+          | hasMagicHash && byteAt e == 35 = needOldLexer p
+          | otherwise = step e (TkChar c)
 
     horizontalSpaceEnd !i
       | byteAt i == 32 || byteAt i == 9 = horizontalSpaceEnd (i + 1)
@@ -498,7 +563,7 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
 
     stringLiteralAt :: Int -> Step
     stringLiteralAt p
-      | hasMultilineStrings && byteAt (p + 1) == 34 && byteAt (p + 2) == 34 = NeedOldLexer
+      | hasMultilineStrings && byteAt (p + 1) == 34 && byteAt (p + 2) == 34 = needOldLexer p
       | otherwise = stringBody p (p + 1) (p + 1) []
 
     -- Read the body of a string literal. The arguments are the start of
@@ -506,23 +571,23 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
     -- the decoded pieces before the segment in reverse order.
     stringBody :: Int -> Int -> Int -> [Text] -> Step
     stringBody p !i !segStart pieces
-      | i >= end = NeedOldLexer
+      | i >= end = needOldLexer p
       | otherwise =
           case A.unsafeIndex arr i of
             34
-              | hasMagicHash && byteAt (i + 1) == 35 -> NeedOldLexer
+              | hasMagicHash && byteAt (i + 1) == 35 -> needOldLexer p
               | otherwise ->
                   let body =
                         case pieces of
                           [] -> slice (p + 1) i
                           _ -> T.concat (reverse (slice segStart i : pieces))
-                   in Step (i + 1) (TkString body) (slice p (i + 1))
+                   in step (i + 1) (TkString body)
             92 ->
               case escapeAt (i + 1) of
                 (# q, code #)
                   | code >= 0 -> stringBody p q q (T.singleton (chr code) : slice segStart i : pieces)
                   | code == escapeEmpty -> stringBody p q q (slice segStart i : pieces)
-                  | otherwise -> NeedOldLexer
+                  | otherwise -> needOldLexer p
             _ -> stringBody p (i + 1) segStart pieces
 
     -- The escape after a backslash at index @i@: the index after the
@@ -574,8 +639,18 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
       case table of
         [] -> (# i, escapeInvalid #)
         (name, c) : rest
-          | name `T.isPrefixOf` slice i (min end (i + 3)) -> (# i + T.length name, fromEnum c #)
+          | asciiPrefixAt name i -> (# i + textByteLength name, fromEnum c #)
           | otherwise -> namedEscape i rest
+
+    -- 'True' if the ASCII text comes at the index. This compares the
+    -- bytes, thus it allocates nothing.
+    asciiPrefixAt :: Text -> Int -> Bool
+    asciiPrefixAt (Text nameArr nameOff nameLen) i = loop 0
+      where
+        loop !k
+          | k >= nameLen = True
+          | byteAt (i + k) == A.unsafeIndex nameArr (nameOff + k) = loop (k + 1)
+          | otherwise = False
 
     -- Helpers that do not use the lexer state.
 
@@ -670,24 +745,25 @@ lexFlatTokens sourceName exts (Text arr off0 len0) = runST $ do
 
     textByteLength (Text _ _ n) = n
 
-    mkSpan src line col line' col' s e =
-      SourceSpan
-        { sourceSpanSourceName = src,
-          sourceSpanStartLine = line,
-          sourceSpanStartCol = col,
-          sourceSpanEndLine = line',
-          sourceSpanEndCol = col',
-          sourceSpanStartOffset = s - off0,
-          sourceSpanEndOffset = e - off0
-        }
+-- | The result of a step: the end index and the kind of a token, or a
+-- marker kind. 'TkBlockComment' marks trivia that ends at the index, and
+-- 'TkEOF' marks a step for the old lexer. The lexer gives no token of these
+-- kinds in a step. A step returns an unboxed tuple, thus it allocates no
+-- result.
+type Step = (# Int#, LexTokenKind #)
 
--- | The result of a step: a token with its end index, kind and text,
--- trivia with its end index, or a request to give the step to the old
--- lexer.
-data Step
-  = Step !Int !LexTokenKind !Text
-  | Trivia !Int
-  | NeedOldLexer
+step :: Int -> LexTokenKind -> Step
+step (I# e) kind = (# e, kind #)
+{-# INLINE step #-}
+
+trivia :: Int -> Step
+trivia (I# e) = (# e, TkBlockComment #)
+{-# INLINE trivia #-}
+
+-- | A step for the old lexer. The argument is not used.
+needOldLexer :: Int -> Step
+needOldLexer _ = (# 0#, TkEOF #)
+{-# INLINE needOldLexer #-}
 
 escapeEmpty :: Int
 escapeEmpty = -1
@@ -881,38 +957,91 @@ isDigitChar = isDigit
 
 -- | The result of a step of the old lexer: the end of the input, or the
 -- state after the step.
-data OldLexerResult s
-  = OldLexerDone !(Buf s)
-  | OldLexerNext !(Buf s) !LexerState
+data OldLexerResult
+  = OldLexerDone !Int
+  | OldLexerNext !Int !LexerState !Int
 
--- | A growable token buffer: the array and the count of tokens in it.
-data Buf s = Buf !(STArray s Int LexToken) !Int
+-- | The token arrays and the count of tokens in them.
+data Final s
+  = Final
+      !(STArray s Int LexTokenKind)
+      !(STArray s Int SourceSpan)
+      !(STUArray s Int Word64)
+      !Int
 
-newBuf :: Int -> ST s (Buf s)
-newBuf cap = do
-  marr <- newSTArray (0, cap - 1) emptySlot
-  pure (Buf marr 0)
+-- | The source names: the count of names, and the names in reverse order.
+type Names s = STRef s (Int, [Text])
 
-emptySlot :: LexToken
+emptySlot :: LexTokenKind
 emptySlot = error "Aihc.Parser.Internal.Flat.Lexer: empty slot"
 {-# NOINLINE emptySlot #-}
 
-push :: Buf s -> LexToken -> ST s (Buf s)
-push (Buf marr n) !tok
-  | n < cap = do
-      unsafeWriteSTArray marr n tok
-      pure (Buf marr (n + 1))
+emptySpanSlot :: SourceSpan
+emptySpanSlot = error "Aihc.Parser.Internal.Flat.Lexer: empty slot"
+{-# NOINLINE emptySpanSlot #-}
+
+-- | The index of a source name. The arguments are the names, the index of
+-- the current name, the current name, and the new name. A new name gets a
+-- new index.
+internName :: Names s -> Int -> Text -> Text -> ST s Int
+internName names ix current new
+  | new == current = pure ix
   | otherwise = do
-      marr' <- newSTArray (0, 2 * cap - 1) emptySlot
-      let copy i
-            | i >= n = pure ()
-            | otherwise = do
-                x <- unsafeReadSTArray marr i
-                unsafeWriteSTArray marr' i x
-                copy (i + 1)
-      copy 0
-      unsafeWriteSTArray marr' n tok
-      pure (Buf marr' (n + 1))
-  where
-    cap = numElementsSTArray marr
-{-# INLINE push #-}
+      (count, list) <- readSTRef names
+      writeSTRef names (count + 1, new : list)
+      pure count
+
+-- | Write a token at an index: its kind, start line and column, end line
+-- and column, start and end byte offsets, line start flag, source name, and
+-- source name index. The arrays must have space for the token.
+writeToken ::
+  STArray s Int LexTokenKind ->
+  STArray s Int SourceSpan ->
+  STUArray s Int Word64 ->
+  Int ->
+  LexTokenKind ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Bool ->
+  Text ->
+  Int ->
+  ST s ()
+writeToken kinds spans ws n !kind startLine startCol endLine endCol startOff endOff atLS name nameIx = do
+  unsafeWriteSTArray kinds n kind
+  let base = wordsPerToken * n
+      !start = packPositions startLine startCol
+      !end = packPositions endLine endCol
+      !offsets = packPositions startOff endOff
+  unsafeWriteSTArray spans n (PackedSourceSpan name start end offsets)
+  unsafeWrite ws base start
+  unsafeWrite ws (base + 1) end
+  unsafeWrite ws (base + 2) offsets
+  unsafeWrite ws (base + 3) (fromIntegral nameIx `shiftL` 1 .|. (if atLS then 1 else 0))
+{-# INLINE writeToken #-}
+
+-- | Copy the first @n@ tokens into arrays of double size.
+grow :: STArray s Int LexTokenKind -> STArray s Int SourceSpan -> STUArray s Int Word64 -> Int -> ST s (Final s)
+grow kinds spans ws n = do
+  let cap = numElementsSTArray kinds
+  kinds' <- newSTArray (0, 2 * cap - 1) emptySlot
+  spans' <- newSTArray (0, 2 * cap - 1) emptySpanSlot
+  ws' <- unsafeNewArray_ (0, wordsPerToken * 2 * cap - 1)
+  let copyKinds i
+        | i >= n = pure ()
+        | otherwise = do
+            unsafeReadSTArray kinds i >>= unsafeWriteSTArray kinds' i
+            unsafeReadSTArray spans i >>= unsafeWriteSTArray spans' i
+            copyKinds (i + 1)
+      copyWords i
+        | i >= wordsPerToken * n = pure ()
+        | otherwise = do
+            unsafeRead ws i >>= unsafeWrite ws' i
+            copyWords (i + 1)
+  copyKinds 0
+  copyWords 0
+  pure (Final kinds' spans' ws' n)
+{-# NOINLINE grow #-}

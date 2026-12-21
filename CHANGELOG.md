@@ -33,6 +33,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   For rare forms, such as pragmas and hexadecimal numbers, it uses the current lexer for one token.
   The test suite makes sure that the two lexers give the same tokens.
 - The `aihc-parser-bench` option `--lexer-only` now also measures the lexer of the `flat` parser.
+- Keep the tokens of the `flat` parser in compact arrays: the kinds, the spans, and an unboxed array with the positions and the flags of each token.
+  The parser makes no token record, and it makes the text of a token only when it needs it.
+  The token primitives of the `flat` parser also make no intermediate results.
+  On the Stackage benchmark, the `flat` parser now allocates approximately 30% less memory (56.3 GB, before 81.0 GB).
 
 ## [9.0.0.3] - 2026-12-20
 

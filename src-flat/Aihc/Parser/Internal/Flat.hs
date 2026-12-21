@@ -26,6 +26,9 @@ module Aihc.Parser.Internal.Flat
     flatParseModule,
     flatModuleTokens,
     lexFlatTokens,
+    Tokens (..),
+    tokenCount,
+    tokensToList,
   )
 where
 
@@ -36,11 +39,11 @@ import Aihc.Parser.Internal.Flat.Lexer (lexFlatTokens)
 import Aihc.Parser.Internal.Flat.Module (moduleParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), tokenCount, tokensToList)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
-import Aihc.Parser.Internal.Testing (LexToken, readModuleHeaderExtensions)
+import Aihc.Parser.Internal.Testing (readModuleHeaderExtensions)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
-import GHC.Arr (Array)
 
 -- | The result of the flatparse parser.
 data FlatResult a
@@ -89,7 +92,7 @@ flatParseModule cfg input =
 
 -- | The tokens that 'flatParseModule' parses: the tokens of the module
 -- without comments. The last token is 'TkEOF'.
-flatModuleTokens :: ParserConfig -> Text -> Array Int LexToken
+flatModuleTokens :: ParserConfig -> Text -> Tokens
 flatModuleTokens cfg input =
   lexFlatTokens (parserSourceName cfg) (moduleExtensions cfg input) input
 
@@ -108,7 +111,7 @@ runEntry parser cfg input =
     exts = applyImpliedExtensions (parserExtensions cfg)
 
 -- | Run a parser on the tokens of the lexer.
-runTokens :: P a -> [Extension] -> Array Int LexToken -> FlatResult (ParseResult a)
+runTokens :: P a -> [Extension] -> Tokens -> FlatResult (ParseResult a)
 runTokens parser exts tokens =
   case runP parser (mkExtensionSet exts) tokens of
     Right value -> FlatParsed (ParseOk value)

@@ -24,8 +24,9 @@ where
 import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (atomExprParser, exprParser)
 import Aihc.Parser.Internal.Flat.Monad
+import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Internal.Flat.Type (tyVarNameParser, typeParser)
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), checkPatternWith)
+import Aihc.Parser.Internal.Testing (LexTokenKind (..), checkPatternWith)
 import Aihc.Parser.Syntax
 
 -- | 'Aihc.Parser.Internal.CheckPattern.checkPattern': convert an expression
@@ -242,12 +243,12 @@ literalPatternParser =
     let ann = lexTokenSpan tok
     pure (PSourceSpan ann (PLit (LitSourceSpan ann lit)))
 
-tokenLiteralParser :: (LexToken -> Maybe Literal) -> P Literal
+tokenLiteralParser :: (Token -> Maybe Literal) -> P Literal
 tokenLiteralParser matchToken =
   tokenSatisfy $ \tok ->
     LitSourceSpan (lexTokenSpan tok) <$> matchToken tok
 
-literalFromToken :: LexToken -> Maybe Literal
+literalFromToken :: Token -> Maybe Literal
 literalFromToken tok =
   case lexTokenKind tok of
     TkInteger i nt -> Just (LitInt i nt (lexTokenText tok))

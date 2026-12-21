@@ -19,7 +19,8 @@ import Aihc.Parser.Internal.Flat.Common
 import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (identifierUnqualifiedNameParser, operatorUnqualifiedNameParser)
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind, lexTokenSpan)
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Control.Monad (when)
 import Data.Char (isUpper)

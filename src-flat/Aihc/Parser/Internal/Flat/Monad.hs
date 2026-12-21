@@ -116,31 +116,25 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, emptySpanAfter, emptySpanBefore, kindAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, tokenCount)
+import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
   ( Extension (NondecreasingIndentation),
     ExtensionSet,
     Pragma,
     SourceSpan,
     memberExtension,
-    mergeSourceSpans,
-    sourceSpanEndCol,
-    sourceSpanEndLine,
-    sourceSpanEndOffset,
-    sourceSpanStartCol,
-    sourceSpanStartLine,
-    sourceSpanStartOffset,
   )
 import Control.Monad (unless, when)
 import Data.ByteString qualified as BS
 import Data.Maybe (isJust, maybeToList)
 import Data.Text (Text)
 import FlatParse.Stateful qualified as FP
-import GHC.Arr (Array, numElements, unsafeAt)
 
 -- | The environment of the parser.
 data Env = Env
-  { envTokens :: !(Array Int LexToken),
+  { envTokens :: !Tokens,
     envCount :: !Int,
     envExtensions :: !ExtensionSet,
     -- | The layout contexts. The innermost context is first.
@@ -188,7 +182,7 @@ type P = FP.Parser Env FlatError
 -- | Run a parser over an array of tokens. The last token must be 'TkEOF'.
 --
 -- A failure gives the span of the token where the parser failed.
-runP :: P a -> ExtensionSet -> Array Int LexToken -> Either (Either Text SourceSpan) a
+runP :: P a -> ExtensionSet -> Tokens -> Either (Either Text SourceSpan) a
 runP parser extensions tokens =
   case FP.runParser parser env noGrant (BS.replicate count 0) of
     FP.OK value _ _ -> Right value
@@ -196,7 +190,7 @@ runP parser extensions tokens =
     FP.Err (FlatFailure i) -> Left (Right (consumedSpan env i i))
     FP.Fail -> Left (Right (consumedSpan env count count))
   where
-    count = numElements tokens
+    count = tokenCount tokens
     env =
       Env
         { envTokens = tokens,
@@ -219,9 +213,32 @@ tokIndex = do
 {-# INLINE tokIndex #-}
 
 -- | The token at an index. The index must be less than the token count.
-tokenAt :: Env -> Int -> LexToken
-tokenAt env = unsafeAt (envTokens env)
+tokenAt :: Env -> Int -> Token
+tokenAt env = Tokens.tokenAt (envTokens env)
 {-# INLINE tokenAt #-}
+
+-- | The kind of the token at an index.
+kindAtIndex :: Env -> Int -> LexTokenKind
+kindAtIndex env = kindAt (envTokens env)
+{-# INLINE kindAtIndex #-}
+
+-- | The span of the token at an index.
+spanAtIndex :: Env -> Int -> SourceSpan
+spanAtIndex env = spanAt (envTokens env)
+{-# INLINE spanAtIndex #-}
+
+-- | The start column of the token at an index.
+colAtIndex :: Env -> Int -> Int
+colAtIndex env = startColAt (envTokens env)
+{-# INLINE colAtIndex #-}
+
+-- | 'True' if the token at the index is a pragma.
+isPragmaAt :: Env -> Int -> Bool
+isPragmaAt env j =
+  case kindAtIndex env j of
+    TkPragma _ -> True
+    _ -> False
+{-# INLINE isPragmaAt #-}
 
 -- | Fail at the next token.
 failHere :: P a
@@ -289,23 +306,20 @@ guardP :: Bool -> P ()
 guardP ok = unless ok failHere
 {-# INLINE guardP #-}
 
--- | The next token if the parser can see it. See the section on layout.
-visibleToken :: P (Maybe LexToken)
-visibleToken = fmap snd <$> visibleIndexedToken
-{-# INLINE visibleToken #-}
-
--- | The next token if the parser can see it, with the count of tokens to
--- skip to take it. The count includes the pragma tokens before the token.
-visibleIndexedToken :: P (Maybe (Int, LexToken))
-visibleIndexedToken = do
+-- | Run the first function on the next token that the parser can see, or
+-- the second parser if the parser cannot see a token. The arguments of the
+-- function are the environment, the count of tokens to skip to take the
+-- token, and the index of the token. The count includes the pragma tokens
+-- before the token. See the section on layout.
+withVisibleToken :: (Env -> Int -> Int -> P a) -> P a -> P a
+withVisibleToken found missing = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  pure $
-    case visibleIndexFrom env grant i of
-      Just j -> Just (j - i + 1, tokenAt env j)
-      Nothing -> Nothing
-{-# INLINE visibleIndexedToken #-}
+  case visibleIndexFrom env grant i of
+    Just j -> found env (j - i + 1) j
+    Nothing -> missing
+{-# INLINE withVisibleToken #-}
 
 -- | The index of the next token that the parser can see, from index @i@.
 -- The search steps over the pragma tokens that the layout rule does not
@@ -316,16 +330,9 @@ visibleIndexFrom env grant = go
     go j
       | j >= envCount env = Nothing
       | hiddenAt env grant j = Nothing
-      | isPragmaToken (tokenAt env j) = go (j + 1)
+      | isPragmaAt env j = go (j + 1)
       | otherwise = Just j
 {-# INLINE visibleIndexFrom #-}
-
-isPragmaToken :: LexToken -> Bool
-isPragmaToken tok =
-  case lexTokenKind tok of
-    TkPragma _ -> True
-    _ -> False
-{-# INLINE isPragmaToken #-}
 
 -- | The pending pragmas: the pragma tokens from the next index, up to a
 -- token that is not a pragma or that the layout rule hides.
@@ -338,7 +345,7 @@ pendingPragmas = do
         | j >= envCount env = []
         | hiddenAt env grant j = []
         | otherwise =
-            case lexTokenKind (tokenAt env j) of
+            case kindAtIndex env j of
               TkPragma pragma -> pragma : go (j + 1)
               _ -> []
   pure (go i)
@@ -363,7 +370,7 @@ takePragmaWithSpan f = do
       env <- FP.ask
       result <- maybe failHere pure (f pragma)
       FP.skip 1
-      pure (Just (lexTokenSpan (tokenAt env i), result))
+      pure (Just (spanAtIndex env i, result))
     _ -> unsupported "a pragma after another pending pragma"
 
 -- | 'True' if the layout rule hides the token at the index. The second
@@ -376,8 +383,7 @@ hiddenAt env grant i =
   case envLayout env of
     _ | i < grant -> False
     CtxImplicit indent semis depth : _ ->
-      let tok = tokenAt env i
-       in closedByToken indent depth tok || startsLayoutItem indent semis tok && i /= grant
+      closedByToken env indent depth i || startsLayoutItem env indent semis i && i /= grant
     _ -> False
 {-# INLINE hiddenAt #-}
 
@@ -412,11 +418,10 @@ streamFrom env grant = go
     go j
       | j >= envCount env = []
       | otherwise =
-          let tok = tokenAt env j
-              hidden = hiddenAt env grant j
-           in if isPragmaToken tok && not hidden
+          let hidden = hiddenAt env grant j
+           in if isPragmaAt env j && not hidden
                 then go (j + 1)
-                else (j, lexTokenKind tok, hidden) : go (j + 1)
+                else (j, kindAtIndex env j, hidden) : go (j + 1)
 
 -- | The tokens from the next token to the end of the input, for a scan in
 -- a lookahead. The flag is 'True' if the layout rule hides the token in the
@@ -436,10 +441,10 @@ scanTokens = do
   pure [(kind, hidden) | (_, kind, hidden) <- streamFrom env grant i]
 
 -- | 'True' if the layout algorithm closes the implicit context before the
--- token. The arguments are the fields of 'CtxImplicit'.
-closedByToken :: Int -> Maybe Int -> LexToken -> Bool
-closedByToken indent depth tok =
-  case lexTokenKind tok of
+-- token at the index. The arguments are the fields of 'CtxImplicit'.
+closedByToken :: Env -> Int -> Maybe Int -> Int -> Bool
+closedByToken env indent depth i =
+  case kindAtIndex env i of
     TkSpecialRParen -> True
     TkSpecialUnboxedRParen -> True
     TkSpecialRBracket -> True
@@ -451,29 +456,29 @@ closedByToken indent depth tok =
     TkKeywordIn -> col <= indent
     TkKeywordThen -> thenElse
     TkKeywordElse -> thenElse
-    _ -> lexTokenAtLineStart tok && col < indent
+    _ -> atLineStartAt (envTokens env) i && col < indent
   where
-    col = sourceSpanStartCol (lexTokenSpan tok)
+    col = colAtIndex env i
     thenElse =
       col < indent || col == indent && depth == Just 0
 
--- | 'True' if the layout algorithm puts a virtual @;@ before the token.
--- Use it only for a token that does not close the context.
-startsLayoutItem :: Int -> Bool -> LexToken -> Bool
-startsLayoutItem indent semis tok =
+-- | 'True' if the layout algorithm puts a virtual @;@ before the token at
+-- the index. Use it only for a token that does not close the context.
+startsLayoutItem :: Env -> Int -> Bool -> Int -> Bool
+startsLayoutItem env indent semis i =
   semis
-    && lexTokenAtLineStart tok
-    && sourceSpanStartCol (lexTokenSpan tok) == indent
+    && atLineStartAt (envTokens env) i
+    && colAtIndex env i == indent
 {-# INLINE startsLayoutItem #-}
 
 -- | The next token. Fail at the end of the input.
-peekToken :: P LexToken
-peekToken = visibleToken >>= maybe failHere pure
+peekToken :: P Token
+peekToken = withVisibleToken (\env _ j -> pure (tokenAt env j)) failHere
 {-# INLINE peekToken #-}
 
 -- | The kind of the next token, or 'Nothing' at the end of the input.
 peekTokenKind :: P (Maybe LexTokenKind)
-peekTokenKind = fmap lexTokenKind <$> visibleToken
+peekTokenKind = withVisibleToken (\env _ j -> pure (Just (kindAtIndex env j))) (pure Nothing)
 {-# INLINE peekTokenKind #-}
 
 -- | The kind of the token at an offset from the next token. This ignores
@@ -484,17 +489,15 @@ peekRawTokenKindAt offset = do
   i <- tokIndex
   env <- FP.ask
   let valid j = j >= 0 && j < envCount env
-      kindAt j = lexTokenKind (tokenAt env j)
-      isPragmaAt j = isPragmaToken (tokenAt env j)
       forward j n
         | not (valid j) = Nothing
-        | isPragmaAt j = forward (j + 1) n
-        | n == 0 = Just (kindAt j)
+        | isPragmaAt env j = forward (j + 1) n
+        | n == 0 = Just (kindAtIndex env j)
         | otherwise = forward (j + 1) (n - 1)
       backward j n
         | not (valid j) = Nothing
-        | isPragmaAt j = backward (j - 1) n
-        | n == 1 = Just (kindAt j)
+        | isPragmaAt env j = backward (j - 1) n
+        | n == 1 = Just (kindAtIndex env j)
         | otherwise = backward (j - 1) (n - 1)
   pure $
     if offset >= 0
@@ -509,45 +512,52 @@ nextTokenIs :: LexTokenKind -> P Bool
 nextTokenIs expected = (== Just expected) <$> peekTokenKind
 {-# INLINE nextTokenIs #-}
 
-anySingle :: P LexToken
+anySingle :: P Token
 anySingle = tokenSatisfy Just
 {-# INLINE anySingle #-}
 
 -- | Take the next token if the function accepts it.
-tokenSatisfy :: (LexToken -> Maybe a) -> P a
-tokenSatisfy f = do
-  mTok <- visibleIndexedToken
-  case mTok of
-    Just (n, tok)
-      | Just value <- f tok -> value <$ skipTo n tok
-    _ -> failHere
+tokenSatisfy :: (Token -> Maybe a) -> P a
+tokenSatisfy f =
+  withVisibleToken
+    ( \env n j ->
+        case f (tokenAt env j) of
+          Just value -> value <$ skipTo n (kindAtIndex env j)
+          Nothing -> failHere
+    )
+    failHere
 {-# INLINE tokenSatisfy #-}
 
 -- | Take the token after @n - 1@ pragma tokens. A @;@ token keeps the
 -- pending pragmas in the megaparsec parser, thus a @;@ after a pragma is
 -- not supported.
-skipTo :: Int -> LexToken -> P ()
-skipTo n tok
+skipTo :: Int -> LexTokenKind -> P ()
+skipTo n kind
   | n > 1,
-    TkSpecialSemicolon <- lexTokenKind tok =
+    TkSpecialSemicolon <- kind =
       unsupported "a semicolon after a pragma"
   | otherwise = FP.skip n
 {-# INLINE skipTo #-}
 
 expectedTok :: LexTokenKind -> P ()
 expectedTok expected =
-  tokenSatisfy $ \tok ->
-    if lexTokenKind tok == expected then Just () else Nothing
+  withVisibleToken
+    ( \env n j ->
+        let kind = kindAtIndex env j
+         in if kind == expected then skipTo n kind else failHere
+    )
+    failHere
 {-# INLINE expectedTok #-}
 
 -- | Take the next token if it has the given kind, and tell if it did.
 optionalTok :: LexTokenKind -> P Bool
-optionalTok expected = do
-  mTok <- visibleIndexedToken
-  case mTok of
-    Just (n, tok)
-      | lexTokenKind tok == expected -> True <$ skipTo n tok
-    _ -> pure False
+optionalTok expected =
+  withVisibleToken
+    ( \env n j ->
+        let kind = kindAtIndex env j
+         in if kind == expected then True <$ skipTo n kind else pure False
+    )
+    (pure False)
 {-# INLINE optionalTok #-}
 
 optionalTokThen :: LexTokenKind -> P a -> P (Maybe a)
@@ -594,30 +604,16 @@ spanFrom start = do
 consumedSpan :: Env -> Int -> Int -> SourceSpan
 consumedSpan env start0 end0
   | start < envCount env =
-      let next = lexTokenSpan (tokenAt env start)
-       in if end > start
-            then mergeSourceSpans next (lexTokenSpan (tokenAt env (end - 1)))
-            else emptySpanAtStart next
-  | otherwise = emptySpanAtEnd (lexTokenSpan (tokenAt env (envCount env - 1)))
+      if end > start
+        then spanBetween (envTokens env) start (end - 1)
+        else emptySpanBefore (envTokens env) start
+  | otherwise = emptySpanAfter (envTokens env) (envCount env - 1)
   where
-    isPragmaAt j = isPragmaToken (tokenAt env j)
     start = skipForward start0
     skipForward j
-      | j < envCount env && isPragmaAt j = skipForward (j + 1)
+      | j < envCount env && isPragmaAt env j = skipForward (j + 1)
       | otherwise = j
     end = max start end0
-    emptySpanAtStart sp =
-      sp
-        { sourceSpanEndLine = sourceSpanStartLine sp,
-          sourceSpanEndCol = sourceSpanStartCol sp,
-          sourceSpanEndOffset = sourceSpanStartOffset sp
-        }
-    emptySpanAtEnd sp =
-      sp
-        { sourceSpanStartLine = sourceSpanEndLine sp,
-          sourceSpanStartCol = sourceSpanEndCol sp,
-          sourceSpanStartOffset = sourceSpanEndOffset sp
-        }
 
 isExtensionEnabled :: Extension -> P Bool
 isExtensionEnabled ext = memberExtension ext . envExtensions <$> FP.ask
@@ -638,7 +634,7 @@ layoutSemicolon = do
   grant <- FP.get
   let firstNonVisiblePragma j
         | j < envCount env,
-          isPragmaToken (tokenAt env j),
+          isPragmaAt env j,
           not (hiddenAt env grant j) =
             firstNonVisiblePragma (j + 1)
         | otherwise = j
@@ -648,8 +644,7 @@ layoutSemicolon = do
           CtxImplicit indent semis depth : _
             | k < envCount env,
               k /= grant ->
-                let tok = tokenAt env k
-                 in not (closedByToken indent depth tok) && startsLayoutItem indent semis tok
+                not (closedByToken env indent depth k) && startsLayoutItem env indent semis k
           _ -> False
   if virtualSemi
     then True <$ FP.put k
@@ -683,8 +678,7 @@ bracedSemiSep kind item = do
   i <- tokIndex
   env <- FP.ask
   guardP (i < envCount env)
-  let tok = tokenAt env i
-  case lexTokenKind tok of
+  case kindAtIndex env i of
     TkSpecialLBrace -> do
       -- The layout algorithm can put a virtual token before the brace.
       expectedTok TkSpecialLBrace
@@ -696,7 +690,7 @@ bracedSemiSep kind item = do
       _ -> failHere
     _ -> do
       nondecreasing <- isExtensionEnabled NondecreasingIndentation
-      let col = sourceSpanStartCol (lexTokenSpan tok)
+      let col = colAtIndex env i
           parentIndent =
             case (kind, envLayout env) of
               (BlockCaseAlts, _) | envQuoteBlock env -> 0
@@ -798,8 +792,7 @@ moduleBlock :: P a -> P (a, Maybe SourceSpan)
 moduleBlock body = do
   i <- tokIndex
   env <- FP.ask
-  let tok = tokenAt env i
-  case lexTokenKind tok of
+  case kindAtIndex env i of
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
       (out, closeSpan) <-
@@ -814,7 +807,7 @@ moduleBlock body = do
       eofTok
       pure (out, Just closeSpan)
     _ -> do
-      let col = sourceSpanStartCol (lexTokenSpan tok)
+      let col = colAtIndex env i
       -- The first token of the block has no virtual @;@ before it.
       FP.put i
       out <- FP.local (pushCtx (CtxImplicit col True Nothing)) body
@@ -829,7 +822,7 @@ peekRawTokenKind = do
   env <- FP.ask
   pure $
     if i < envCount env
-      then Just (lexTokenKind (tokenAt env i))
+      then Just (kindAtIndex env i)
       else Nothing
 
 -- | The block of a multi-way if. Call it before the first @|@. The block
@@ -841,7 +834,7 @@ multiWayIfBlock body = do
   i <- tokIndex
   env <- FP.ask
   guardP (i < envCount env)
-  let col = sourceSpanStartCol (lexTokenSpan (tokenAt env i))
+  let col = colAtIndex env i
       parentIndent =
         case envLayout env of
           CtxImplicit indent _ _ : _ -> indent

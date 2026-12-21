@@ -27,8 +27,9 @@ import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, isConLikeName, patParser, patternParser)
+import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Internal.Flat.Type (typeAtomParser, typeParser, typeSignatureParser)
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Control.Monad (when)
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -932,7 +933,7 @@ negateExprParser = withSpanAnn ESourceSpan $ do
 negateOperandParser :: P Expr
 negateOperandParser = lexpBlockParser <|> appExprParser
 
-minusTokenValueParser :: P LexToken
+minusTokenValueParser :: P Token
 minusTokenValueParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of

@@ -37,7 +37,7 @@ import Aihc.Parser.Bench.Prepare
     prepareSourceAndExtensions,
   )
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Internal.Flat (FlatResult (..), flatModuleTokens, flatParseModule)
+import Aihc.Parser.Internal.Flat (FlatResult (..), Tokens (..), flatModuleTokens, flatParseModule)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -115,7 +115,7 @@ lexWithFlatExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [
 lexWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
       config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
-   in flatModuleTokens config preprocessedSource `deepseq` ParseSuccess
+   in tokensKinds (flatModuleTokens config preprocessedSource) `deepseq` ParseSuccess
 
 -- | Lex with aihc-parser using extensions from cabal file (lexer-only mode).
 -- Handles CPP preprocessing if CPP extension is enabled.

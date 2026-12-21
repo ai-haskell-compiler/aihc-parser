@@ -106,11 +106,13 @@ library flat
     Aihc.Parser.Internal.Flat.Module
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
+    Aihc.Parser.Internal.Flat.Tokens
     Aihc.Parser.Internal.Flat.Type
 
   hs-source-dirs: src-flat
   build-depends:
     aihc-parser,
+    array >=0.5.4 && <0.6,
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     flatparse >=0.5.6 && <0.6,
@@ -174,6 +176,7 @@ test-suite spec
     Aihc.Parser.Internal.Flat.Module
     Aihc.Parser.Internal.Flat.Monad
     Aihc.Parser.Internal.Flat.Pattern
+    Aihc.Parser.Internal.Flat.Tokens
     Aihc.Parser.Internal.Flat.Type
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
@@ -238,6 +241,7 @@ test-suite spec
     QuickCheck >=2.14 && <2.20,
     aeson >=2.0 && <2.4,
     aihc-cpp >=2.0 && <2.1,
+    array >=0.5.4 && <0.6,
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     containers >=0.5 && <0.9,

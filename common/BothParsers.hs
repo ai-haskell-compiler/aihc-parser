@@ -51,12 +51,12 @@ import Aihc.Parser.Internal.Flat
     flatParseSignatureType,
     flatParseType,
     lexFlatTokens,
+    tokensToList,
   )
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax (Decl, Expr, Extension, Module, Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
 import Data.Text (Text)
 import Data.Text qualified as T
-import GHC.Arr (elems)
 
 parseExpr :: ParserConfig -> Text -> ParseResult Expr
 parseExpr = compareEntry "parseExpr" Megaparsec.parseExpr flatParseExpr
@@ -142,7 +142,7 @@ checkTokens name cfg exts input value
         (show (firstDifference actual expected))
   where
     expected = filter (not . isComment . lexTokenKind) (scanRawTokens (parserSourceName cfg) exts input)
-    actual = elems (lexFlatTokens (parserSourceName cfg) exts input)
+    actual = tokensToList (lexFlatTokens (parserSourceName cfg) exts input)
     isComment kind =
       case kind of
         TkLineComment -> True

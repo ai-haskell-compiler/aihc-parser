@@ -19,8 +19,9 @@ import Aihc.Parser.Internal.Flat.Common
 import Aihc.Parser.Internal.Flat.Expr (equationRhsParser, exprParser, functionBindDecl, functionBindValue, functionHeadParser, startsWithTypeSig, typedBindingOrSignatureParser, typedSignaturePrefixParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, lpatParser, operatorUnqualifiedNameParser, patternParser)
+import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind)
 import Aihc.Parser.Internal.Flat.Type (arrowKindParser, contextItemsParserWith, forallTelescopeParser, typeAppParser, typeAtomParser, typeInfixOperatorParser, typeInfixParser, typeParser, typeSignatureParser)
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Control.Applicative qualified as A
 import Control.Monad (when)

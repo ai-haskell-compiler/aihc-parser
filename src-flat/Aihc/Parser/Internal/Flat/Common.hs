@@ -32,12 +32,13 @@ module Aihc.Parser.Internal.Flat.Common
 where
 
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..))
+import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan)
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Text (Text)
 
 -- | 'Aihc.Parser.Internal.Common.identifierName'.
-identifierName :: LexToken -> Maybe Name
+identifierName :: Token -> Maybe Name
 identifierName tok =
   case lexTokenKind tok of
     TkVarId ident -> Just (mkNameAt tok Nothing NameVarId ident)
@@ -46,10 +47,10 @@ identifierName tok =
     TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
     _ -> Nothing
 
-mkNameAt :: LexToken -> Maybe Text -> NameType -> Text -> Name
+mkNameAt :: Token -> Maybe Text -> NameType -> Text -> Name
 mkNameAt tok qualifier ty txt = Name qualifier ty txt (lexTokenSpan tok)
 
-mkUnqualifiedNameAt :: LexToken -> NameType -> Text -> UnqualifiedName
+mkUnqualifiedNameAt :: Token -> NameType -> Text -> UnqualifiedName
 mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt (lexTokenSpan tok)
 
 nameToUnqualified :: Name -> UnqualifiedName
