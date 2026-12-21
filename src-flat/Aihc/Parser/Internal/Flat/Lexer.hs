@@ -4,6 +4,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE UnboxedTuples #-}
+{-# LANGUAGE ViewPatterns #-}
 {-# OPTIONS_GHC -fmax-worker-args=32 #-}
 
 -- |
@@ -82,7 +83,9 @@ import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Array qualified as A
-import Data.Text.Internal (Text (..))
+import Data.Text.Internal (Text (..), safe)
+import Data.Text.Internal.Encoding.Utf8 (utf8Length)
+import Data.Text.Internal.Unsafe.Char qualified as C
 import Data.Text.Unsafe (Iter (..), iterArray)
 import Data.Word (Word64, Word8)
 import GHC.Arr
@@ -711,7 +714,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
           -- An escape. A valid character literal has one escape and then
           -- the closing quote.
           case escapeAt (p + 2) of
-            (# q, code #)
+            Escape q code
               | code >= 0,
                 byteAt q == 39 ->
                   charToken (q + 1) (chr code)
@@ -745,21 +748,22 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
     stringLiteralAt :: Int -> Step
     stringLiteralAt p
       | hasMultilineStrings && byteAt (p + 1) == 34 && byteAt (p + 2) == 34 = needOldLexer p
-      | otherwise = stringBody p (p + 1) (p + 1) []
+      | otherwise = stringBody p (p + 1) 0
 
     -- Read the body of a string literal. The arguments are the start of
-    -- the literal, the index, the start of the current plain segment, and
-    -- the decoded pieces before the segment in reverse order.
-    stringBody :: Int -> Int -> Int -> [Text] -> Step
-    stringBody !p !i !segStart pieces
+    -- the literal, the index, and the count of bytes that the escapes before
+    -- the index remove. The UTF-8 form of a character is always shorter than
+    -- its escape, thus the count is 0 only if there are no escapes. The body
+    -- is then a slice of the input.
+    stringBody :: Int -> Int -> Int -> Step
+    stringBody !p !i !removed
       | i >= end = needOldLexer p
       | otherwise =
           case A.unsafeIndex arr i of
             34 ->
-              let !body =
-                    case pieces of
-                      [] -> slice (p + 1) i
-                      _ -> T.concat (reverse (slice segStart i : pieces))
+              let !body
+                    | removed == 0 = slice (p + 1) i
+                    | otherwise = unescape (p + 1) (i - p - 1 - removed)
                in if hasMagicHash && byteAt (i + 1) == 35
                     then
                       -- A primitive string has only Latin-1 characters. The
@@ -770,70 +774,92 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
                     else step (i + 1) (TkString body)
             92 ->
               case escapeAt (i + 1) of
-                (# q, code #)
-                  | code >= 0 ->
-                      let !c = T.singleton (chr code)
-                          !seg = slice segStart i
-                       in stringBody p q q (c : seg : pieces)
-                  | code == escapeEmpty ->
-                      let !seg = slice segStart i
-                       in stringBody p q q (seg : pieces)
+                Escape q code
+                  | code >= 0 -> stringBody p q (removed + q - i - utf8Length (safe (chr code)))
+                  | code == escapeEmpty -> stringBody p q (removed + q - i)
                   | otherwise -> needOldLexer p
-            _ -> stringBody p (i + 1) segStart pieces
+            _ -> stringBody p (i + 1) removed
+
+    -- The decoded form of the string body at an index. 'stringBody' found
+    -- that the escapes are valid, and it gives the length of the result in
+    -- bytes. Thus this function writes the result directly into one array.
+    unescape :: Int -> Int -> Text
+    unescape !start !len
+      | len == 0 = T.empty
+      | otherwise =
+          let !bytes = runST $ do
+                buffer <- A.new len
+                let copy !i !o
+                      | o >= len = pure ()
+                      | otherwise =
+                          case A.unsafeIndex arr i of
+                            92 ->
+                              case escapeAt (i + 1) of
+                                Escape q code
+                                  | code >= 0 -> do
+                                      width <- C.unsafeWrite buffer o (safe (chr code))
+                                      copy q (o + width)
+                                  | otherwise -> copy q o
+                            b -> do
+                              A.unsafeWrite buffer o b
+                              copy (i + 1) (o + 1)
+                copy start 0
+                A.unsafeFreeze buffer
+           in Text bytes 0 len
 
     -- The escape after a backslash at index @i@: the index after the
     -- escape and the code of the character. The code is 'escapeEmpty' for
     -- @\\&@ and for a gap, and 'escapeInvalid' for an invalid escape. The
     -- rules are the rules of 'parseEscapeWithLength' of the old lexer.
-    escapeAt :: Int -> (# Int, Int #)
+    escapeAt :: Int -> EscapeResult
     escapeAt !i
-      | i >= end = (# i, escapeInvalid #)
+      | i >= end = Escape i escapeInvalid
       | otherwise =
           case A.unsafeIndex arr i of
-            97 -> (# i + 1, 7 #) -- a
-            98 -> (# i + 1, 8 #) -- b
-            102 -> (# i + 1, 12 #) -- f
-            110 -> (# i + 1, 10 #) -- n
-            114 -> (# i + 1, 13 #) -- r
-            116 -> (# i + 1, 9 #) -- t
-            118 -> (# i + 1, 11 #) -- v
-            92 -> (# i + 1, 92 #)
-            34 -> (# i + 1, 34 #)
-            39 -> (# i + 1, 39 #)
-            38 -> (# i + 1, escapeEmpty #) -- &
+            97 -> Escape (i + 1) 7 -- a
+            98 -> Escape (i + 1) 8 -- b
+            102 -> Escape (i + 1) 12 -- f
+            110 -> Escape (i + 1) 10 -- n
+            114 -> Escape (i + 1) 13 -- r
+            116 -> Escape (i + 1) 9 -- t
+            118 -> Escape (i + 1) 11 -- v
+            92 -> Escape (i + 1) 92
+            34 -> Escape (i + 1) 34
+            39 -> Escape (i + 1) 39
+            38 -> Escape (i + 1) escapeEmpty -- &
             94
-              | b <- byteAt (i + 1), b >= 64, b <= 95 -> (# i + 2, fromIntegral b - 64 #)
-              | otherwise -> (# i, escapeInvalid #)
+              | b <- byteAt (i + 1), b >= 64, b <= 95 -> Escape (i + 2) (fromIntegral b - 64)
+              | otherwise -> Escape i escapeInvalid
             120 -> numericEscape 16 (i + 1) (i + 1) 0 -- x
             111 -> numericEscape 8 (i + 1) (i + 1) 0 -- o
             b
               | isAsciiDigit b -> numericEscape 10 i i 0
               | isSpace (charAt i) ->
                   let j = gapSpaceEnd i
-                   in if byteAt j == 92 then (# j + 1, escapeEmpty #) else (# i, escapeInvalid #)
+                   in if byteAt j == 92 then Escape (j + 1) escapeEmpty else Escape i escapeInvalid
               | otherwise -> namedEscape i namedEscapes
 
-    numericEscape :: Int -> Int -> Int -> Int -> (# Int, Int #)
+    numericEscape :: Int -> Int -> Int -> Int -> EscapeResult
     numericEscape !base !start !i !acc
       | Just d <- digitValue base (byteAt i) =
           -- Stop the value above the limit, so that it cannot overflow.
           numericEscape base start (i + 1) (min 0x110000 (acc * base + d))
-      | i == start || acc > 0x10FFFF = (# i, escapeInvalid #)
-      | otherwise = (# i, acc #)
+      | i == start || acc > 0x10FFFF = Escape i escapeInvalid
+      | otherwise = Escape i acc
 
     gapSpaceEnd !i
       | i < end, isSpace (charAt i) = gapSpaceEnd (i + charWidth (A.unsafeIndex arr i))
       | otherwise = i
 
-    namedEscape :: Int -> [(Text, Char)] -> (# Int, Int #)
+    namedEscape :: Int -> [(Text, Char)] -> EscapeResult
     namedEscape !i table =
       case table of
-        [] -> (# i, escapeInvalid #)
+        [] -> Escape i escapeInvalid
         (name, c) : rest
           | asciiPrefixAt name i ->
               let !q = i + textByteLength name
                   !code = fromEnum c
-               in (# q, code #)
+               in Escape q code
           | otherwise -> namedEscape i rest
 
     -- 'True' if the ASCII text comes at the index. This compares the
@@ -959,6 +985,23 @@ trivia (I# e) = (# e, TkBlockComment #)
 needOldLexer :: Int -> Step
 needOldLexer _ = (# 0#, TkEOF #)
 {-# INLINE needOldLexer #-}
+
+-- | The index after an escape, and the code of its character. The numbers
+-- have no boxes, thus the lexer allocates nothing for an escape.
+type EscapeResult = (# Int#, Int# #)
+
+pattern Escape :: Int -> Int -> EscapeResult
+pattern Escape q code <- (# boxInt -> q, boxInt -> code #)
+  where
+    Escape (I# q) (I# code) = (# q, code #)
+
+{-# COMPLETE Escape #-}
+
+{-# INLINE Escape #-}
+
+boxInt :: Int# -> Int
+boxInt = I#
+{-# INLINE boxInt #-}
 
 escapeEmpty :: Int
 escapeEmpty = -1

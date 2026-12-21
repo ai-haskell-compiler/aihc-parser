@@ -284,7 +284,7 @@ floatLiteralParser =
 varOrConPatternWithToken :: Token -> P Pattern
 varOrConPatternWithToken tok = do
   start <- tokIndex
-  name <- maybe failHere pure (identifierName tok)
+  name <- withIdentifierName tok failHere pure
   takePeeked tok
   next <- peekTokenKind
   let ann = nameSourceSpan name

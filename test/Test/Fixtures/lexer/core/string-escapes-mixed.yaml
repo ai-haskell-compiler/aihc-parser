@@ -1,0 +1,6 @@
+extensions: []
+input: '"é\n\233\x20AC\x1F600\SO\&H\SOH\^A\^\\"\   \z\DEL"'
+tokens:
+  - 'TkString "\233\n\233\8364\128512\SO\&H\SOH\SOH\FS\"z\DEL"'
+  - 'TkEOF'
+status: pass
