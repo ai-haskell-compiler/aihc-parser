@@ -24,6 +24,8 @@ module Aihc.Parser.Internal.Flat
     flatParseSignatureType,
     flatParseDecl,
     flatParseModule,
+    flatParseModuleImports,
+    flatReadModuleHeaderExtensions,
     flatModuleTokens,
     lexFlatTokens,
     Tokens (..),
@@ -35,13 +37,13 @@ where
 import Aihc.Parser (ParseResult (..), ParserConfig (..))
 import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
+import Aihc.Parser.Internal.Flat.Header (flatReadModuleHeaderExtensions)
 import Aihc.Parser.Internal.Flat.Lexer (lexFlatTokens)
-import Aihc.Parser.Internal.Flat.Module (moduleParser)
+import Aihc.Parser.Internal.Flat.Module (moduleImportsParser, moduleParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), tokenCount, tokensToList)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
-import Aihc.Parser.Internal.Testing (readModuleHeaderExtensions)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
 
@@ -90,6 +92,18 @@ flatParseModule cfg input =
           moduleDecls = []
         }
 
+-- | Parse the module header and the imports of a module. The parser stops
+-- at the first item of the module body that is not an import, thus it does
+-- not find errors in the declarations.
+--
+-- For a module that 'Aihc.Parser.parseModule' parses without errors, the
+-- result is the same as 'moduleHead' and 'moduleImports' of the module.
+--
+-- This version lexes all of the input.
+flatParseModuleImports :: ParserConfig -> Text -> FlatResult (ParseResult (Maybe ModuleHead, [ImportDecl]))
+flatParseModuleImports cfg input =
+  runTokens moduleImportsParser (moduleExtensions cfg input) (flatModuleTokens cfg input)
+
 -- | The tokens that 'flatParseModule' parses: the tokens of the module
 -- without comments. The last token is 'TkEOF'.
 flatModuleTokens :: ParserConfig -> Text -> Tokens
@@ -102,7 +116,7 @@ moduleExtensions :: ParserConfig -> Text -> [Extension]
 moduleExtensions cfg input =
   applyExtensionSettings
     (applyImpliedExtensions (parserExtensions cfg))
-    (readModuleHeaderExtensions input)
+    (flatReadModuleHeaderExtensions input)
 
 runEntry :: P a -> ParserConfig -> Text -> FlatResult (ParseResult a)
 runEntry parser cfg input =

@@ -15,9 +15,11 @@ import Aihc.Parser.Bench.CLI (BenchOptions (..), BenchTask (..), ParserChoice (.
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     extensionsWithAihc,
+    extensionsWithFlat,
     extensionsWithGhc,
     extensionsWithHse,
     importsWithAihcExtsWithCpp,
+    importsWithFlatExtsWithCpp,
     importsWithGhcExtsWithCpp,
     importsWithHseExtsWithCpp,
     lexWithAihcExtsWithCpp,
@@ -220,8 +222,6 @@ checkTaskSupported opts =
   case (benchTask opts, benchParser opts, benchLexerOnly opts) of
     (TaskModule, _, _) -> pure ()
     (task, _, True) -> unsupported ("--lexer-only cannot be used with --task " ++ benchTaskName task)
-    (task, ParserFlat, _) ->
-      unsupported ("the flat parser has no special code for --task " ++ benchTaskName task ++ "; use --parser aihc")
     _ -> pure ()
   where
     unsupported msg = do
@@ -236,10 +236,12 @@ selectParser includeMap opts =
    in case (benchTask opts, benchParser opts, benchLexerOnly opts) of
         (TaskExtensions, ParserHse, _) -> \e -> extensionsWithHse (entryFilePath e) (entryContents e)
         (TaskExtensions, ParserGhc, _) -> \e -> extensionsWithGhc (entryFilePath e) (entryLanguage e) (entryContents e)
-        (TaskExtensions, _, _) -> \e -> extensionsWithAihc (entryFilePath e) (entryContents e)
+        (TaskExtensions, ParserFlat, _) -> \e -> extensionsWithFlat (entryFilePath e) (entryContents e)
+        (TaskExtensions, ParserAihc, _) -> \e -> extensionsWithAihc (entryFilePath e) (entryContents e)
         (TaskImports, ParserHse, _) -> \e -> importsWithHseExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (TaskImports, ParserGhc, _) -> \e -> importsWithGhcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (TaskImports, _, _) -> \e -> importsWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskImports, ParserFlat, _) -> \e -> importsWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskImports, ParserAihc, _) -> \e -> importsWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (TaskModule, ParserAihc, True) -> \e -> lexWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (TaskModule, ParserAihc, False) -> \e -> parseWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
         (TaskModule, ParserFlat, True) -> \e -> lexWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
