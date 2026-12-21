@@ -48,10 +48,10 @@ identifierName tok =
     _ -> Nothing
 
 mkNameAt :: Token -> Maybe Text -> NameType -> Text -> Name
-mkNameAt tok qualifier ty txt = Name qualifier ty txt (lexTokenSpan tok)
+mkNameAt tok qualifier ty txt = Name qualifier ty txt $! lexTokenSpan tok
 
 mkUnqualifiedNameAt :: Token -> NameType -> Text -> UnqualifiedName
-mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt (lexTokenSpan tok)
+mkUnqualifiedNameAt tok ty txt = UnqualifiedName ty txt $! lexTokenSpan tok
 
 nameToUnqualified :: Name -> UnqualifiedName
 nameToUnqualified name = UnqualifiedName (nameType name) (nameText name) (nameSourceSpan name)
