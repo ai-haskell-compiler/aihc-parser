@@ -107,6 +107,7 @@ module Aihc.Parser.Internal.Flat.Monad
     pendingPragmas,
     takePragma,
     takePragmaWithSpan,
+    Scan (..),
     scanTokens,
     prevTokenKind,
     layoutSemicolon,
@@ -387,6 +388,22 @@ takePragma f = fmap snd <$> takePragmaWithSpan f
 -- | 'takePragma', and the span of the pragma token.
 takePragmaWithSpan :: (Pragma -> Maybe a) -> P (Maybe (SourceSpan, a))
 takePragmaWithSpan f = do
+  i0 <- tokIndex
+  env0 <- FP.ask
+  grant0 <- FP.get
+  -- Most calls find no pending pragma. Look at the first token before the
+  -- parser makes the list of the pending pragmas.
+  let first j
+        | j < envCount env0 && j < grant0 && not (isPragmaAt env0 j) = first (j + 1)
+        | otherwise = j
+      j0 = first i0
+  if j0 >= envCount env0 || not (isPragmaAt env0 j0) || hiddenAt env0 grant0 j0
+    then pure Nothing
+    else takePendingPragma f
+
+-- | The slow path of 'takePragmaWithSpan': a pragma token is pending.
+takePendingPragma :: (Pragma -> Maybe a) -> P (Maybe (SourceSpan, a))
+takePendingPragma f = do
   pragmas <- pendingPragmaIndices
   case break (isJust . f . snd) pragmas of
     (_, []) -> pure Nothing
@@ -432,44 +449,75 @@ peekTwoTokenKinds = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  let kindOf (_, kind, hidden)
-        | hidden = TkSpecialSemicolon
-        | otherwise = kind
-  case streamFrom env grant i of
-    first : second : _ -> pure (kindOf first, kindOf second)
-    [(j, _, False)] -> FP.err (FlatFailure (j + 1))
-    _ -> failHere
+  let first = streamIndexFrom env grant (max i grant)
+      kindOf j
+        | hiddenAt env grant j = TkSpecialSemicolon
+        | otherwise = kindAtIndex env j
+  if first < 0
+    then failHere
+    else
+      let second = streamIndexFrom env grant (first + 1)
+       in if second >= 0
+            then
+              let !firstKind = kindOf first
+                  !secondKind = kindOf second
+               in pure (firstKind, secondKind)
+            else
+              if hiddenAt env grant first
+                then failHere
+                else FP.err (FlatFailure (first + 1))
 
--- | The tokens from index @i@ as the megaparsec parser sees them: the index,
--- the kind, and 'True' if the layout rule hides the token. The list has no
--- pragma token that the layout rule does not hide.
-streamFrom :: Env -> Int -> Int -> [(Int, LexTokenKind, Bool)]
-streamFrom env grant i = go (max i grant)
+-- | The index of the next token from index @i@ as the megaparsec parser
+-- sees it, or -1 at the end of the input. The search steps over the pragma
+-- tokens that the layout rule does not hide. The index must not be less
+-- than the state.
+streamIndexFrom :: Env -> Int -> Int -> Int
+streamIndexFrom env grant = go
   where
-    go j
-      | j >= envCount env = []
-      | otherwise =
-          let hidden = hiddenAt env grant j
-           in if isPragmaAt env j && not hidden
-                then go (j + 1)
-                else (j, kindAtIndex env j, hidden) : go (j + 1)
+    go !j
+      | j >= envCount env = -1
+      | isPragmaAt env j && not (hiddenAt env grant j) = go (j + 1)
+      | otherwise = j
+{-# INLINE streamIndexFrom #-}
 
--- | The tokens from the next token to the end of the input, for a scan in
--- a lookahead. The flag is 'True' if the layout rule hides the token in the
--- current context. The megaparsec parser sees a virtual @;@ or @}@ before
--- such a token.
+-- | The result of one step of a 'scanTokens' scan.
+data Scan s
+  = -- | Stop the scan with this result.
+    ScanDone !Bool
+  | -- | Go to the next token with this scan state.
+    ScanNext s
+
+-- | A scan in a lookahead over the tokens from the next token to the end of
+-- the input. The step function gets the scan state, the token kind, and
+-- 'True' if the layout rule hides the token in the current context. The
+-- megaparsec parser sees a virtual @;@ or @}@ before such a token. The scan
+-- gives 'False' at the end of the input.
 --
 -- A megaparsec scan sees the virtual tokens only outside the brackets that
 -- the scan opened, because the layout algorithm inserts no virtual token in
 -- brackets. Thus a scan must use the flag only at its bracket depth zero.
 --
--- A pragma token is in the list only if the layout rule hides it.
-scanTokens :: P [(LexTokenKind, Bool)]
-scanTokens = do
+-- The scan steps over a pragma token if the layout rule does not hide it.
+--
+-- The scan reads the token arrays directly and makes no list.
+scanTokens :: (s -> LexTokenKind -> Bool -> Scan s) -> s -> P Bool
+scanTokens step s0 = do
   i <- tokIndex
   env <- FP.ask
   grant <- FP.get
-  pure [(kind, hidden) | (_, kind, hidden) <- streamFrom env grant i]
+  let go !j s
+        | j >= envCount env = False
+        | otherwise =
+            -- The check is cheap. A lazy value costs more.
+            let !hidden = hiddenAt env grant j
+             in if isPragmaAt env j && not hidden
+                  then go (j + 1) s
+                  else case kindAtIndex env j of
+                    !kind -> case step s kind hidden of
+                      ScanDone result -> result
+                      ScanNext s' -> go (j + 1) s'
+  pure $! go (max i grant) s0
+{-# INLINE scanTokens #-}
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token at the index. The arguments are the fields of 'CtxImplicit'.

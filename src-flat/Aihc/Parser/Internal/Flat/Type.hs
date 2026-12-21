@@ -33,6 +33,7 @@ import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexT
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Char (isLower)
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -467,43 +468,43 @@ markTypePromoted ty =
 -- | 'Aihc.Parser.Internal.Common.startsWithContextType': a scan for @=>@ at
 -- the bracket depth zero.
 startsWithContextType :: P Bool
-startsWithContextType = go [] <$> scanTokens
+startsWithContextType = scanTokens go []
   where
-    go :: [LexTokenKind] -> [(LexTokenKind, Bool)] -> Bool
-    go _ [] = False
-    go [] ((kind, hidden) : rest)
-      | hidden = False
+    {-# INLINE go #-}
+    go :: [LexTokenKind] -> LexTokenKind -> Bool -> Scan [LexTokenKind]
+    go [] kind hidden
+      | hidden = ScanDone False
       | otherwise =
           case kind of
-            TkEOF -> False
-            TkReservedDoubleArrow -> True
-            TkReservedDoubleColon -> False
-            TkReservedRightArrow -> False
-            TkReservedEquals -> False
-            TkSpecialComma -> False
-            TkSpecialSemicolon -> False
-            TkReservedPipe -> False
-            TkSpecialRParen -> False
-            TkSpecialUnboxedRParen -> False
-            TkSpecialRBracket -> False
-            TkSpecialRBrace -> False
-            TkTHExpQuoteClose -> False
-            TkTHTypedQuoteClose -> False
-            TkKeywordThen -> False
-            TkKeywordElse -> False
-            TkKeywordOf -> False
-            TkKeywordIn -> False
-            TkKeywordInstance -> False
-            TkKeywordWhere -> False
-            TkKeywordDeriving -> False
-            TkKeywordClass -> False
-            TkKeywordData -> False
-            TkKeywordNewtype -> False
-            _ -> maybe (go [] rest) (\close -> go [close] rest) (bracketCloser kind)
-    go stack@(expectedClose : outer) ((kind, _) : rest)
-      | kind == TkEOF = False
-      | kind == expectedClose = go outer rest
-      | otherwise = maybe (go stack rest) (\close -> go (close : stack) rest) (bracketCloser kind)
+            TkEOF -> ScanDone False
+            TkReservedDoubleArrow -> ScanDone True
+            TkReservedDoubleColon -> ScanDone False
+            TkReservedRightArrow -> ScanDone False
+            TkReservedEquals -> ScanDone False
+            TkSpecialComma -> ScanDone False
+            TkSpecialSemicolon -> ScanDone False
+            TkReservedPipe -> ScanDone False
+            TkSpecialRParen -> ScanDone False
+            TkSpecialUnboxedRParen -> ScanDone False
+            TkSpecialRBracket -> ScanDone False
+            TkSpecialRBrace -> ScanDone False
+            TkTHExpQuoteClose -> ScanDone False
+            TkTHTypedQuoteClose -> ScanDone False
+            TkKeywordThen -> ScanDone False
+            TkKeywordElse -> ScanDone False
+            TkKeywordOf -> ScanDone False
+            TkKeywordIn -> ScanDone False
+            TkKeywordInstance -> ScanDone False
+            TkKeywordWhere -> ScanDone False
+            TkKeywordDeriving -> ScanDone False
+            TkKeywordClass -> ScanDone False
+            TkKeywordData -> ScanDone False
+            TkKeywordNewtype -> ScanDone False
+            _ -> ScanNext (maybeToList (bracketCloser kind))
+    go stack@(expectedClose : outer) kind _
+      | kind == TkEOF = ScanDone False
+      | kind == expectedClose = ScanNext outer
+      | otherwise = ScanNext (maybe stack (: stack) (bracketCloser kind))
 
     bracketCloser kind =
       case kind of
@@ -574,24 +575,24 @@ contextItemsParserWith itemTypeParser atomParser =
 -- | The scan of 'contextItemsParserWith' for a @forall@ or a @=>@ of the
 -- list item.
 startsQuantifiedConstraint :: P Bool
-startsQuantifiedConstraint = go (0 :: Int) <$> scanTokens
+startsQuantifiedConstraint = scanTokens go (0 :: Int)
   where
-    go _ [] = False
-    go depth ((kind, hidden) : rest)
-      | depth == 0 && hidden = False
+    {-# INLINE go #-}
+    go depth kind hidden
+      | depth == 0 && hidden = ScanDone False
       | otherwise =
           case kind of
-            TkEOF -> False
-            TkKeywordForall | depth == 0 -> True
-            TkReservedDoubleArrow | depth == 0 -> True
-            TkSpecialComma | depth == 0 -> False
-            TkSpecialSemicolon -> False
-            TkReservedEquals -> False
-            TkReservedPipe -> False
-            TkKeywordWhere -> False
+            TkEOF -> ScanDone False
+            TkKeywordForall | depth == 0 -> ScanDone True
+            TkReservedDoubleArrow | depth == 0 -> ScanDone True
+            TkSpecialComma | depth == 0 -> ScanDone False
+            TkSpecialSemicolon -> ScanDone False
+            TkReservedEquals -> ScanDone False
+            TkReservedPipe -> ScanDone False
+            TkKeywordWhere -> ScanDone False
             _
-              | isDepthCloser kind -> depth > 0 && go (depth - 1) rest
-              | otherwise -> go (depth + depthChange kind) rest
+              | isDepthCloser kind -> if depth > 0 then ScanNext (depth - 1) else ScanDone False
+              | otherwise -> ScanNext (depth + depthChange kind)
 
 -- | Fail if the next token satisfies the test. The layout rule can hide the
 -- next token.
@@ -681,37 +682,37 @@ contextItemParserWith itemTypeParser atomParser =
 -- | The scan of 'contextItemParserWith' for a @::@ at the bracket depth
 -- zero.
 hasKindSignatureAtTopLevel :: P Bool
-hasKindSignatureAtTopLevel = go (0 :: Int) <$> scanTokens
+hasKindSignatureAtTopLevel = scanTokens go (0 :: Int)
   where
-    go _ [] = False
-    go depth ((kind, hidden) : rest)
-      | depth == 0 && hidden = False
+    {-# INLINE go #-}
+    go depth kind hidden
+      | depth == 0 && hidden = ScanDone False
       | otherwise =
           case kind of
-            TkEOF -> False
-            TkReservedDoubleColon | depth == 0 -> True
-            TkReservedRightArrow | depth == 0 -> False
-            TkReservedDoubleArrow | depth == 0 -> False
-            TkSpecialComma | depth == 0 -> False
-            TkSpecialSemicolon -> False
-            TkReservedEquals -> False
-            TkReservedPipe -> False
-            TkReservedLeftArrow -> False
-            TkKeywordWhere -> False
-            TkKeywordDeriving -> False
-            TkKeywordInstance -> False
-            TkKeywordClass -> False
-            TkKeywordData -> False
-            TkKeywordNewtype -> False
-            TkKeywordType -> False
-            TkKeywordImport -> False
-            TkKeywordModule -> False
-            TkKeywordLet -> False
-            TkKeywordIn -> False
-            TkKeywordDo -> False
-            TkKeywordOf -> False
-            TkKeywordThen -> False
-            TkKeywordElse -> False
+            TkEOF -> ScanDone False
+            TkReservedDoubleColon | depth == 0 -> ScanDone True
+            TkReservedRightArrow | depth == 0 -> ScanDone False
+            TkReservedDoubleArrow | depth == 0 -> ScanDone False
+            TkSpecialComma | depth == 0 -> ScanDone False
+            TkSpecialSemicolon -> ScanDone False
+            TkReservedEquals -> ScanDone False
+            TkReservedPipe -> ScanDone False
+            TkReservedLeftArrow -> ScanDone False
+            TkKeywordWhere -> ScanDone False
+            TkKeywordDeriving -> ScanDone False
+            TkKeywordInstance -> ScanDone False
+            TkKeywordClass -> ScanDone False
+            TkKeywordData -> ScanDone False
+            TkKeywordNewtype -> ScanDone False
+            TkKeywordType -> ScanDone False
+            TkKeywordImport -> ScanDone False
+            TkKeywordModule -> ScanDone False
+            TkKeywordLet -> ScanDone False
+            TkKeywordIn -> ScanDone False
+            TkKeywordDo -> ScanDone False
+            TkKeywordOf -> ScanDone False
+            TkKeywordThen -> ScanDone False
+            TkKeywordElse -> ScanDone False
             _
-              | isDepthCloser kind -> depth > 0 && go (depth - 1) rest
-              | otherwise -> go (depth + depthChange kind) rest
+              | isDepthCloser kind -> if depth > 0 then ScanNext (depth - 1) else ScanDone False
+              | otherwise -> ScanNext (depth + depthChange kind)
