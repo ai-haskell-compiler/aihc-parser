@@ -8,9 +8,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- End the source span of an implicit layout block at the last token of the block.
+  Before, a virtual `}` before a new line, a closing delimiter, or a keyword such as `in` had the span of the next token.
+  Thus the span of a block, and of each construct that ends with a block, went into the next token.
+  For example, in `f = do x` followed by `g = 1` on the next line, the span of `f` ended in `g`.
+  The fix also applies to a block that the parse-error rule closes. For example, in `[do x, do y]`, the span of the first `do` block ended at the comma.
+  An empty block that the parse-error rule closes now also ends at the token before it. For example, in `[case x of, 1]`, the span of the `case` expression ended at the comma.
+- Give a pragma declaration, a class pragma item, and an instance pragma item the span of the pragma.
+  Before, the span was empty, at the start of the token after the pragma or at the start of the pragma.
 - Do not add parentheses around a TH splice of a qualified variable before a record dot.
   The pretty printer now prints `$A.x.field`, not `($A.x).field`.
   GHC parses the two forms as the same field access.
+
+### Changed
+
+- Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
+  It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
+  This parser supports the full grammar, except for a few rare forms, such as a `;` token directly after a pragma.
+  It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
+  For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
+  The public parse functions do not use the new parser, and the main library does not depend on `flatparse`.
+  The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
+  On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
+- Add the `flat` parser to `aihc-parser-bench`.
+  The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
+  The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
 
 ## [9.0.0.3] - 2026-12-20
 

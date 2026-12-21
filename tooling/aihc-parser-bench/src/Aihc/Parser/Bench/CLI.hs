@@ -25,6 +25,8 @@ import Options.Applicative
 -- | Which parser to use for benchmarking or filtering.
 data ParserChoice
   = ParserAihc
+  | -- | The flatparse port of the aihc-parser grammar.
+    ParserFlat
   | ParserHse
   | ParserGhc
   deriving (Eq, Show)
@@ -272,14 +274,15 @@ benchOptionsParser =
           <> showDefaultWith
             ( \case
                 ParserAihc -> "aihc"
+                ParserFlat -> "flat"
                 ParserHse -> "hse"
                 ParserGhc -> "ghc"
             )
-          <> help "Parser to use: aihc, hse, ghc"
+          <> help "Parser to use: aihc, flat, hse, ghc"
       )
     <*> switch
       ( long "lexer-only"
-          <> help "Lex but don't parse (aihc only)"
+          <> help "Lex but don't parse (aihc and flat only)"
       )
     <*> option
       auto
@@ -322,9 +325,10 @@ parseParserChoice :: ReadM ParserChoice
 parseParserChoice = eitherReader $ \s ->
   case s of
     "aihc" -> Right ParserAihc
+    "flat" -> Right ParserFlat
     "hse" -> Right ParserHse
     "ghc" -> Right ParserGhc
-    _ -> Left $ "Unknown parser: " ++ s ++ ". Expected: aihc, hse, or ghc"
+    _ -> Left $ "Unknown parser: " ++ s ++ ". Expected: aihc, flat, hse, or ghc"
 
 parseOutputFormat :: ReadM OutputFormat
 parseOutputFormat = eitherReader $ \s ->

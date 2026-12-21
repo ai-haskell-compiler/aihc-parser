@@ -1,0 +1,6 @@
+extensions: [RecordWildCards]
+input: |
+  (:+) {..}
+ast: |-
+  PRecord ":+" {..}
+status: pass

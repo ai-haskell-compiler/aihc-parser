@@ -1,0 +1,313 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- |
+-- Module      : Aihc.Parser.Internal.Flat.Module
+-- Description : Modules, imports and exports for the flatparse parser
+--
+-- Ports of "Aihc.Parser.Internal.Module" and "Aihc.Parser.Internal.Import".
+--
+-- The megaparsec parser recovers from an error in a declaration and gives
+-- each error. This parser stops at the first error. The two parsers fail on
+-- the same modules.
+module Aihc.Parser.Internal.Flat.Module
+  ( moduleParser,
+  )
+where
+
+import Aihc.Parser.Internal.Flat.Common
+import Aihc.Parser.Internal.Flat.Decl (declParser)
+import Aihc.Parser.Internal.Flat.Monad
+import Aihc.Parser.Internal.Flat.Pattern (identifierUnqualifiedNameParser, operatorUnqualifiedNameParser)
+import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind, lexTokenSpan)
+import Aihc.Parser.Internal.Testing (LexTokenKind (..))
+import Aihc.Parser.Syntax
+import Control.Monad (when)
+import Data.Char (isUpper)
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import Data.Text qualified as T
+
+-- | 'Aihc.Parser.Internal.Module.moduleParser'.
+--
+-- The megaparsec parser puts the pragmas before the first token aside.
+-- It takes each LANGUAGE pragma of them. With a module header, the
+-- @module@ token drops the other pragmas. Without a header, the other
+-- pragmas are pragma declarations, unless the first token is @import@ or
+-- @{@, which drops them.
+moduleParser :: P Module
+moduleParser = do
+  start <- tokIndex
+  prelude <- leadingPragmas
+  let languagePragmas = [names | (_, PragmaLanguage names) <- map (fmap pragmaType) prelude]
+      otherPragmas = [(sp, p) | (sp, p) <- prelude, not (isLanguagePragma p)]
+  env <- askEnv
+  let first = start + length prelude
+      firstTok = tokenAt env first
+  skipToIndex first
+  case lexTokenKind firstTok of
+    TkSpecialSemicolon -> unsupported "a semicolon before the first token of a module"
+    _ -> pure ()
+  mHeader <- optional moduleHeaderParser
+  let droppedPragmas =
+        isJust mHeader
+          || lexTokenKind firstTok == TkKeywordImport
+          || lexTokenKind firstTok == TkSpecialLBrace
+      prefixDecls =
+        if droppedPragmas
+          then []
+          else [DeclSourceSpan sp (DeclPragma p) | (sp, p) <- otherPragmas]
+      startSpan
+        | isJust mHeader || first == start = lexTokenSpan firstTok
+        | otherwise = lexTokenSpan (tokenAt env (first - 1))
+  ((imports, decls), explicitClose) <- moduleBlock $ do
+    imports <- declLikeItems importDeclParser
+    decls <- declLikeItems declParser
+    pure (imports, decls)
+  endSpan <-
+    case explicitClose of
+      Just closeSpan -> pure closeSpan
+      Nothing -> do
+        let eofIndex = envCount env - 1
+        pure $
+          if eofIndex > 0
+            then lexTokenSpan (tokenAt env (eofIndex - 1))
+            else lexTokenSpan (tokenAt env eofIndex)
+  pure
+    Module
+      { moduleSourceSpan = mergeSourceSpans startSpan endSpan,
+        moduleHead = mHeader,
+        moduleLanguagePragmas = concat languagePragmas,
+        moduleImports = imports,
+        moduleDecls = prefixDecls <> decls
+      }
+  where
+    isLanguagePragma p =
+      case pragmaType p of
+        PragmaLanguage _ -> True
+        _ -> False
+
+-- | The pragma tokens at the index, with their spans.
+leadingPragmas :: P [(SourceSpan, Pragma)]
+leadingPragmas = do
+  i <- tokIndex
+  env <- askEnv
+  let go j
+        | j < envCount env,
+          TkPragma p <- lexTokenKind (tokenAt env j) =
+            (lexTokenSpan (tokenAt env j), p) : go (j + 1)
+        | otherwise = []
+  pure (go i)
+
+-- | 'Aihc.Parser.Internal.Module.recoverDeclLike' without the recovery:
+-- items with zero or more semicolons before and after each item.
+declLikeItems :: P a -> P [a]
+declLikeItems item = go []
+  where
+    go acc = do
+      skipSemicolons
+      next <- optional item
+      case next of
+        Nothing -> pure (reverse acc)
+        Just parsed -> go (parsed : acc)
+
+-- | 'Aihc.Parser.Internal.Import.moduleHeaderParser'.
+moduleHeaderParser :: P ModuleHead
+moduleHeaderParser = withSpan $ do
+  expectedTok TkKeywordModule
+  name <- moduleNameParser
+  mWarning <- optional warningPragmaParser
+  exports <- optional exportSpecListParser
+  expectedTok TkKeywordWhere
+  pure $ \span' ->
+    ModuleHead
+      { moduleHeadSourceSpan = span',
+        moduleHeadName = name,
+        moduleHeadWarningPragma = mWarning,
+        moduleHeadExports = exports
+      }
+
+-- | 'Aihc.Parser.Internal.Common.moduleNameParser'.
+moduleNameParser :: P Text
+moduleNameParser =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkConId ident | isModuleName ident -> Just ident
+      TkQConId modName name | isModuleName (modName <> "." <> name) -> Just (modName <> "." <> name)
+      _ -> Nothing
+
+isModuleName :: Text -> Bool
+isModuleName name =
+  case T.splitOn "." name of
+    [] -> False
+    segments -> all isConstructorIdentifier segments
+  where
+    isConstructorIdentifier txt =
+      case T.uncons txt of
+        Just (c, _) -> isUpper c
+        Nothing -> False
+
+identifierNameParser :: P Name
+identifierNameParser = tokenSatisfy identifierName
+
+exportSpecListParser :: P [ExportSpec]
+exportSpecListParser = parens (exportSpecParser `sepEndBy` expectedTok TkSpecialComma)
+
+exportSpecParser :: P ExportSpec
+exportSpecParser = withSpanAnn ExportSourceSpan $ do
+  mWarning <- optional warningPragmaParser
+  exportModuleParser mWarning <|> exportNameParser mWarning
+
+exportModuleParser :: Maybe Pragma -> P ExportSpec
+exportModuleParser mWarning = do
+  expectedTok TkKeywordModule
+  ExportModule mWarning <$> moduleNameParser
+
+exportNameParser :: Maybe Pragma -> P ExportSpec
+exportNameParser mWarning = do
+  namespace <- optional exportImportNamespaceParser
+  name <- identifierNameParser <|> parens operatorNameParser
+  members <- optional membersParser
+  pure $
+    case members of
+      Just MembersAll -> ExportAll mWarning namespace name
+      Just (MembersList names) -> ExportWith mWarning namespace name names
+      Just (MembersListAll wildcardIndex names) -> ExportWithAll mWarning namespace name wildcardIndex names
+      Nothing
+        | namespace == Just IEEntityNamespaceType || isTypeName name ->
+            ExportAbs mWarning namespace name
+        | otherwise ->
+            ExportVar mWarning namespace name
+
+data MembersResult
+  = MembersAll
+  | MembersList [IEBundledMember]
+  | MembersListAll Int [IEBundledMember]
+
+-- | 'Aihc.Parser.Internal.Import.membersParser'.
+membersParser :: P MembersResult
+membersParser =
+  parens (parseDotDotFirst <|> parseMemberList <|> pure (MembersList []))
+  where
+    parseDotDotFirst = do
+      expectedTok TkReservedDotDot
+      optionalTok TkSpecialComma >>= \case
+        False -> pure MembersAll
+        True -> MembersListAll 0 <$> memberNameParser `sepBy` expectedTok TkSpecialComma
+
+    parseMemberList = do
+      firstMember <- memberNameParser
+      parseMemberSegments [firstMember]
+
+    parseMemberSegments members =
+      optionalTok TkSpecialComma >>= \case
+        False -> pure (MembersList members)
+        True ->
+          (expectedTok TkReservedDotDot *> parseWildcardTail members)
+            <|> do
+              nextMember <- memberNameParser
+              parseMemberSegments (members <> [nextMember])
+
+    parseWildcardTail members =
+      optionalTok TkSpecialComma >>= \case
+        False -> pure (MembersListAll (length members) members)
+        True -> do
+          trailingMembers <- memberNameParser `sepBy` expectedTok TkSpecialComma
+          pure (MembersListAll (length members) (members <> trailingMembers))
+
+    memberNameParser = do
+      namespace <- optional bundledNamespaceParser
+      name <- identifierNameParser <|> parens operatorNameParser
+      pure (IEBundledMember namespace name)
+
+-- | 'Text.Megaparsec.sepBy'.
+sepBy :: P a -> P sep -> P [a]
+sepBy p sep = sepBy1 p sep <|> pure []
+
+isTypeName :: Name -> Bool
+isTypeName name =
+  case T.uncons (nameText name) of
+    Just (c, _) -> isUpper c || c == ':'
+    Nothing -> False
+
+-- | 'Aihc.Parser.Internal.Import.importDeclParser'.
+importDeclParser :: P ImportDecl
+importDeclParser = withSpan $ do
+  expectedTok TkKeywordImport
+  importedSafe <- optionalTok (TkVarId "safe")
+  importedSource <- takePragma $ \p -> case pragmaType p of
+    PragmaSource {} -> Just p
+    _ -> Nothing
+  preQualified <- optionalTok (TkVarId "qualified")
+  importedLevel <- optional importLevelParser
+  importedPackage <- optional stringTextParser
+  importedModule <- moduleNameParser
+  postQualified <- optionalTok (TkVarId "qualified")
+  -- The megaparsec parser fails after it took the second @qualified@.
+  when (preQualified && postQualified) failHere
+  importAlias <- optionalTokThen (TkVarId "as") moduleNameParser
+  importSpec <- optional importSpecParser
+  pure $ \span' ->
+    ImportDecl
+      { importDeclSourceSpan = span',
+        importDeclLevel = importedLevel,
+        importDeclPackage = importedPackage,
+        importDeclSourcePragma = importedSource,
+        importDeclSafe = importedSafe,
+        importDeclQualified = preQualified || postQualified,
+        importDeclQualifiedPost = postQualified,
+        importDeclModule = importedModule,
+        importDeclAs = importAlias,
+        importDeclSpec = importSpec
+      }
+
+importLevelParser :: P ImportLevel
+importLevelParser =
+  (ImportLevelQuote <$ varIdTok "quote")
+    <|> (ImportLevelSplice <$ varIdTok "splice")
+
+importSpecParser :: P ImportSpec
+importSpecParser = withSpan $ do
+  isHiding <- optionalTok (TkVarId "hiding")
+  items <- parens (importItemParser `sepEndBy` expectedTok TkSpecialComma)
+  pure $ \span' ->
+    ImportSpec
+      { importSpecSourceSpan = span',
+        importSpecHiding = isHiding,
+        importSpecItems = items
+      }
+
+importItemParser :: P ImportItem
+importItemParser = withSpanAnn ImportSourceSpan $ do
+  namespace <- optional exportImportNamespaceParser
+  itemName <- identifierUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
+  let shouldTryMembers =
+        case namespace of
+          Just _ -> True
+          Nothing -> isTypeName (qualifyName Nothing itemName)
+  members <- if shouldTryMembers then optional membersParser else pure Nothing
+  pure $
+    case members of
+      Just MembersAll -> ImportItemAll namespace itemName
+      Just (MembersList names) -> ImportItemWith namespace itemName names
+      Just (MembersListAll wildcardIndex names) -> ImportItemAllWith namespace itemName wildcardIndex names
+      Nothing
+        | namespace == Just IEEntityNamespaceType || isTypeName (qualifyName Nothing itemName) -> ImportItemAbs namespace itemName
+        | otherwise -> ImportItemVar namespace itemName
+
+exportImportNamespaceParser :: P IEEntityNamespace
+exportImportNamespaceParser =
+  (IEEntityNamespaceType <$ expectedTok TkKeywordType)
+    <|> (IEEntityNamespaceData <$ expectedTok TkKeywordData)
+    <|> patternNamespaceParser
+  where
+    patternNamespaceParser = do
+      patSynEnabled <- isExtensionEnabled PatternSynonyms
+      if patSynEnabled
+        then IEEntityNamespacePattern <$ expectedTok TkKeywordPattern
+        else failHere
+
+bundledNamespaceParser :: P IEBundledNamespace
+bundledNamespaceParser =
+  (IEBundledNamespaceType <$ expectedTok TkKeywordType)
+    <|> (IEBundledNamespaceData <$ expectedTok TkKeywordData)

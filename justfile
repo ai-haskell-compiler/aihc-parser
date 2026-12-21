@@ -40,11 +40,11 @@ reports:
   nix run .#generate-reports
 
 fmt:
-  nix develop --quiet --command bash -c 'while IFS= read -r -d "" file; do cabal-gild --mode format --io "$file"; done < <(find . -name "*.cabal" -not -path "*/dist-newstyle/*" -print0); ormolu --mode inplace $(find src test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
+  nix develop --quiet --command bash -c 'while IFS= read -r -d "" file; do cabal-gild --mode format --io "$file"; done < <(find . -name "*.cabal" -not -path "*/dist-newstyle/*" -print0); ormolu --mode inplace $(find src src-flat test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
 
 check:
   nix develop --quiet --command bash -c 'failed=0; while IFS= read -r -d "" file; do cabal-gild --mode check --input "$file" || failed=1; done < <(find . -name "*.cabal" -not -path "*/dist-newstyle/*" -print0); exit "$failed"'
-  nix develop --quiet --command bash -c 'ormolu --mode check $(find src test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
-  nix develop --quiet --command bash -c 'hlint -j $(find src test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
+  nix develop --quiet --command bash -c 'ormolu --mode check $(find src src-flat test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
+  nix develop --quiet --command bash -c 'hlint -j $(find src src-flat test common app tooling -name "*.hs" -not -path "*/Test/Fixtures/*")'
   cabal test -v0 all --ghc-options=-Werror --test-options='--hide-successes --quickcheck-tests 1000 --quickcheck-timeout 20s --quickcheck-shrinks 10000'
   just progress-strict

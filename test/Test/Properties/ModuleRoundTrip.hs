@@ -6,11 +6,11 @@ module Test.Properties.ModuleRoundTrip
   )
 where
 
-import Aihc.Parser
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addModuleParens)
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
+import BothParsers
 import Data.Text qualified as T
 import ParserValidation (stripSourceSpans, validateParser)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)

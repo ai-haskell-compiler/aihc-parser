@@ -22,15 +22,6 @@ module ParserGolden
   )
 where
 
-import Aihc.Parser
-  ( ParseResult (..),
-    ParserConfig (..),
-    defaultConfig,
-    formatParseErrors,
-    parseExpr,
-    parseModule,
-    parsePattern,
-  )
 import Aihc.Parser.Shorthand (Shorthand (..))
 import Aihc.Parser.Syntax
   ( ExtensionSetting,
@@ -38,6 +29,15 @@ import Aihc.Parser.Syntax
     editionFromExtensionSettings,
     effectiveExtensions,
     parseExtensionSettingName,
+  )
+import BothParsers
+  ( ParseResult (..),
+    ParserConfig (..),
+    defaultConfig,
+    formatParseErrors,
+    parseExpr,
+    parseModule,
+    parsePattern,
   )
 import Data.Aeson ((.!=), (.:), (.:?))
 import Data.Aeson.Types (parseEither, withObject)

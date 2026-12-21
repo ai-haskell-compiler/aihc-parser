@@ -4,7 +4,6 @@
 
 module Main (main) where
 
-import Aihc.Parser
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
@@ -14,6 +13,7 @@ import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Aihc.Parser.Types (mkTokStreamFromTokens)
+import BothParsers
 import Control.DeepSeq (rnf)
 import Control.Exception (ErrorCall, evaluate, try)
 import Data.Char (ord)
@@ -311,6 +311,10 @@ buildTests = do
             testCase "parsed binders carry source spans" test_parsedBindersCarrySourceSpans,
             testCase "function binding matches carry the equation span" test_functionMatchesCarryEquationSpan,
             testCase "every top-level declaration carries a source span" test_everyTopLevelDeclarationCarriesSourceSpan,
+            testCase "implicit layout blocks end at their last token" test_implicitLayoutBlocksEndAtLastToken,
+            testCase "blocks closed by the parse-error rule end at their last token" test_parseErrorClosedBlocksEndAtLastToken,
+            testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
+            testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -677,6 +681,73 @@ test_functionMatchesCarryEquationSpan =
                   assertMatchSpan "local function" localSpan localMatches
                 other -> assertFailure ("expected a let expression with one function, got: " <> show other)
           other -> assertFailure ("unexpected declarations: " <> show other)
+
+-- | A virtual close brace has the span of the token before it. Thus the span
+-- of an implicit layout block does not reach the token after the block.
+test_implicitLayoutBlocksEndAtLastToken :: Assertion
+test_implicitLayoutBlocksEndAtLastToken =
+  let source =
+        T.unlines
+          [ "f = do",
+            "  x",
+            "g = (do y) z",
+            "h = let a = 1 in a"
+          ]
+      (errs, modu) = parseModule defaultConfig source
+   in do
+        assertBool ("expected no parse errors, got: " <> show errs) (null errs)
+        case moduleDecls modu of
+          [ DeclSourceSpan fSpan (DeclValue (PatternBind _ _ (UnguardedRhs _ (ESourceSpan fDoSpan (EDo _ _)) _))),
+            DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ gExpr _))),
+            DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ hExpr _)))
+            ] -> do
+              -- Before the fix, these spans ended in the token @g@ (3:1-3:2).
+              assertSourceSpan "<input>" 1 1 2 4 0 10 fSpan
+              assertSourceSpan "<input>" 1 5 2 4 4 10 fDoSpan
+              case peelExprSourceSpan gExpr of
+                EApp paren _
+                  | EParen (ESourceSpan gDoSpan (EDo _ _)) <- peelExprSourceSpan paren ->
+                      assertSourceSpan "<input>" 3 6 3 10 16 20 gDoSpan
+                other -> assertFailure ("expected an application of a do block, got: " <> show other)
+              case peelExprSourceSpan hExpr of
+                ELetDecls [DeclSourceSpan localSpan _] _ ->
+                  assertSourceSpan "<input>" 4 9 4 14 32 37 localSpan
+                other -> assertFailure ("expected a let expression with one declaration, got: " <> show other)
+          other -> assertFailure ("unexpected declarations: " <> show other)
+
+test_parseErrorClosedBlocksEndAtLastToken :: Assertion
+test_parseErrorClosedBlocksEndAtLastToken =
+  case parseExpr defaultConfig "[do x, do y]" of
+    ParseOk expr ->
+      case peelExprSourceSpan expr of
+        EList [ESourceSpan firstDoSpan (EDo _ _), _] ->
+          -- Before the fix, this span ended at the comma (1:7).
+          assertSourceSpan "<input>" 1 2 1 6 1 5 firstDoSpan
+        other -> assertFailure ("expected a list of two do blocks, got: " <> show other)
+    ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+
+test_emptyParseErrorClosedBlocksEndAtLastToken :: Assertion
+test_emptyParseErrorClosedBlocksEndAtLastToken =
+  case parseExpr defaultConfig "[case x of, 1]" of
+    ParseOk expr ->
+      case peelExprSourceSpan expr of
+        EList [ESourceSpan caseSpan (ECase _ []), _] ->
+          -- Before the fix, this span ended at the comma (1:12).
+          assertSourceSpan "<input>" 1 2 1 11 1 10 caseSpan
+        other -> assertFailure ("expected a list with an empty case expression, got: " <> show other)
+    ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+
+test_pragmaItemsHavePragmaSpan :: Assertion
+test_pragmaItemsHavePragmaSpan =
+  case parseDecl defaultConfig "instance C T where\n  {-# INLINE f #-}\n  f = x" of
+    ParseOk (DeclSourceSpan _ (DeclInstance inst)) ->
+      case instanceDeclItems inst of
+        [InstanceItemSourceSpan pragmaSpan (InstanceItemPragma _), _] ->
+          -- Before the fix, this span was the empty span at 2:3.
+          assertSourceSpan "<input>" 2 3 2 19 21 37 pragmaSpan
+        other -> assertFailure ("expected a pragma item and a value item, got: " <> show other)
+    ParseOk other -> assertFailure ("expected an instance declaration, got: " <> show other)
+    ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
 
 test_parsedBindersCarrySourceSpans :: Assertion
 test_parsedBindersCarrySourceSpans =

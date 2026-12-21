@@ -5,12 +5,12 @@ module Test.Properties.DeclRoundTrip
   )
 where
 
-import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parseDecl)
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Parens (addDeclParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
+import BothParsers (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parseDecl)
 import Data.Text qualified as T
 import ParserValidation (stripSourceSpans)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)

@@ -181,12 +181,12 @@ jobs:
 
       - name: Check the format of the Haskell files
         run: >-
-          find src test common app tooling -name '*.hs'
+          find src src-flat test common app tooling -name '*.hs'
           -not -path '*/Test/Fixtures/*' -print0
           | xargs -0 -r ormolu --mode check
 
       - name: Lint the Haskell files
         run: >-
-          find src test common app tooling -name '*.hs'
+          find src src-flat test common app tooling -name '*.hs'
           -not -path '*/Test/Fixtures/*' -print0
           | xargs -0 -r hlint

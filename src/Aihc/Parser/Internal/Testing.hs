@@ -6,6 +6,7 @@ module Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
     TokenOrigin (..),
+    checkPatternWith,
     lexModuleTokens,
     lexTokens,
     parseDeclFromTokens,
@@ -15,8 +16,40 @@ module Aihc.Parser.Internal.Testing
     parseModuleHeaderFromTokens,
     parsePatternFromTokens,
     parseTypeFromTokens,
+    readModuleHeaderExtensions,
+    scanRawTokens,
+
+    -- * Parts of the lexer for the flatparse lexer
+    LexerEnv (..),
+    LexerState (..),
+    mkLexerEnv,
+    scanOneToken,
+    isIdentStart,
+    isIdentTail,
+    isConIdStart,
+    isVarIdentifierStartChar,
+    isSymbolicOpChar,
+    keywordTokenKind,
+    reservedOpTokenKind,
+    arrowOpTokenKind,
+    unicodeOpTokenKind,
+    prevTokenAllowsTightPrefix,
+    prevTokenAllowsRecordDot,
+    tokenEndsWithHash,
   )
 where
 
+import Aihc.Parser.Internal.CheckPattern (checkPatternWith)
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
+import Aihc.Parser.Syntax (Extension)
+import Data.Text (Text)
+
+-- | The tokens of the lexer before the layout algorithm runs. The list has
+-- the comments and the pragmas, and it ends with 'TkEOF'. The source name
+-- goes into the spans of the tokens.
+scanRawTokens :: FilePath -> [Extension] -> Text -> [LexToken]
+scanRawTokens sourceName exts input =
+  scanAllTokens lexerEnv lexerState
+  where
+    (lexerEnv, lexerState) = mkInitialLexerState sourceName exts input
