@@ -24,22 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
   It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser supports the full grammar, except for a few rare forms.
-  The public parse functions do not use it.
-  The test suite runs it next to the current parser and makes sure that the two parsers agree.
-  The main library does not depend on `flatparse`.
-- Give the `flat` parser its own lexer, which reads the UTF-8 bytes of the input and writes the tokens into an array.
-  This lexer is approximately 2 times faster than the current lexer and allocates approximately 3 times less memory.
-  For rare forms, such as pragmas and hexadecimal numbers, it uses the current lexer for one token.
-  The test suite makes sure that the two lexers give the same tokens.
-- The `aihc-parser-bench` option `--lexer-only` now also measures the lexer of the `flat` parser.
-- Keep the tokens of the `flat` parser in compact arrays: the kinds, the spans, and an unboxed array with the positions and the flags of each token.
-  The parser makes no token record, and it makes the text of a token only when it needs it.
-  The token primitives of the `flat` parser also make no intermediate results.
-  On the Stackage benchmark, the `flat` parser now allocates approximately 30% less memory (56.3 GB, before 81.0 GB).
-- Make the layout checks of the `flat` parser cheaper. The lexer keeps a layout class for each token in the flags word, thus a layout check reads one word and does not examine the token kind.
-- Make the `flat` parser examine the next token fewer times. The expression, type, and pattern atom parsers give the token that they examined to the parser that consumes it.
-  On the Stackage benchmark, the `flat` parser is now approximately 7% faster.
+  This parser supports the full grammar, except for a few rare forms, such as a `;` token directly after a pragma.
+  It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
+  For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
+  The public parse functions do not use the new parser, and the main library does not depend on `flatparse`.
+  The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
+  On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
+- Add the `flat` parser to `aihc-parser-bench`: the option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
 
 ## [9.0.0.3] - 2026-12-20
 

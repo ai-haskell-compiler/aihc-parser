@@ -5,7 +5,6 @@ packages:
   tooling/aihc-parser-bench
   tooling/aihc-parser-bench-aihc
   tooling/aihc-parser-dev
-  tooling/aihc-parser-flatparse-layout
   tooling/aihc-parser-tooling-common
 
 -- A fixed index state gives the same build plan for each run, so the CI
