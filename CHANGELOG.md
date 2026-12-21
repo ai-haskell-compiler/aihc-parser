@@ -38,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The task `imports` measures how fast a parser parses the module header and the imports.
   The default task `module` parses all of the module, as before.
   The JSON and CSV output now have the task.
+- Add two functions to `Aihc.Parser.Internal.Flat`:
+  - `flatReadModuleHeaderExtensions` reads the LANGUAGE and OPTIONS pragmas at the top of a module. It reads the UTF-8 bytes and does not make tokens. It gives the same result as `readModuleHeaderExtensions`, also for text that is not valid Haskell. On the Stackage benchmark, it uses less than half the time of `readModuleHeaderExtensions`.
+  - `flatParseModuleImports` parses the module header and the imports. It stops before the declarations. This version still lexes all of the module.
+  The `bench` command of `aihc-parser-bench` measures the two functions with `--parser flat --task extensions` and `--parser flat --task imports`.
 
 ## [9.0.0.3] - 2026-12-20
 

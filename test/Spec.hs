@@ -7,7 +7,8 @@ module Main (main) where
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
-import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule)
+import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
+import Aihc.Parser.Internal.Testing (readModuleHeaderExtensions)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions)
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)
 import Aihc.Parser.Pretty ()
@@ -317,6 +318,8 @@ buildTests = do
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "the flatparse parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
+            QC.testProperty "the flatparse header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
+            testCase "the flatparse imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -764,6 +767,79 @@ test_flatSemicolonAfterPragma =
           assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
           assertEqual ("module of " <> show input) (snd expected) (snd flat)
           assertEqual ("errors of " <> show input) [] (fst flat)
+
+-- | The header scanner reads the raw source before CPP. It must give the
+-- same extension settings as the header reader for any text, also for text
+-- that is not valid Haskell.
+prop_flatHeaderExtensionsAgree :: Property
+prop_flatHeaderExtensionsAgree =
+  QC.forAll (T.concat <$> QC.resize 10 (QC.listOf (QC.elements headerPieces))) $ \input ->
+    counterexample (show input) $
+      flatReadModuleHeaderExtensions input QC.=== readModuleHeaderExtensions input
+  where
+    headerPieces :: [Text]
+    headerPieces =
+      [ " ",
+        "\n",
+        "\t",
+        "\xa0",
+        "-- comment\n",
+        "--| doc\n",
+        "---\n",
+        "--> x\n",
+        "--",
+        "--\x2192\n",
+        "{- comment -}",
+        "{- {- nested -} -}",
+        "{-}",
+        "{- open",
+        "{-# LANGUAGE CPP #-}",
+        "{-# language GADTs, NoImplicitPrelude #-}",
+        "{-#LANGUAGE Haskell2010#-}",
+        "{-# OPTIONS_GHC -XLambdaCase -Wall #-}",
+        "{-# OPTIONS -cpp #-}",
+        "{-# WARNING \"w\" #-}",
+        "{-# DEPRECATED \"d\" #-}",
+        "{-# unknown pragma #-}",
+        "{-# INLINE f #-}",
+        "{-# RULES \"r\" f = f #-}",
+        "{-# LINE 5 \"F.hs\" #-}",
+        "{-# COLUMN 3 #-}",
+        "{-# LINE x #-}",
+        "{-# LANGUAGE MagicHash",
+        "#!/usr/bin/env runghc\n",
+        "#if FOO\n",
+        "# 12 \"F.hs\"\n",
+        "#line 3\n",
+        "#endif\n",
+        "module M where\n",
+        "x = 1\n",
+        "\x3bb",
+        "\xfeff"
+      ]
+
+-- | The imports parser of the flatparse parser stops after the imports. An
+-- error in the declarations must not change the result.
+test_flatImportsSkipDeclarations :: Assertion
+test_flatImportsSkipDeclarations =
+  mapM_
+    check
+    [ ("module M (x) where\nimport A\nimport qualified B as C (d)\n", "x = = 1\n"),
+      ("module M\n( x\n) where\n\nimport A\n", "x = = 1\n"),
+      ("{-# LANGUAGE CPP #-}\nimport A\nimport {-# SOURCE #-} B\n", "x = = 1\n"),
+      ("module M where {\nimport A;\nimport B;\n", "x = = 1 }\n"),
+      ("module M where\n", "x = = 1\n")
+    ]
+  where
+    check (prefix, badDecls) = do
+      let valid = prefix <> "x = 1\n" <> if "{\n" `T.isInfixOf` prefix then "}\n" else ""
+          (errs, expected) = parseModule defaultConfig valid
+      assertEqual ("errors of " <> show valid) [] errs
+      case flatParseModuleImports defaultConfig (prefix <> badDecls) of
+        FlatUnsupported reason -> assertFailure ("unsupported: " <> show reason)
+        FlatParsed (ParseErr flatErrs) -> assertFailure ("expected a parse of " <> show prefix <> ", got: " <> show flatErrs)
+        FlatParsed (ParseOk actual) ->
+          assertEqual ("imports of " <> show prefix) (moduleHead expected, moduleImports expected) actual
 
 test_pragmaItemsHavePragmaSpan :: Assertion
 test_pragmaItemsHavePragmaSpan =

@@ -120,6 +120,7 @@ module Aihc.Parser.Internal.Flat.Monad
     askEnv,
     skipToIndex,
     moduleBlock,
+    moduleBlockStart,
     multiWayIfBlock,
     peekRawTokenKind,
   )
@@ -873,6 +874,22 @@ moduleBlock body = do
       out <- FP.local (pushCtx (CtxImplicit col True Nothing)) body
       eofTok
       pure (out, Nothing)
+
+-- | The start of the body of a module: 'moduleBlock' without the end of
+-- the block. The parser can stop before the end of the module.
+moduleBlockStart :: P a -> P a
+moduleBlockStart body = do
+  i <- tokIndex
+  env <- FP.ask
+  case kindAtIndex env i of
+    TkSpecialLBrace -> do
+      expectedTok TkSpecialLBrace
+      FP.local (pushCtx CtxOpaque) body
+    _ -> do
+      let col = colAtIndex env i
+      -- The first token of the block has no virtual @;@ before it.
+      FP.put i
+      FP.local (pushCtx (CtxImplicit col True Nothing)) body
 
 -- | The kind of the token at the next index. This does not step over a
 -- pragma token.

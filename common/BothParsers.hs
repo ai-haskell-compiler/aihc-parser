@@ -18,6 +18,14 @@
 -- Each parse function also compares the tokens of the flatparse lexer with
 -- the tokens of the old lexer, without the comments. The token lists must
 -- be equal.
+--
+-- Each module parse function also compares:
+--
+-- * the header extensions of the flatparse header scanner with the header
+--   extensions of the old reader, and
+-- * the module header and the imports of 'flatParseModuleImports' with the
+--   module header and the imports of the megaparsec parser, if the
+--   megaparsec parser gives no errors.
 module BothParsers
   ( module Aihc.Parser,
     parseExpr,
@@ -47,14 +55,16 @@ import Aihc.Parser.Internal.Flat
     flatParseDecl,
     flatParseExpr,
     flatParseModule,
+    flatParseModuleImports,
     flatParsePattern,
     flatParseSignatureType,
     flatParseType,
+    flatReadModuleHeaderExtensions,
     lexFlatTokens,
     tokensToList,
   )
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
-import Aihc.Parser.Syntax (Decl, Expr, Extension, Module, Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
+import Aihc.Parser.Syntax (Decl, Expr, Extension, Module (..), Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -116,17 +126,46 @@ showResult result =
 checkModule :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> ([(SourceSpan, Text)], Module)
 checkModule name cfg input expected@(errs, modu) =
   checkTokens name cfg moduleExts input $
-    case flatParseModule cfg input of
-      FlatUnsupported _ -> expected
-      FlatParsed actual@(flatErrs, flatModu)
-        | null errs && null flatErrs && modu == flatModu -> expected
-        | not (null errs) && not (null flatErrs) -> expected
-        | otherwise -> disagree name cfg input (show expected) (show actual)
+    checkHeaderExtensions name cfg input $
+      checkImports name cfg input expected $
+        case flatParseModule cfg input of
+          FlatUnsupported _ -> expected
+          FlatParsed actual@(flatErrs, flatModu)
+            | null errs && null flatErrs && modu == flatModu -> expected
+            | not (null errs) && not (null flatErrs) -> expected
+            | otherwise -> disagree name cfg input (show expected) (show actual)
   where
     moduleExts =
       applyExtensionSettings
         (applyImpliedExtensions (parserExtensions cfg))
         (readModuleHeaderExtensions input)
+
+-- | Compare the header extensions of the flatparse header scanner with the
+-- header extensions of the old reader, then give the value.
+checkHeaderExtensions :: String -> ParserConfig -> Text -> a -> a
+checkHeaderExtensions name cfg input value
+  | expected == actual = value
+  | otherwise = disagree (name <> " (header extensions)") cfg input (show expected) (show actual)
+  where
+    expected = readModuleHeaderExtensions input
+    actual = flatReadModuleHeaderExtensions input
+
+-- | Compare the module header and the imports of 'flatParseModuleImports'
+-- with the result of the megaparsec parser, then give the value. If the
+-- megaparsec parser gives errors, the result of 'flatParseModuleImports' is
+-- not examined: it does not parse the declarations, which can have the
+-- errors.
+checkImports :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> a -> a
+checkImports name cfg input (errs, modu) value
+  | not (null errs) = value
+  | otherwise =
+      case flatParseModuleImports cfg input of
+        FlatUnsupported _ -> value
+        FlatParsed (ParseOk actual)
+          | actual == expected -> value
+        FlatParsed actual -> disagree (name <> " (imports)") cfg input (show expected) (showResult actual)
+  where
+    expected = (moduleHead modu, moduleImports modu)
 
 -- | Compare the tokens of the flatparse lexer with the tokens of the old
 -- lexer, then give the value.

@@ -19,6 +19,10 @@ module Aihc.Parser.Internal.Testing
     readModuleHeaderExtensions,
     scanRawTokens,
 
+    -- * Parts of the header reader for the flatparse header scanner
+    parsePragmaType,
+    parseControlPragma,
+
     -- * Parts of the lexer for the flatparse lexer
     LexerEnv (..),
     LexerState (..),
@@ -42,6 +46,7 @@ where
 import Aihc.Parser.Internal.CheckPattern (checkPatternWith)
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
+import Aihc.Parser.Lex.Pragmas (parseControlPragma, parsePragmaType)
 import Aihc.Parser.Syntax (Extension)
 import Data.Text (Text)
 

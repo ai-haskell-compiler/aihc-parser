@@ -25,11 +25,13 @@ module Aihc.Parser.Bench.Parsers
 
     -- * Reading the extensions of the module header
     extensionsWithAihc,
+    extensionsWithFlat,
     extensionsWithHse,
     extensionsWithGhc,
 
     -- * Parsing the module header and the imports
     importsWithAihcExtsWithCpp,
+    importsWithFlatExtsWithCpp,
     importsWithHseExtsWithCpp,
     importsWithGhcExtsWithCpp,
     prepareSourceAndExtensionsWithCpp,
@@ -48,7 +50,7 @@ import Aihc.Parser.Bench.Prepare
     prepareSourceAndExtensions,
   )
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Internal.Flat (FlatResult (..), Tokens (..), flatModuleTokens, flatParseModule)
+import Aihc.Parser.Internal.Flat (FlatResult (..), Tokens (..), flatModuleTokens, flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -213,6 +215,12 @@ extensionsWithAihc :: FilePath -> Text -> ParseResult
 extensionsWithAihc filePath source =
   readModuleHeaderPragmas (normalizeSourceForParser filePath source) `deepseq` ParseSuccess
 
+-- | Read the header extensions with the header scanner of the flatparse
+-- parser.
+extensionsWithFlat :: FilePath -> Text -> ParseResult
+extensionsWithFlat filePath source =
+  flatReadModuleHeaderExtensions (normalizeSourceForParser filePath source) `deepseq` ParseSuccess
+
 -- | Read the header extensions with haskell-src-exts.
 extensionsWithHse :: FilePath -> Text -> ParseResult
 extensionsWithHse filePath source =
@@ -256,6 +264,17 @@ importsWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langNa
       config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
       (_, m) = Aihc.parseModule config preprocessedSource
    in AihcSyntax.moduleHead m `deepseq` AihcSyntax.moduleImports m `deepseq` ParseSuccess
+
+-- | Parse the module header and the imports with the flatparse parser. This
+-- version lexes all of the module.
+importsWithFlatExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+importsWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+      config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
+   in case flatParseModuleImports config preprocessedSource of
+        FlatUnsupported reason -> ParseFailure ("flatparse parser does not support: " ++ T.unpack reason)
+        FlatParsed (Aihc.ParseOk result) -> result `deepseq` ParseSuccess
+        FlatParsed (Aihc.ParseErr errs) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
 
 -- | Parse the module header and the imports with haskell-src-exts.
 importsWithHseExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
