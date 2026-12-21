@@ -67,6 +67,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Make the flat parser allocate less memory for string escapes and names.
   The lexer now writes the decoded form of a string literal directly into one array. The parser does not make a temporary value for each identifier.
   On the Stackage benchmark, the full flat parse allocates approximately 4% less memory, and the garbage collector copies approximately 26% less data.
+- Make the flat parser parse less input twice.
+  The parser now looks ahead for a token such as `=>`, `->` or `@` before it tries a context, a view pattern, an infix constructor or an as-pattern.
+  On the Stackage benchmark, the full flat parse allocates approximately 5% less memory.
 
 ## [9.0.0.3] - 2026-12-20
 
