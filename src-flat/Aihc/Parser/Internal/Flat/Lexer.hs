@@ -49,6 +49,7 @@ import Aihc.Parser.Internal.Testing
     isVarIdentifierStartChar,
     keywordTokenKind,
     mkLexerEnv,
+    parsePragmaType,
     prevTokenAllowsRecordDot,
     prevTokenAllowsTightPrefix,
     reservedOpTokenKind,
@@ -58,7 +59,9 @@ import Aihc.Parser.Internal.Testing
   )
 import Aihc.Parser.Syntax
   ( Extension (..),
+    FloatType (TFractional),
     NumericType (TInteger),
+    Pragma (..),
     memberExtension,
     sourceSpanEndCol,
     sourceSpanEndLine,
@@ -74,6 +77,7 @@ import Data.Array.Base (STUArray, newArray, unsafeNewArray_, unsafeRead, unsafeW
 import Data.Array.Unsafe (unsafeFreeze)
 import Data.Char (chr, isDigit, isSpace)
 import Data.Maybe (fromMaybe)
+import Data.Ratio ((%))
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -136,6 +140,8 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
     extSet = lexerExtensions lenv
     has ext = memberExtension ext extSet
     hasMagicHash = has MagicHash
+    -- A @#@ after a number is a suffix with these extensions.
+    hasNumberHash = hasMagicHash || has ExtendedLiterals
     hasArrows = has Arrows
     hasUnicode = has UnicodeSyntax
     hasRecordDot = has OverloadedRecordDot
@@ -390,7 +396,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
         123
           | byteAt (p + 1) == 45 ->
               if byteAt (p + 2) == 35
-                then needOldLexer p
+                then pragmaAt p
                 else case blockCommentEnd (p + 2) 1 of
                   -1 -> needOldLexer p
                   e -> trivia e
@@ -412,7 +418,11 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
           | isAsciiIdentStart b -> identifierAt p (chr (fromIntegral b)) 1
           | isAsciiDigit b -> numberAt p
         45
-          | minusNeedsOldLexer -> needOldLexer p
+          -- With these extensions, the old lexer can make a negative
+          -- literal or a prefix minus from a @-@ that is not the start of
+          -- a longer operator. A longer operator, such as @->@, is an
+          -- ordinary operator.
+          | minusNeedsOldLexer && not (isSymbolicAt (p + 1) && byteAt (p + 1) /= 45) -> needOldLexer p
           | otherwise -> operatorAt p '-' prev hadTriv
         123 -> simple p 1 TkSpecialLBrace
         40
@@ -576,17 +586,120 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       | isIdentStart (charAt (p + 1)) && byteAt (quoterEnd (p + 1)) == 124 = needOldLexer p
       | otherwise = simple p 1 TkSpecialLBracket
 
+    -- A number. The forms with an underscore or a MagicHash suffix, and
+    -- the hexadecimal floats, go to the old lexer.
     numberAt :: Int -> Step
     numberAt p
-      | A.unsafeIndex arr p == 48 && isBaseMarker (byteAt (p + 1)) = needOldLexer p
-      | b1 == 46 && isAsciiDigit (byteAt (e + 1)) = needOldLexer p
-      | b1 == 101 || b1 == 69 || b1 == 95 = needOldLexer p
-      | b1 == 35 && hasMagicHash = needOldLexer p
-      | e - p > 18 = needOldLexer p
-      | otherwise = step e (TkInteger (toInteger (digitsValue p e 0)) TInteger)
+      | A.unsafeIndex arr p == 48 && isBaseMarker (byteAt (p + 1)) = baseNumberAt p
+      | b1 == 46 && isAsciiDigit (byteAt (e + 1)) =
+          let f = digitsEnd (e + 1)
+           in if byteAt f == 101 || byteAt f == 69
+                then case exponentEnd f of
+                  -1 -> floatAt p e f f f
+                  x -> floatAt p e f f x
+                else floatAt p e f f f
+      | b1 == 101 || b1 == 69 =
+          case exponentEnd e of
+            -1 -> intToken
+            x -> floatAt p e e e x
+      | b1 == 95 = needOldLexer p
+      | b1 == 35 && hasNumberHash = needOldLexer p
+      | otherwise = intToken
       where
         e = digitsEnd p
         b1 = byteAt e
+        intToken
+          | e - p > 18 = step e (TkInteger (integerValue 10 p e) TInteger)
+          | otherwise = step e (TkInteger (toInteger (digitsValue p e 0)) TInteger)
+
+    -- A decimal float. The arguments are the start, the end of the whole
+    -- part, the start and the end of the fraction digits after the @.@
+    -- (the same index if there is no fraction), and the end of the float.
+    -- An exponent, if there is one, comes from the end of the fraction to
+    -- the end of the float.
+    floatAt :: Int -> Int -> Int -> Int -> Int -> Step
+    floatAt !p !wholeEnd !fracEnd0 !fracEnd !x
+      | byteAt x == 95 = needOldLexer p
+      | byteAt x == 35 && hasNumberHash = needOldLexer p
+      | otherwise =
+          let fracStart = if fracEnd0 > wholeEnd then wholeEnd + 1 else wholeEnd
+              fracLen = fracEnd - fracStart
+              mantissa = integerValue 10 p wholeEnd * 10 ^ fracLen + integerValue 10 fracStart fracEnd
+              expo
+                | x == fracEnd = 0
+                | byteAt (fracEnd + 1) == 45 = negate (integerValue 10 (fracEnd + 2) x)
+                | byteAt (fracEnd + 1) == 43 = integerValue 10 (fracEnd + 2) x
+                | otherwise = integerValue 10 (fracEnd + 1) x
+              k = expo - toInteger fracLen
+              !value
+                | k >= 0 = fromInteger (mantissa * 10 ^ k)
+                | otherwise = mantissa % (10 ^ negate k)
+           in step x (TkFloat value TFractional)
+
+    -- The end of the exponent at an @e@ or an @E@, or -1 if no valid
+    -- exponent comes there.
+    exponentEnd :: Int -> Int
+    exponentEnd !i =
+      let j = if byteAt (i + 1) == 43 || byteAt (i + 1) == 45 then i + 2 else i + 1
+          k = digitsEnd j
+       in if k == j then -1 else k
+
+    -- A hexadecimal, octal or binary integer.
+    baseNumberAt :: Int -> Step
+    baseNumberAt p
+      | d == s = needOldLexer p
+      | base == 16 && (b == 46 || b == 112 || b == 80) = needOldLexer p
+      | b == 95 = needOldLexer p
+      | b == 35 && hasNumberHash = needOldLexer p
+      | otherwise = step d (TkInteger (integerValue base s d) TInteger)
+      where
+        marker = byteAt (p + 1)
+        base
+          | marker == 120 || marker == 88 = 16
+          | marker == 111 || marker == 79 = 8
+          | otherwise = 2
+        s = p + 2
+        d = baseDigitsEnd base s
+        b = byteAt d
+
+    baseDigitsEnd :: Int -> Int -> Int
+    baseDigitsEnd !base !i
+      | Just _ <- digitValue base (byteAt i) = baseDigitsEnd base (i + 1)
+      | otherwise = i
+
+    -- The value of the digits from the start to the end, in a base.
+    integerValue :: Int -> Int -> Int -> Integer
+    integerValue !base !i0 !e0 = loop i0 0
+      where
+        loop !i !acc
+          | i >= e0 = acc
+          | otherwise =
+              case digitValue base (A.unsafeIndex arr i) of
+                Just v -> loop (i + 1) (acc * toInteger base + toInteger v)
+                Nothing -> acc
+
+    -- A pragma. The pragmas that change the position (@LINE@ and
+    -- @COLUMN@), the pragmas that have Haskell code in the body (@RULES@)
+    -- and a pragma without its @#-}@ go to the old lexer.
+    pragmaAt :: Int -> Step
+    pragmaAt p =
+      case pragmaCloseAt (p + 3) of
+        -1 -> needOldLexer p
+        c ->
+          let body = slice (p + 3) c
+              keyword = T.toUpper (T.takeWhile (not . isSpace) (T.dropWhile isSpace body))
+           in if keyword == "LINE" || keyword == "COLUMN" || keyword == "RULES"
+                then needOldLexer p
+                else
+                  let !pragma = Pragma {pragmaType = parsePragmaType body, pragmaRawText = slice p (c + 3)}
+                   in step (c + 3) (TkPragma pragma)
+
+    -- The index of the first @#-}@ from an index, or -1.
+    pragmaCloseAt :: Int -> Int
+    pragmaCloseAt !i
+      | i + 2 >= end = -1
+      | A.unsafeIndex arr i == 35 && A.unsafeIndex arr (i + 1) == 45 && A.unsafeIndex arr (i + 2) == 125 = i
+      | otherwise = pragmaCloseAt (i + 1)
 
     -- A character literal, a Template Haskell name quote or a promotion
     -- tick. The forms that this function does not know go to the old
@@ -622,7 +735,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
         w1 = charWidth b1
         c2 = charAt (p + 2)
         charToken e c
-          | hasMagicHash && byteAt e == 35 = needOldLexer p
+          | hasMagicHash && byteAt e == 35 = step (e + 1) (TkCharHash c (slice p (e + 1)))
           | otherwise = step e (TkChar c)
 
     horizontalSpaceEnd !i
@@ -642,14 +755,19 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       | i >= end = needOldLexer p
       | otherwise =
           case A.unsafeIndex arr i of
-            34
-              | hasMagicHash && byteAt (i + 1) == 35 -> needOldLexer p
-              | otherwise ->
-                  let !body =
-                        case pieces of
-                          [] -> slice (p + 1) i
-                          _ -> T.concat (reverse (slice segStart i : pieces))
-                   in step (i + 1) (TkString body)
+            34 ->
+              let !body =
+                    case pieces of
+                      [] -> slice (p + 1) i
+                      _ -> T.concat (reverse (slice segStart i : pieces))
+               in if hasMagicHash && byteAt (i + 1) == 35
+                    then
+                      -- A primitive string has only Latin-1 characters. The
+                      -- old lexer gives the error for other characters.
+                      if T.any (>= '\256') body
+                        then needOldLexer p
+                        else step (i + 2) (TkStringHash body (slice p (i + 2)))
+                    else step (i + 1) (TkString body)
             92 ->
               case escapeAt (i + 1) of
                 (# q, code #)
