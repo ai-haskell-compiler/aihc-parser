@@ -287,7 +287,7 @@ varOrConPatternWithToken tok = do
   name <- maybe failHere pure (identifierName tok)
   takePeeked tok
   next <- peekTokenKind
-  let ann = lexTokenSpan tok
+  let ann = nameSourceSpan name
   case next of
     Just TkSpecialLBrace
       | isConLikeName name -> do

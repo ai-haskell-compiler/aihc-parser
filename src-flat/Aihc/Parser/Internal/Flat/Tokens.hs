@@ -76,8 +76,6 @@ data Tokens = Tokens
     tokensCount :: !Int,
     -- | The kind of each token.
     tokensKinds :: !(Array Int LexTokenKind),
-    -- | The span of each token.
-    tokensSpans :: !(Array Int SourceSpan),
     -- | 'wordsPerToken' words for each token.
     tokensWords :: !(UArray Int Word64),
     -- | The source names. The flags word of a token holds an index into
@@ -112,8 +110,10 @@ kindAt :: Tokens -> Int -> LexTokenKind
 kindAt toks = Arr.unsafeAt (tokensKinds toks)
 {-# INLINE kindAt #-}
 
+-- | The span of the token at an index. The function makes the span from
+-- the words of the token, thus each call allocates a new span.
 spanAt :: Tokens -> Int -> SourceSpan
-spanAt toks = Arr.unsafeAt (tokensSpans toks)
+spanAt toks i = spanBetween toks i i
 {-# INLINE spanAt #-}
 
 nameAt :: Tokens -> Int -> Text

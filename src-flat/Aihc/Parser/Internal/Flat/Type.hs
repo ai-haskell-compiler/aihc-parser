@@ -309,7 +309,7 @@ thSpliceTypeParser = withSpanAnn TSourceSpan $ do
     bareSpliceBody =
       tokenSatisfy $ \tok ->
         case identifierName tok of
-          Just name -> Just (ESourceSpan (lexTokenSpan tok) (EVar name))
+          Just name -> Just (ESourceSpan (nameSourceSpan name) (EVar name))
           Nothing -> Nothing
 
 -- | 'Aihc.Parser.Internal.Type.typeImplicitParamParser'.
@@ -361,7 +361,7 @@ typeIdentifierWithToken :: Token -> P Type
 typeIdentifierWithToken tok =
   case identifierName tok of
     Nothing -> failHere
-    Just name -> TSourceSpan (lexTokenSpan tok) (identifierType name) <$ takePeeked tok
+    Just name -> TSourceSpan (nameSourceSpan name) (identifierType name) <$ takePeeked tok
   where
     identifierType name =
       case (nameQualifier name, nameType name, T.uncons (nameText name)) of

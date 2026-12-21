@@ -43,6 +43,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `flatParseModuleImports` parses the module header and the imports. It stops before the declarations. Its lexer also stops after the imports, thus it does not lex the declarations. On the Stackage benchmark, it uses approximately 70% of the time of the lazy `parseModule` for the same task.
   The `bench` command of `aihc-parser-bench` measures the two functions with `--parser flat --task extensions` and `--parser flat --task imports`.
 - Make the flat parser faster. The lookahead scans of the type parser now read the token arrays directly and make no list of tokens. A check for a pending pragma now allocates no memory if no pragma comes next. On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 5% less time.
+- Make the lexer of the flat parser allocate less memory.
+  The lexer does not keep a boxed span for each token now. `spanAt` makes the span from the words of the token.
+  Thus the `Tokens` type of `Aihc.Parser.Internal.Flat` has no `tokensSpans` field now.
+  The token arrays now start with space for one token for each 6 bytes of input, not for each 3 bytes. The average is approximately one token for each 10 bytes.
+  The lexer also makes the kind of a token and the text of a string literal strictly, thus it makes no thunk for them.
+  On the Stackage benchmark, the lexer allocates approximately 30% less memory and uses approximately 20% less time. The full flat parse allocates approximately 13% less memory and uses approximately 8% less time.
 
 ## [9.0.0.3] - 2026-12-20
 

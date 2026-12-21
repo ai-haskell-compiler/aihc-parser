@@ -1236,7 +1236,7 @@ isTHTypeNameQuoteBody ty =
 varExprParserWithToken :: Token -> P Expr
 varExprParserWithToken tok =
   case identifierName tok of
-    Just name -> ESourceSpan (lexTokenSpan tok) (EVar name) <$ takePeeked tok
+    Just name -> ESourceSpan (nameSourceSpan name) (EVar name) <$ takePeeked tok
     Nothing -> failHere
 
 startsParenOperator :: LexTokenKind -> Bool
