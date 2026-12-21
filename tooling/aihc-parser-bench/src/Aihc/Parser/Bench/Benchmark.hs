@@ -11,9 +11,15 @@ module Aihc.Parser.Bench.Benchmark
   )
 where
 
-import Aihc.Parser.Bench.CLI (BenchOptions (..), ParserChoice (..))
+import Aihc.Parser.Bench.CLI (BenchOptions (..), BenchTask (..), ParserChoice (..), benchTaskName)
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
+    extensionsWithAihc,
+    extensionsWithGhc,
+    extensionsWithHse,
+    importsWithAihcExtsWithCpp,
+    importsWithGhcExtsWithCpp,
+    importsWithHseExtsWithCpp,
     lexWithAihcExtsWithCpp,
     lexWithFlatExtsWithCpp,
     parseWithAihcExtsWithCpp,
@@ -34,6 +40,7 @@ import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats qualified as Stats
+import System.Exit (exitFailure)
 import System.IO (hFlush, hPutStr, hPutStrLn, stderr)
 
 -- | Result of a single benchmark iteration.
@@ -69,6 +76,7 @@ data BenchmarkResult = BenchmarkResult
 -- | Run the full benchmark.
 runBenchmark :: BenchOptions -> IO BenchmarkResult
 runBenchmark opts = do
+  checkTaskSupported opts
   hPutStrLn stderr $ "Loading tarball: " ++ benchTarball opts
   (rawEntries, packageInfos) <- streamTarball (benchTarball opts)
 
@@ -88,8 +96,11 @@ runBenchmark opts = do
   let !forcedEntries = forceEntries enrichedEntries
   hPutStrLn stderr " done"
 
+  -- The extensions task reads the source before CPP, thus it does not use
+  -- the preprocessed source.
+  let preprocessOnce = benchPreprocessOnce opts && benchTask opts /= TaskExtensions
   benchmarkEntries <-
-    if benchPreprocessOnce opts
+    if preprocessOnce
       then do
         hPutStr stderr "Preprocessing files once..."
         hFlush stderr
@@ -103,7 +114,7 @@ runBenchmark opts = do
         selectParser
           includeMap
           opts
-            { benchNoCpp = benchNoCpp opts || benchPreprocessOnce opts
+            { benchNoCpp = benchNoCpp opts || preprocessOnce
             }
       numWarmup = benchWarmup opts
       numMain = benchIterations opts
@@ -203,18 +214,38 @@ enrichEntry packageInfos entry =
 
     firstJust = listToMaybe . catMaybes
 
+-- | Stop with an error if the parser cannot do the task of the options.
+checkTaskSupported :: BenchOptions -> IO ()
+checkTaskSupported opts =
+  case (benchTask opts, benchParser opts, benchLexerOnly opts) of
+    (TaskModule, _, _) -> pure ()
+    (task, _, True) -> unsupported ("--lexer-only cannot be used with --task " ++ benchTaskName task)
+    (task, ParserFlat, _) ->
+      unsupported ("the flat parser has no special code for --task " ++ benchTaskName task ++ "; use --parser aihc")
+    _ -> pure ()
+  where
+    unsupported msg = do
+      hPutStrLn stderr ("Error: " ++ msg)
+      exitFailure
+
 -- | Select the parser function based on options.
 -- Now uses the entry's extensions, language, and include map for CPP resolution.
 selectParser :: Map.Map FilePath Text -> BenchOptions -> (TarballEntry -> ParseResult)
 selectParser includeMap opts =
   let noCpp = benchNoCpp opts
-   in case (benchParser opts, benchLexerOnly opts) of
-        (ParserAihc, True) -> \e -> lexWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserAihc, False) -> \e -> parseWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserFlat, True) -> \e -> lexWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserFlat, False) -> \e -> parseWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserHse, _) -> \e -> parseWithHseExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
-        (ParserGhc, _) -> \e -> parseWithGhcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+   in case (benchTask opts, benchParser opts, benchLexerOnly opts) of
+        (TaskExtensions, ParserHse, _) -> \e -> extensionsWithHse (entryFilePath e) (entryContents e)
+        (TaskExtensions, ParserGhc, _) -> \e -> extensionsWithGhc (entryFilePath e) (entryLanguage e) (entryContents e)
+        (TaskExtensions, _, _) -> \e -> extensionsWithAihc (entryFilePath e) (entryContents e)
+        (TaskImports, ParserHse, _) -> \e -> importsWithHseExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskImports, ParserGhc, _) -> \e -> importsWithGhcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskImports, _, _) -> \e -> importsWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserAihc, True) -> \e -> lexWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserAihc, False) -> \e -> parseWithAihcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserFlat, True) -> \e -> lexWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserFlat, False) -> \e -> parseWithFlatExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserHse, _) -> \e -> parseWithHseExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
+        (TaskModule, ParserGhc, _) -> \e -> parseWithGhcExtsWithCpp noCpp includeMap (entryFilePath e) (entryExtensions e) (entryCppOptions e) (entryLanguage e) (entryDependencies e) (entryContents e)
 
 -- | Run a single benchmark iteration.
 runSingleIteration :: (TarballEntry -> ParseResult) -> [TarballEntry] -> IO IterationResult

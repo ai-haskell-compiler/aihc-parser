@@ -33,6 +33,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
   The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
+- Add the option `--task` to the `bench` command of `aihc-parser-bench`.
+  The task `extensions` measures how fast a parser reads the LANGUAGE pragmas from the source before CPP.
+  The task `imports` measures how fast a parser parses the module header and the imports.
+  The default task `module` parses all of the module, as before.
+  The JSON and CSV output now have the task.
 
 ## [9.0.0.3] - 2026-12-20
 

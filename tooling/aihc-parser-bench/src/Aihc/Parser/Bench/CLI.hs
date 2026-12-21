@@ -12,6 +12,8 @@ module Aihc.Parser.Bench.CLI
     CoverageOptions (..),
     AihcBaseOptions (..),
     ParserChoice (..),
+    BenchTask (..),
+    benchTaskName,
     OutputFormat (..),
     FilterOptions (..),
     optionsParser,
@@ -30,6 +32,24 @@ data ParserChoice
   | ParserHse
   | ParserGhc
   deriving (Eq, Show)
+
+-- | The work that the bench command measures for each file.
+data BenchTask
+  = -- | Parse the full module.
+    TaskModule
+  | -- | Read the LANGUAGE pragmas at the top of the module. This step reads
+    -- the raw source, before CPP, thus it must not fail on bad input.
+    TaskExtensions
+  | -- | Parse the module header and the imports. This step must not parse
+    -- or lex all of the module.
+    TaskImports
+  deriving (Eq, Show)
+
+-- | The name of a task on the command line and in the output.
+benchTaskName :: BenchTask -> String
+benchTaskName TaskModule = "module"
+benchTaskName TaskExtensions = "extensions"
+benchTaskName TaskImports = "imports"
 
 -- | Output format for benchmark results.
 data OutputFormat
@@ -64,6 +84,7 @@ data BenchOptions = BenchOptions
   { benchTarball :: !FilePath,
     benchParser :: !ParserChoice,
     benchLexerOnly :: !Bool,
+    benchTask :: !BenchTask,
     benchWarmup :: !Int,
     benchIterations :: !Int,
     benchOutput :: !OutputFormat,
@@ -285,6 +306,18 @@ benchOptionsParser =
           <> help "Lex but don't parse (aihc and flat only)"
       )
     <*> option
+      parseBenchTask
+      ( long "task"
+          <> metavar "TASK"
+          <> value TaskModule
+          <> showDefaultWith benchTaskName
+          <> help
+            ( "Work to measure: module (parse all of the module), "
+                ++ "extensions (read the LANGUAGE pragmas from the source before CPP), "
+                ++ "imports (parse the module header and the imports only)"
+            )
+      )
+    <*> option
       auto
       ( long "warmup"
           <> metavar "N"
@@ -329,6 +362,14 @@ parseParserChoice = eitherReader $ \s ->
     "hse" -> Right ParserHse
     "ghc" -> Right ParserGhc
     _ -> Left $ "Unknown parser: " ++ s ++ ". Expected: aihc, flat, hse, or ghc"
+
+parseBenchTask :: ReadM BenchTask
+parseBenchTask = eitherReader $ \s ->
+  case s of
+    "module" -> Right TaskModule
+    "extensions" -> Right TaskExtensions
+    "imports" -> Right TaskImports
+    _ -> Left $ "Unknown task: " ++ s ++ ". Expected: module, extensions, or imports"
 
 parseOutputFormat :: ReadM OutputFormat
 parseOutputFormat = eitherReader $ \s ->

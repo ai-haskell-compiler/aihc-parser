@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | End-to-end checks for the file-level pipeline the coverage command runs:
 -- collect a file's CPP includes, then parse it with the extensions its
 -- @.cabal@ file declares.
@@ -8,7 +10,17 @@ where
 
 import Aihc.Hackage.Cabal qualified as HC
 import Aihc.Hackage.Util qualified as HU
-import Aihc.Parser.Bench.Parsers (ParseResult (..), collectCppIncludes, parseWithAihcExts)
+import Aihc.Parser.Bench.Parsers
+  ( ParseResult (..),
+    collectCppIncludes,
+    extensionsWithAihc,
+    extensionsWithGhc,
+    extensionsWithHse,
+    importsWithAihcExtsWithCpp,
+    importsWithGhcExtsWithCpp,
+    importsWithHseExtsWithCpp,
+    parseWithAihcExts,
+  )
 import Control.Exception (bracket)
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
@@ -24,15 +36,46 @@ import System.Directory
 import System.FilePath (makeRelative, (</>))
 import System.IO (hClose, openTempFile)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 
 parserBenchPipelineTests :: TestTree
 parserBenchPipelineTests =
   testGroup
     "parser coverage pipeline"
     [ testCase "parses a literate Haskell module" test_parsesLiterateModule,
-      testCase "expands macros from a header behind include-dirs" test_expandsMacrosFromIncludeDirs
+      testCase "expands macros from a header behind include-dirs" test_expandsMacrosFromIncludeDirs,
+      testCase "the extensions task reads a header before CPP" test_extensionsTaskBeforeCpp,
+      testCase "the imports task does not parse the declarations" test_importsTaskSkipsDeclarations
     ]
+
+-- | The extensions task reads the raw source. The CPP lines and the bad
+-- declaration after the header must not cause a failure.
+test_extensionsTaskBeforeCpp :: Assertion
+test_extensionsTaskBeforeCpp = do
+  let source =
+        "{-# LANGUAGE CPP #-}\n\
+        \{-# LANGUAGE LambdaCase #-}\n\
+        \module M where\n\
+        \#if MIN_VERSION_base(4,0,0)\n\
+        \x = = 1\n\
+        \#endif\n"
+  extensionsWithAihc "M.hs" source @?= ParseSuccess
+  extensionsWithHse "M.hs" source @?= ParseSuccess
+  extensionsWithGhc "M.hs" (Just "Haskell2010") source @?= ParseSuccess
+
+-- | The imports task parses the module header and the imports. A parse
+-- error in the declarations must not cause a failure.
+test_importsTaskSkipsDeclarations :: Assertion
+test_importsTaskSkipsDeclarations = do
+  let source =
+        "module M (x) where\n\
+        \import Data.List (sort)\n\
+        \import qualified Data.Map as Map\n\
+        \x = = 1\n"
+      run f = f False Map.empty "M.hs" [] [] (Just "Haskell2010") [] source
+  run importsWithAihcExtsWithCpp @?= ParseSuccess
+  run importsWithHseExtsWithCpp @?= ParseSuccess
+  run importsWithGhcExtsWithCpp @?= ParseSuccess
 
 -- | Regression: 22 snapshot packages ship @.lhs@ sources. Handing the
 -- literate text to the parser unchanged rejected every one of them.
