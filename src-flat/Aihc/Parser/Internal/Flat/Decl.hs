@@ -20,7 +20,7 @@ import Aihc.Parser.Internal.Flat.Expr (equationRhsParser, exprParser, functionBi
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, lpatParser, operatorUnqualifiedNameParser, patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind)
-import Aihc.Parser.Internal.Flat.Type (arrowKindParser, contextItemsParserWith, forallTelescopeParser, typeAppParser, typeAtomParser, typeInfixOperatorParser, typeInfixParser, typeParser, typeSignatureParser)
+import Aihc.Parser.Internal.Flat.Type (ContextMode (..), arrowKindParser, contextItemsParserWith, forallTelescopeParser, typeAppParser, typeAtomParser, typeInfixOperatorParser, typeInfixParser, typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Control.Applicative qualified as A
@@ -223,6 +223,7 @@ newtypeDeclParser = withSpanAnn DeclSourceSpan $ do
         _ -> failHere
 
 -- | 'Aihc.Parser.Internal.Decl.declHeadPreferringInlineKind'.
+{-# INLINE declHeadPreferringInlineKind #-}
 declHeadPreferringInlineKind :: P head -> P (Maybe [Type], head, Maybe Type)
 declHeadPreferringInlineKind headParser =
   try
@@ -237,6 +238,7 @@ declHeadPreferringInlineKind headParser =
       pure (context, head', inlineKind)
 
 -- | 'Aihc.Parser.Internal.Decl.declHeadWithOptionalContext'.
+{-# INLINE declHeadWithOptionalContext #-}
 declHeadWithOptionalContext :: P head -> P (Maybe [Type], head)
 declHeadWithOptionalContext headParser =
   try ((,) . Just <$> (declContextParser <* expectedTok TkReservedDoubleArrow) <*> headParser)
@@ -244,7 +246,7 @@ declHeadWithOptionalContext headParser =
 
 -- | 'Aihc.Parser.Internal.Decl.declContextParser'.
 declContextParser :: P [Type]
-declContextParser = contextItemsParserWith typeParser typeAtomParser
+declContextParser = contextItemsParserWith ContextPlain
 
 -- | 'Aihc.Parser.Internal.Decl.contextPrefixDispatchList'.
 contextPrefixDispatchList :: P [Type]
@@ -406,6 +408,7 @@ notDeriving = do
   guardP (next /= Just TkKeywordDeriving)
 
 -- | 'Aihc.Parser.Internal.Decl.bangTypeParserWith'.
+{-# INLINE bangTypeParserWith #-}
 bangTypeParserWith :: P Type -> P BangType
 bangTypeParserWith typeP = withSpan $ do
   pragmas <- maybe [] pure <$> takePragma unpackPragma
@@ -693,6 +696,7 @@ lowerIdentifierParser =
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Decl.whereClauseItemsParser'.
+{-# INLINE whereClauseItemsParser #-}
 whereClauseItemsParser :: P a -> P [a]
 whereClauseItemsParser itemParser = do
   expectedTok TkKeywordWhere

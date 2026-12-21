@@ -767,6 +767,11 @@ skipSemicolons = do
 
 -- | 'Aihc.Parser.Internal.Common.layoutSemiSep': items with semicolons
 -- between them. An item can be empty.
+--
+-- The combinators that take an item parser are INLINE, thus the call of
+-- the item parser is a known call. An unknown call of a parser goes
+-- through the generic apply code of the runtime, and this code makes
+-- partial applications for the arguments of the parser.
 semiSep :: P a -> P [a]
 semiSep item = do
   first <- optional item
@@ -779,11 +784,36 @@ semiSep item = do
           next <- optional item
           go (maybe acc (: acc) next)
         else pure (reverse acc)
+{-# INLINE semiSep #-}
+
+-- | How a block starts: see 'openBlock'.
+data BlockStart
+  = -- | The parser took a @{@.
+    BlockBraces
+  | -- | The block is empty.
+    BlockEmpty
+  | -- | An implicit layout block: the indentation, the count of open
+    -- classic @if@ expressions, and whether the block is the block of a
+    -- declaration quote.
+    BlockImplicit !Int !(Maybe Int) !Bool
 
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep' after a block keyword:
 -- a block in explicit braces or an implicit layout block.
 bracedSemiSep :: BlockKind -> P a -> P [a]
 bracedSemiSep kind item = do
+  start <- openBlock kind
+  case start of
+    BlockBraces -> FP.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
+    BlockEmpty -> pure []
+    BlockImplicit col depth quoteBlock ->
+      let enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
+       in FP.local enter (semiSep item)
+{-# INLINE bracedSemiSep #-}
+
+-- | The start of a block for 'bracedSemiSep'. This part does not use the
+-- item parser, thus it is not INLINE.
+openBlock :: BlockKind -> P BlockStart
+openBlock kind = do
   i <- tokIndex
   env <- FP.ask
   guardP (i < envCount env)
@@ -791,11 +821,11 @@ bracedSemiSep kind item = do
     TkSpecialLBrace -> do
       -- The layout algorithm can put a virtual token before the brace.
       expectedTok TkSpecialLBrace
-      FP.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
+      pure BlockBraces
     tkKind
-      | flushesPendingLayout tkKind -> pure []
+      | flushesPendingLayout tkKind -> pure BlockEmpty
     TkEOF -> case kind of
-      BlockCaseAlts -> pure []
+      BlockCaseAlts -> pure BlockEmpty
       _ -> failHere
     _ -> do
       nondecreasing <- isExtensionEnabled NondecreasingIndentation
@@ -815,7 +845,7 @@ bracedSemiSep kind item = do
               BlockThenElseDo -> Just 0
               _ -> Nothing
       if opensEmpty
-        then pure []
+        then pure BlockEmpty
         else do
           -- The first token of the block has no virtual @;@ before it.
           FP.put i
@@ -823,8 +853,7 @@ bracedSemiSep kind item = do
                 case kind of
                   BlockDeclQuote -> True
                   _ -> False
-              enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
-          FP.local enter (semiSep item)
+          pure (BlockImplicit col depth quoteBlock)
 
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep1'.
 bracedSemiSep1 :: BlockKind -> P a -> P [a]
@@ -833,6 +862,7 @@ bracedSemiSep1 kind item = do
   case items of
     [] -> failHere
     _ -> pure items
+{-# INLINE bracedSemiSep1 #-}
 
 -- | 'Aihc.Parser.Internal.Common.plainSemiSep1': items with semicolons
 -- between them, without a block.
@@ -841,6 +871,7 @@ plainSemiSep1 item = do
   items <- semiSep item
   guardP (not (null items))
   pure items
+{-# INLINE plainSemiSep1 #-}
 
 -- | Tokens before which a pending layout block is empty.
 flushesPendingLayout :: LexTokenKind -> Bool

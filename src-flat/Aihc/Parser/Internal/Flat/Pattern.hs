@@ -333,6 +333,7 @@ listPatternParser = withSpanAnn PSourceSpan $ do
 
 sepBy :: P a -> P sep -> P [a]
 sepBy p sep = ((:) <$> p <*> many (sep *> p)) <|> pure []
+{-# INLINE sepBy #-}
 
 -- | 'Aihc.Parser.Internal.Pattern.subpatternWithBareViewParser'.
 subpatternWithBareViewParser :: P Pattern
