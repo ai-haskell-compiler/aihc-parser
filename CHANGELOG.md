@@ -49,6 +49,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The token arrays now start with space for one token for each 6 bytes of input, not for each 3 bytes. The average is approximately one token for each 10 bytes.
   The lexer also makes the kind of a token and the text of a string literal strictly, thus it makes no thunk for them.
   On the Stackage benchmark, the lexer allocates approximately 30% less memory and uses approximately 20% less time. The full flat parse allocates approximately 13% less memory and uses approximately 8% less time.
+- Make the flat parser make fewer partial applications.
+  A call of a parser that GHC does not know is a generic apply. For the arguments of a flatparse parser, this apply makes partial applications.
+  The combinators that take a parser argument, such as `sepBy1`, `sepEndBy`, `semiSep` and `bracedSemiSep`, are now INLINE. Thus their calls of the parser argument are known calls.
+  The context parsers now take a mode, not parser arguments.
+  On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 4% less time.
 
 ## [9.0.0.3] - 2026-12-20
 

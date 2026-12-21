@@ -65,19 +65,23 @@ foldInfixR build lhs ((op, rhs) : rest) =
 -- virtual token in the parentheses.
 parens :: P a -> P a
 parens parser = expectedTok TkSpecialLParen *> delimited (parser <* expectedTok TkSpecialRParen)
+{-# INLINE parens #-}
 
 -- | 'Text.Megaparsec.sepBy1'.
 sepBy1 :: P a -> P sep -> P [a]
 sepBy1 p sep = (:) <$> p <*> many (sep *> p)
+{-# INLINE sepBy1 #-}
 
 -- | 'Aihc.Parser.Internal.Common.sepEndByDiscard'.
 sepEndBy :: P a -> P sep -> P [a]
-sepEndBy p sep = sepEndBy1 <|> pure []
+sepEndBy p sep = go
   where
+    go = sepEndBy1 <|> pure []
     sepEndBy1 = do
       x <- p
-      rest <- (sep *> sepEndBy p sep) <|> pure []
+      rest <- (sep *> go) <|> pure []
       pure (x : rest)
+{-# INLINE sepEndBy #-}
 
 -- | 'Aihc.Parser.Internal.Common.recordFieldNameParser'.
 recordFieldNameParser :: P Name

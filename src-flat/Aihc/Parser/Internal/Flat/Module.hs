@@ -122,6 +122,7 @@ leadingPragmas = do
 
 -- | 'Aihc.Parser.Internal.Module.recoverDeclLike' without the recovery:
 -- items with zero or more semicolons before and after each item.
+{-# INLINE declLikeItems #-}
 declLikeItems :: P a -> P [a]
 declLikeItems item = go []
   where

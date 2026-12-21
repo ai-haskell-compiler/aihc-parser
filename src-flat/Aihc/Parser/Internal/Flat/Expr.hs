@@ -86,6 +86,7 @@ exprInfixChainParser lexp = do
           | startsInfixOperator kind ->
               (,) <$> infixOperatorParser <*> lexp
         _ -> failHere
+{-# INLINE exprInfixChainParser #-}
 
 buildInfix :: Expr -> (Name, Expr) -> Expr
 buildInfix lhs (op, rhs) = EInfix lhs op rhs
@@ -317,6 +318,7 @@ rhsParserWithArrow :: RhsArrowKind -> P (Rhs Expr)
 rhsParserWithArrow arrowKind = rhsParserWithBodyParser arrowKind exprParser
 
 -- | 'Aihc.Parser.Internal.Expr.rhsParserWithBodyParser'.
+{-# INLINE rhsParserWithBodyParser #-}
 rhsParserWithBodyParser :: RhsArrowKind -> P body -> P (Rhs body)
 rhsParserWithBodyParser arrowKind bodyParser = do
   tok <- peekToken
@@ -326,6 +328,7 @@ rhsParserWithBodyParser arrowKind bodyParser = do
     (TkReservedEquals, RhsArrowEquation) -> unguardedRhsParser arrowKind bodyParser
     _ -> failHere
 
+{-# INLINE unguardedRhsParser #-}
 unguardedRhsParser :: RhsArrowKind -> P body -> P (Rhs body)
 unguardedRhsParser arrowKind bodyParser = withSpan $ do
   rhsArrowTok arrowKind
@@ -333,6 +336,7 @@ unguardedRhsParser arrowKind bodyParser = withSpan $ do
   whereDecls <- optional whereClauseParser
   pure (\span' -> UnguardedRhs span' body whereDecls)
 
+{-# INLINE guardedRhssParser #-}
 guardedRhssParser :: RhsArrowKind -> P body -> P (Rhs body)
 guardedRhssParser arrowKind bodyParser = withSpan $ do
   grhss <- some (guardedRhsParser arrowKind bodyParser)
@@ -345,6 +349,7 @@ guardedRhssParser arrowKind bodyParser = withSpan $ do
 -- fallback closes an implicit layout block and tries the comma again. That
 -- second try always fails, because the virtual @}@ comes before the comma.
 -- Thus a plain list of guards gives the same result.
+{-# INLINE guardedRhsParser #-}
 guardedRhsParser :: RhsArrowKind -> P body -> P (GuardedRhs body)
 guardedRhsParser arrowKind bodyParser = withSpan $ do
   expectedTok TkReservedPipe
@@ -897,6 +902,7 @@ doBindOrExprStmtParser =
     exprOrPatternBindParser exprParser exprParser DoBind DoExpr
 
 -- | 'Aihc.Parser.Internal.Expr.exprOrPatternBindParser'.
+{-# INLINE exprOrPatternBindParser #-}
 exprOrPatternBindParser :: P Expr -> P Expr -> (Pattern -> Expr -> a) -> (Expr -> a) -> P a
 exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
   lhs <- try exprOrPattern <|> patternBind

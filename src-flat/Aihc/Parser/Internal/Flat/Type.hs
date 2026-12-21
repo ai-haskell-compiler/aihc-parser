@@ -20,6 +20,7 @@ module Aihc.Parser.Internal.Flat.Type
     typeInfixParser,
     arrowKindParser,
     forallTelescopeParser,
+    ContextMode (..),
     contextItemsParserWith,
     typeInfixOperatorParser,
     tyVarNameParser,
@@ -67,7 +68,7 @@ contextOrFunSignatureTypeParser = do
 -- | 'Aihc.Parser.Internal.Type.contextSignatureTypeParser'.
 contextSignatureTypeParser :: P Type
 contextSignatureTypeParser = do
-  constraints <- contextItemsParserWith typeSignatureParser (typeAtomParser >>= rejectBareTypeImplicitParam)
+  constraints <- contextItemsParserWith ContextSignature
   expectedTok TkReservedDoubleArrow
   TContext constraints <$> typeSignatureParser
 
@@ -138,7 +139,7 @@ tyVarNameParser =
 -- | 'Aihc.Parser.Internal.Type.contextTypeParser'.
 contextTypeParser :: P Type
 contextTypeParser = do
-  constraints <- contextItemsParserWith typeParser typeAtomParser
+  constraints <- contextItemsParserWith ContextPlain
   expectedTok TkReservedDoubleArrow
   rhs <- typeParser
   pure $
@@ -537,10 +538,39 @@ isDepthCloser kind =
     TkSpecialRBracket -> True
     _ -> False
 
+-- | The parsers of a context: see 'contextItemsParserWith'.
+data ContextMode
+  = -- | The items of a type signature context: 'typeSignatureParser', and
+    -- atoms that are not bare implicit parameters.
+    ContextSignature
+  | -- | The items of other contexts: 'typeParser' and 'typeAtomParser'.
+    ContextPlain
+
+-- | The parser of a whole context item.
+contextItemTypeParser :: ContextMode -> P Type
+contextItemTypeParser mode =
+  case mode of
+    ContextSignature -> typeSignatureParser
+    ContextPlain -> typeParser
+{-# INLINE contextItemTypeParser #-}
+
+-- | The parser of an atom of a context item.
+contextAtomParser :: ContextMode -> P Type
+contextAtomParser mode =
+  case mode of
+    ContextSignature -> typeAtomParser >>= rejectBareTypeImplicitParam
+    ContextPlain -> typeAtomParser
+{-# INLINE contextAtomParser #-}
+
 -- | 'Aihc.Parser.Internal.Common.contextItemsParserWith'.
-contextItemsParserWith :: P Type -> P Type -> P [Type]
-contextItemsParserWith itemTypeParser atomParser =
-  try parenthesizedContextItemsParser <|> fmap pure (contextItemParserWith itemTypeParser atomParser)
+--
+-- The mode selects the item and atom parsers. A mode, not parser
+-- arguments, keeps the calls of these parsers known calls. An unknown call
+-- of a parser makes partial applications in the generic apply code of the
+-- runtime.
+contextItemsParserWith :: ContextMode -> P [Type]
+contextItemsParserWith mode =
+  try parenthesizedContextItemsParser <|> fmap pure (contextItemParserWith mode)
   where
     parenthesizedContextItemsParser = withSpanAnn annotateSingleItem $ do
       items <- parens (listContextItemParser `sepEndBy` expectedTok TkSpecialComma)
@@ -556,12 +586,12 @@ contextItemsParserWith itemTypeParser atomParser =
         _ -> items
 
     listContextItemParser =
-      try quantifiedContextItemParser <|> contextItemParserWith itemTypeParser atomParser
+      try quantifiedContextItemParser <|> contextItemParserWith mode
 
     quantifiedContextItemParser = do
       starts <- startsQuantifiedConstraint
       guardP starts
-      itemTypeParser
+      contextItemTypeParser mode
 
     constraintInfixOpStart kind =
       case kind of
@@ -602,8 +632,8 @@ guardNotFollowedBy test = do
   guardP (not (maybe False test next))
 
 -- | 'Aihc.Parser.Internal.Common.contextItemParserWith'.
-contextItemParserWith :: P Type -> P Type -> P Type
-contextItemParserWith itemTypeParser atomParser =
+contextItemParserWith :: ContextMode -> P Type
+contextItemParserWith mode =
   withSpanAnn TSourceSpan $
     try parenthesizedContextItemParser <|> try kindSigContextItemParser <|> bareContextItemParser
   where
@@ -615,10 +645,10 @@ contextItemParserWith itemTypeParser atomParser =
     implicitParamItem = do
       name <- implicitParamNameParser
       expectedTok TkReservedDoubleColon
-      TImplicitParam name <$> itemTypeParser
+      TImplicitParam name <$> contextItemTypeParser mode
 
     parenthesizedContextItemParser = do
-      item <- parens (contextItemParserWith itemTypeParser atomParser)
+      item <- parens (contextItemParserWith mode)
       followed <- optional (try (lookAhead constraintTypeInfixOperatorParser))
       guardP (null followed)
       pure (TParen item)
@@ -636,13 +666,13 @@ contextItemParserWith itemTypeParser atomParser =
       pure (foldInfixR buildInfixType first rest)
 
     constraintTypeAppParser = do
-      first <- atomParser
+      first <- contextAtomParser mode
       rest <- many constraintTypeAppArgParser
       pure (foldl applyTypeAppArg first rest)
 
     constraintTypeAppArgParser =
-      (Left <$> try (expectedTok TkTypeApp *> (atomParser >>= rejectBareTypeImplicitParam)))
-        <|> (Right <$> (atomParser >>= rejectBareTypeImplicitParam))
+      (Left <$> try (expectedTok TkTypeApp *> (contextAtomParser mode >>= rejectBareTypeImplicitParam)))
+        <|> (Right <$> (contextAtomParser mode >>= rejectBareTypeImplicitParam))
 
     kindTypeParser = do
       first <- constraintTypeAppParser
