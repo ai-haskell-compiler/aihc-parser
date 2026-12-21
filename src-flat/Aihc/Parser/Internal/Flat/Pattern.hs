@@ -75,7 +75,7 @@ nPlusKPatternParser = withSpanAnn PSourceSpan $ do
   name <-
     tokenSatisfy $ \tok ->
       case lexTokenKind tok of
-        TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
+        TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
         _ -> Nothing
   expectedTok (TkVarSym "+")
   PNPlusK name <$> intLiteralParser
@@ -98,9 +98,9 @@ conOperatorParser =
     symbolicConOp =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkConSym op -> Just (mkNameAt tok Nothing NameConSym op)
-          TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op)
-          TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":")
+          TkConSym op -> Just $! mkNameAt tok Nothing NameConSym op
+          TkQConSym modName op -> Just $! mkNameAt tok (Just modName) NameConSym op
+          TkReservedColon -> Just $! mkNameAt tok Nothing NameConSym ":"
           _ -> Nothing
     backtickConOp =
       try $
@@ -110,8 +110,8 @@ constructorNameParser :: P Name
 constructorNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
-      TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
+      TkConId ident -> Just $! mkNameAt tok Nothing NameConId ident
+      TkQConId modName ident -> Just $! mkNameAt tok (Just modName) NameConId ident
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Pattern.lpatParser'.
@@ -158,7 +158,7 @@ nonAsApatParserWithToken tok =
   case lexTokenKind tok of
     TkPrefixBang -> strictPatternParser
     TkPrefixTilde -> irrefutablePatternParser
-    TkKeywordUnderscore -> PSourceSpan (lexTokenSpan tok) PWildcard <$ takePeeked tok
+    TkKeywordUnderscore -> let !r = PSourceSpan (lexTokenSpan tok) PWildcard in r <$ takePeeked tok
     TkInteger {} -> literalPattern
     TkFloat {} -> literalPattern
     TkChar {} -> literalPattern
@@ -177,7 +177,7 @@ nonAsApatParserWithToken tok =
     TkTypeApp -> do
       typeAbstractionsEnabled <- isExtensionEnabled TypeAbstractions
       if typeAbstractionsEnabled then typeBinderPatternParser else varOrConPattern
-    TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ takePeeked tok
+    TkQuasiQuote quoter body -> let !r = PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) in r <$ takePeeked tok
     TkTHSplice -> do
       thAny <- thAnyEnabled
       if thAny then thSplicePatternParser else varOrConPattern
@@ -188,7 +188,7 @@ nonAsApatParserWithToken tok =
       case literalFromToken tok of
         Just lit ->
           let ann = lexTokenSpan tok
-           in PSourceSpan ann (PLit (LitSourceSpan ann lit)) <$ takePeeked tok
+           in let !r = PSourceSpan ann (PLit (LitSourceSpan ann lit)) in r <$ takePeeked tok
         Nothing -> failHere
 
 -- | 'Aihc.Parser.Internal.Pattern.explicitTypePatternParser'.
@@ -542,25 +542,25 @@ identifierUnqualifiedNameParser :: P UnqualifiedName
 identifierUnqualifiedNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
-      TkConId ident -> Just (mkUnqualifiedNameAt tok NameConId ident)
+      TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
+      TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
       _ -> Nothing
 
 operatorUnqualifiedNameParser :: P UnqualifiedName
 operatorUnqualifiedNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
-      TkConSym op -> Just (mkUnqualifiedNameAt tok NameConSym op)
-      TkReservedRightArrow -> Just (mkUnqualifiedNameAt tok NameVarSym "->")
-      TkReservedLeftArrow -> Just (mkUnqualifiedNameAt tok NameVarSym "<-")
-      TkReservedDoubleArrow -> Just (mkUnqualifiedNameAt tok NameVarSym "=>")
-      TkReservedEquals -> Just (mkUnqualifiedNameAt tok NameVarSym "=")
-      TkReservedPipe -> Just (mkUnqualifiedNameAt tok NameVarSym "|")
-      TkReservedDotDot -> Just (mkUnqualifiedNameAt tok NameVarSym "..")
-      TkReservedDoubleColon -> Just (mkUnqualifiedNameAt tok NameVarSym "::")
-      TkReservedColon -> Just (mkUnqualifiedNameAt tok NameConSym ":")
-      TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
+      TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
+      TkConSym op -> Just $! mkUnqualifiedNameAt tok NameConSym op
+      TkReservedRightArrow -> Just $! mkUnqualifiedNameAt tok NameVarSym "->"
+      TkReservedLeftArrow -> Just $! mkUnqualifiedNameAt tok NameVarSym "<-"
+      TkReservedDoubleArrow -> Just $! mkUnqualifiedNameAt tok NameVarSym "=>"
+      TkReservedEquals -> Just $! mkUnqualifiedNameAt tok NameVarSym "="
+      TkReservedPipe -> Just $! mkUnqualifiedNameAt tok NameVarSym "|"
+      TkReservedDotDot -> Just $! mkUnqualifiedNameAt tok NameVarSym ".."
+      TkReservedDoubleColon -> Just $! mkUnqualifiedNameAt tok NameVarSym "::"
+      TkReservedColon -> Just $! mkUnqualifiedNameAt tok NameConSym ":"
+      TkReservedAt -> Just $! mkUnqualifiedNameAt tok NameVarSym "@"
       _ -> Nothing
 
 isConLikeName :: Name -> Bool

@@ -155,7 +155,9 @@ moduleNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkConId ident | isModuleName ident -> Just ident
-      TkQConId modName name | isModuleName (modName <> "." <> name) -> Just (modName <> "." <> name)
+      TkQConId modName name ->
+        let !full = modName <> "." <> name
+         in if isModuleName full then Just full else Nothing
       _ -> Nothing
 
 isModuleName :: Text -> Bool

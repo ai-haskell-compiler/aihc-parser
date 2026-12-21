@@ -297,7 +297,7 @@ typeAtomParserWithToken tok =
     TkQConId {} -> typeIdentifierWithToken tok
     _ -> try promotedTypeParser <|> typeStarParser <|> typeIdentifierWithToken tok
   where
-    spanned ty = TSourceSpan (lexTokenSpan tok) ty <$ takePeeked tok
+    spanned ty = let !r = TSourceSpan (lexTokenSpan tok) ty in r <$ takePeeked tok
     typeLit lit = spanned (TTypeLit lit)
 
 -- | 'Aihc.Parser.Internal.Type.thSpliceTypeParser'.
@@ -343,12 +343,12 @@ typeParenOperatorParser = withSpanAnn TSourceSpan $ do
   op <- delimited $ do
     op <- tokenSatisfy $ \tok ->
       case lexTokenKind tok of
-        TkVarSym sym | not (isStarTypeSymbol starIsType unicodeSyntax sym) -> Just (mkNameAt tok Nothing NameVarSym sym)
-        TkConSym sym | not (isStarTypeSymbol starIsType unicodeSyntax sym) -> Just (mkNameAt tok Nothing NameConSym sym)
-        TkQVarSym modQual sym -> Just (mkNameAt tok (Just modQual) NameVarSym sym)
-        TkQConSym modQual sym -> Just (mkNameAt tok (Just modQual) NameConSym sym)
-        TkReservedRightArrow -> Just (mkNameAt tok Nothing NameVarSym "->")
-        TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":")
+        TkVarSym sym | not (isStarTypeSymbol starIsType unicodeSyntax sym) -> Just $! mkNameAt tok Nothing NameVarSym sym
+        TkConSym sym | not (isStarTypeSymbol starIsType unicodeSyntax sym) -> Just $! mkNameAt tok Nothing NameConSym sym
+        TkQVarSym modQual sym -> Just $! mkNameAt tok (Just modQual) NameVarSym sym
+        TkQConSym modQual sym -> Just $! mkNameAt tok (Just modQual) NameConSym sym
+        TkReservedRightArrow -> Just $! mkNameAt tok Nothing NameVarSym "->"
+        TkReservedColon -> Just $! mkNameAt tok Nothing NameConSym ":"
         _ -> Nothing
     expectedTok TkSpecialRParen
     pure op
@@ -362,7 +362,7 @@ typeIdentifierWithToken :: Token -> P Type
 typeIdentifierWithToken tok =
   case identifierName tok of
     Nothing -> failHere
-    Just name -> TSourceSpan (nameSourceSpan name) (identifierType name) <$ takePeeked tok
+    Just name -> let !r = TSourceSpan (nameSourceSpan name) (identifierType name) in r <$ takePeeked tok
   where
     identifierType name =
       case (nameQualifier name, nameType name, T.uncons (nameText name)) of
@@ -688,8 +688,8 @@ contextItemParserWith mode =
       expectedTok TkSpecialBacktick
       op <- tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarId name -> Just (mkNameAt tok Nothing NameVarId name)
-          TkConId name -> Just (mkNameAt tok Nothing NameConId name)
+          TkVarId name -> Just $! mkNameAt tok Nothing NameVarId name
+          TkConId name -> Just $! mkNameAt tok Nothing NameConId name
           _ -> Nothing
       expectedTok TkSpecialBacktick
       pure (op, Unpromoted)

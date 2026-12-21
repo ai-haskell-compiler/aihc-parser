@@ -99,13 +99,13 @@ infixOperatorParser =
     symbolicOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op -> Just (mkNameAt tok Nothing NameVarSym op)
-          TkConSym op -> Just (mkNameAt tok Nothing NameConSym op)
-          TkPrefixPercent -> Just (mkNameAt tok Nothing NameVarSym "%")
-          TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op)
-          TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op)
-          TkMinusOperator -> Just (mkNameAt tok Nothing NameVarSym "-")
-          TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":")
+          TkVarSym op -> Just $! mkNameAt tok Nothing NameVarSym op
+          TkConSym op -> Just $! mkNameAt tok Nothing NameConSym op
+          TkPrefixPercent -> Just $! mkNameAt tok Nothing NameVarSym "%"
+          TkQVarSym modName op -> Just $! mkNameAt tok (Just modName) NameVarSym op
+          TkQConSym modName op -> Just $! mkNameAt tok (Just modName) NameConSym op
+          TkMinusOperator -> Just $! mkNameAt tok Nothing NameVarSym "-"
+          TkReservedColon -> Just $! mkNameAt tok Nothing NameConSym ":"
           _ -> Nothing
 
     backtickIdentifierOperatorParser =
@@ -591,13 +591,13 @@ functionBinderNameParser =
     variableIdentifierParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
+          TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
           _ -> Nothing
     variableOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym ident -> Just (mkUnqualifiedNameAt tok NameVarSym ident)
-          TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
+          TkVarSym ident -> Just $! mkUnqualifiedNameAt tok NameVarSym ident
+          TkReservedAt -> Just $! mkUnqualifiedNameAt tok NameVarSym "@"
           _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Common.infixOperatorNameParser'.
@@ -608,14 +608,14 @@ infixOperatorNameParser =
     symbolicOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
+          TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
           _ -> Nothing
     backtickIdentifierParser = do
       expectedTok TkSpecialBacktick
       op <-
         tokenSatisfy $ \tok ->
           case lexTokenKind tok of
-            TkVarId name -> Just (mkUnqualifiedNameAt tok NameVarId name)
+            TkVarId name -> Just $! mkUnqualifiedNameAt tok NameVarId name
             _ -> Nothing
       expectedTok TkSpecialBacktick
       pure op
@@ -1160,7 +1160,7 @@ simpleAtomExprParserWithToken atomContext tok =
     TkTHSplice -> thAtom (thSpliceParser TkTHSplice ETHSplice)
     _ -> varExprParserWithToken tok
   where
-    literal t value = ESourceSpan (lexTokenSpan t) value <$ takePeeked t
+    literal t value = let !r = ESourceSpan (lexTokenSpan t) value in r <$ takePeeked t
     thAtom parser = do
       thAny <- thAnyEnabled
       if thAny then parser else varExprParserWithToken tok
@@ -1242,7 +1242,7 @@ isTHTypeNameQuoteBody ty =
 varExprParserWithToken :: Token -> P Expr
 varExprParserWithToken tok =
   case identifierName tok of
-    Just name -> ESourceSpan (nameSourceSpan name) (EVar name) <$ takePeeked tok
+    Just name -> let !r = ESourceSpan (nameSourceSpan name) (EVar name) in r <$ takePeeked tok
     Nothing -> failHere
 
 startsParenOperator :: LexTokenKind -> Bool
@@ -1267,13 +1267,13 @@ operatorExprNameParser :: P Name
 operatorExprNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkVarSym sym -> Just (mkNameAt tok Nothing NameVarSym sym)
-      TkConSym sym -> Just (mkNameAt tok Nothing NameConSym sym)
-      TkQVarSym modName sym -> Just (mkNameAt tok (Just modName) NameVarSym sym)
-      TkQConSym modName sym -> Just (mkNameAt tok (Just modName) NameConSym sym)
-      TkMinusOperator -> Just (mkNameAt tok Nothing NameVarSym "-")
-      TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":")
-      TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+      TkVarSym sym -> Just $! mkNameAt tok Nothing NameVarSym sym
+      TkConSym sym -> Just $! mkNameAt tok Nothing NameConSym sym
+      TkQVarSym modName sym -> Just $! mkNameAt tok (Just modName) NameVarSym sym
+      TkQConSym modName sym -> Just $! mkNameAt tok (Just modName) NameConSym sym
+      TkMinusOperator -> Just $! mkNameAt tok Nothing NameVarSym "-"
+      TkReservedColon -> Just $! mkNameAt tok Nothing NameConSym ":"
+      TkReservedAt -> Just $! mkNameAt tok Nothing NameVarSym "@"
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Expr.parenExprParser', for boxed parentheses.
@@ -1362,14 +1362,14 @@ parenExprParser = withSpanAnn ESourceSpan $ do
     reservedAtSectionOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+          TkReservedAt -> Just $! mkNameAt tok Nothing NameVarSym "@"
           _ -> Nothing
 
     arrowSectionOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<")
-          TkDoubleArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<<")
+          TkArrowTail -> Just $! mkNameAt tok Nothing NameVarSym "-<"
+          TkDoubleArrowTail -> Just $! mkNameAt tok Nothing NameVarSym "-<<"
           _ -> Nothing
 
     finishBoxed mFirst = do

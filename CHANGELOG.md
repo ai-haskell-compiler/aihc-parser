@@ -54,6 +54,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The combinators that take a parser argument, such as `sepBy1`, `sepEndBy`, `semiSep` and `bracedSemiSep`, are now INLINE. Thus their calls of the parser argument are known calls.
   The context parsers now take a mode, not parser arguments.
   On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 4% less time.
+- Make all fields of the AST types in `Aihc.Parser.Syntax` strict.
+  A parser now calculates each field before it makes the constructor, thus it makes no thunk for the field.
+  If you make an AST value with a field that has no value, such as `undefined`, the program now stops when it makes the value.
+- Make the flat parser make fewer thunks.
+  The parser now calculates names, token kinds, and string literal pieces before it returns them.
+  On the Stackage benchmark, the flat parser allocates approximately 10% less memory, and the garbage collector copies approximately 19% less data.
 
 ## [9.0.0.3] - 2026-12-20
 
