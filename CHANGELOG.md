@@ -60,6 +60,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Make the flat parser make fewer thunks.
   The parser now calculates names, token kinds, and string literal pieces before it returns them.
   On the Stackage benchmark, the flat parser allocates approximately 10% less memory, and the garbage collector copies approximately 19% less data.
+- Make the lexer of the flat parser use the current lexer for fewer tokens.
+  The flat lexer now reads these tokens itself: pragmas other than `LINE`, `COLUMN` and `RULES`, hexadecimal, octal and binary integers, decimal floats, primitive string and character literals such as `"abc"#` and `'c'#`, and operators that start with `-`, such as `->`, when `NegativeLiterals`, `LexicalNegation` or `MagicHash` is on.
+  The flat lexer also gives a number with a `#` suffix to the current lexer when `ExtendedLiterals` is on without `MagicHash`. Before, it read `1#Int8` as the wrong tokens.
+  On the Stackage benchmark, the flat lexer allocates approximately 22% less memory and uses approximately 18% less time. The full flat parse allocates approximately 11% less memory.
 
 ## [9.0.0.3] - 2026-12-20
 
