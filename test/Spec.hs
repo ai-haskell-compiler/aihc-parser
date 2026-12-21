@@ -7,6 +7,7 @@ module Main (main) where
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
+import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions)
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)
 import Aihc.Parser.Pretty ()
@@ -315,6 +316,7 @@ buildTests = do
             testCase "blocks closed by the parse-error rule end at their last token" test_parseErrorClosedBlocksEndAtLastToken,
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
+            testCase "the flatparse parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -736,6 +738,32 @@ test_emptyParseErrorClosedBlocksEndAtLastToken =
           assertSourceSpan "<input>" 1 2 1 11 1 10 caseSpan
         other -> assertFailure ("expected a list with an empty case expression, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+
+-- | A CPP macro can put a @;@ token after a pragma, as in
+-- @{-# INLINE f #-}; f = 1@. The flatparse parser must support this form
+-- and give the same module as the megaparsec parser.
+test_flatSemicolonAfterPragma :: Assertion
+test_flatSemicolonAfterPragma =
+  mapM_
+    check
+    [ "module M where\nf :: Int\n{-# INLINE f #-}; f = 1\n",
+      "module M where\ng = 2 {-# INLINE g #-} ; {-# RULES \"r\" g = g #-} ; h = 3\n",
+      "module M where\n{-# INLINE f #-} ; ; f = 1\n",
+      "module M where\ninstance C T where\n  {-# INLINE f #-}; f = x\n  g = y\n",
+      "module M where\ninstance C T where {-# INLINE f #-}; f = x\n",
+      "module M where\nf = x\n  where\n    x = 1\n{-# INLINE g #-}; g = 2\n",
+      "module M where\nf = do\n  x\n  {-# SCC \"s\" #-}; y\n"
+    ]
+  where
+    check input =
+      case flatParseModule defaultConfig input of
+        FlatUnsupported reason ->
+          assertFailure ("the flatparse parser does not support " <> show input <> ": " <> show reason)
+        FlatParsed flat -> do
+          let expected = parseModule defaultConfig input
+          assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
+          assertEqual ("module of " <> show input) (snd expected) (snd flat)
+          assertEqual ("errors of " <> show input) [] (fst flat)
 
 test_pragmaItemsHavePragmaSpan :: Assertion
 test_pragmaItemsHavePragmaSpan =

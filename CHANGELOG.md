@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
   It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser supports the full grammar, except for a few rare forms, such as a `;` token directly after a pragma.
+  This parser supports the full grammar, except for a few rare forms, such as a `;` token at the start of a module.
   It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
   For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
   The public parse functions do not use the new parser, and the main library does not depend on `flatparse`.
