@@ -23,7 +23,7 @@ import ParserGolden (ExpectedStatus (..))
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
 import System.Timeout (timeout)
-import Test.Tasty (TestTree, testGroup)
+import Test.Tasty (DependencyType (AllFinish), TestTree, after, sequentialTestGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, testCaseInfo)
 
 data PerfCase = PerfCase
@@ -60,18 +60,30 @@ viewPatternSize = 1200
 procDoParenSize :: Int
 procDoParenSize = 2000
 
+-- | The timing tests measure wall-clock time. If other tests use the CPU at
+-- the same time, a parse can take more than 'timeoutMicros' without a
+-- slowdown in the parser. Thus the timing tests start only after all the
+-- other top-level groups finish, and they run one at a time.
 parserPerformanceTests :: IO TestTree
 parserPerformanceTests = do
   fixtureCases <- loadPerfCases
   pure $
-    testGroup
-      "performance"
-      [ testGroup
-          "parse-under-1s"
-          [ testGroup "fixtures" (map mkPerfCaseTest fixtureCases),
-            testGroup "generated" (map mkPerfCaseTest generatedPerfCases)
-          ]
-      ]
+    after AllFinish ("$2 != \"" <> performanceGroupName <> "\"") $
+      sequentialTestGroup
+        performanceGroupName
+        AllFinish
+        [ sequentialTestGroup
+            "parse-under-1s"
+            AllFinish
+            [ sequentialTestGroup "fixtures" AllFinish (map mkPerfCaseTest fixtureCases),
+              sequentialTestGroup "generated" AllFinish (map mkPerfCaseTest generatedPerfCases)
+            ]
+        ]
+
+-- | The name of the performance group. The group must be a direct child of
+-- the root group, because the dependency pattern uses field @$2@.
+performanceGroupName :: String
+performanceGroupName = "performance"
 
 mkPerfCaseTest :: PerfCase -> TestTree
 mkPerfCaseTest perfCase = case perfCaseStatus perfCase of
