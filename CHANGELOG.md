@@ -30,7 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The public parse functions do not use the new parser, and the main library does not depend on `flatparse`.
   The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
   On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
-- Add the `flat` parser to `aihc-parser-bench`: the option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
+- Add the `flat` parser to `aihc-parser-bench`.
+  The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
+  The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
 
 ## [9.0.0.3] - 2026-12-20
 
