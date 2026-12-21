@@ -8,6 +8,7 @@
 -- can import only the exposed modules of the main library.
 module Aihc.Parser.Internal.Flat.Common
   ( identifierName,
+    withIdentifierName,
     mkNameAt,
     mkUnqualifiedNameAt,
     nameToUnqualified,
@@ -46,6 +47,19 @@ identifierName tok =
     TkQVarId modName ident -> Just $! mkNameAt tok (Just modName) NameVarId ident
     TkQConId modName ident -> Just $! mkNameAt tok (Just modName) NameConId ident
     _ -> Nothing
+
+-- | The same as 'identifierName', but with continuations: one for a token
+-- that is not an identifier, and one for the name. Thus there is no 'Maybe'
+-- value on the heap. Use this function in the frequent parsers.
+withIdentifierName :: Token -> P a -> (Name -> P a) -> P a
+withIdentifierName tok notIdentifier found =
+  case lexTokenKind tok of
+    TkVarId ident -> found $! mkNameAt tok Nothing NameVarId ident
+    TkConId ident -> found $! mkNameAt tok Nothing NameConId ident
+    TkQVarId modName ident -> found $! mkNameAt tok (Just modName) NameVarId ident
+    TkQConId modName ident -> found $! mkNameAt tok (Just modName) NameConId ident
+    _ -> notIdentifier
+{-# INLINE withIdentifierName #-}
 
 mkNameAt :: Token -> Maybe Text -> NameType -> Text -> Name
 mkNameAt tok qualifier ty txt = Name qualifier ty txt $! lexTokenSpan tok

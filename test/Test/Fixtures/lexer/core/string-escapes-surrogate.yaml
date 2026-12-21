@@ -1,0 +1,8 @@
+extensions: []
+input: '"a\xD800z" "\&" "\1114111"'
+tokens:
+  - 'TkString "a\65533z"'
+  - 'TkString ""'
+  - 'TkString "\1114111"'
+  - 'TkEOF'
+status: pass

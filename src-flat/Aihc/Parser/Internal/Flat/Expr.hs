@@ -1241,9 +1241,8 @@ isTHTypeNameQuoteBody ty =
 -- | A variable or constructor, after a 'peekToken' that gave the token.
 varExprParserWithToken :: Token -> P Expr
 varExprParserWithToken tok =
-  case identifierName tok of
-    Just name -> let !r = ESourceSpan (nameSourceSpan name) (EVar name) in r <$ takePeeked tok
-    Nothing -> failHere
+  withIdentifierName tok failHere $ \name ->
+    let !r = ESourceSpan (nameSourceSpan name) (EVar name) in r <$ takePeeked tok
 
 startsParenOperator :: LexTokenKind -> Bool
 startsParenOperator kind =

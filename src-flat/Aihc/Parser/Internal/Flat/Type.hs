@@ -360,16 +360,15 @@ typeParenOperatorParser = withSpanAnn TSourceSpan $ do
 
 typeIdentifierWithToken :: Token -> P Type
 typeIdentifierWithToken tok =
-  case identifierName tok of
-    Nothing -> failHere
-    Just name -> let !r = TSourceSpan (nameSourceSpan name) (identifierType name) in r <$ takePeeked tok
+  case lexTokenKind tok of
+    TkVarId ident
+      | Just (c, _) <- T.uncons ident,
+        isLower c || c == '_' ->
+          let !name = mkUnqualifiedNameAt tok NameVarId ident
+           in spanned (unqualifiedNameSourceSpan name) (TVar name)
+    _ -> withIdentifierName tok failHere $ \name -> spanned (nameSourceSpan name) (TCon name Unpromoted)
   where
-    identifierType name =
-      case (nameQualifier name, nameType name, T.uncons (nameText name)) of
-        (Nothing, NameVarId, Just (c, _))
-          | isLower c || c == '_' ->
-              TVar (nameToUnqualified name)
-        _ -> TCon name Unpromoted
+    spanned nameSpan ty = let !r = TSourceSpan nameSpan ty in r <$ takePeeked tok
 
 typeStarParser :: P Type
 typeStarParser = do
