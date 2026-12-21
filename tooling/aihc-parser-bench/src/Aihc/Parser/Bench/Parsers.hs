@@ -118,13 +118,17 @@ parseWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName
 -- | Parse with the flatparse parser of aihc-parser, with control over CPP
 -- preprocessing. A form that the flatparse parser does not support gives a
 -- failure.
+--
+-- The error check runs all of the parser. Thus this function does not use
+-- 'rnf' on the module, and it does the same work as the functions for the
+-- other parsers.
 parseWithFlatExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
 parseWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
       config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
    in case flatParseModule config preprocessedSource of
         FlatUnsupported reason -> ParseFailure ("flatparse parser does not support: " ++ T.unpack reason)
-        FlatParsed ([], m) -> m `deepseq` ParseSuccess
+        FlatParsed ([], m) -> m `seq` ParseSuccess
         FlatParsed (errs, _) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
 
 -- | Lex with the lexer of the flatparse parser (lexer-only mode). The
