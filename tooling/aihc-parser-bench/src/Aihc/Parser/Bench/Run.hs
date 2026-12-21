@@ -117,10 +117,10 @@ runAihcBase opts = do
 
   case aihcBaseOutput opts of
     FormatHuman -> putStrLn (formatHumanLabelled "aihc, aihc-base corpus, deepseq" metrics)
-    FormatJson -> LBS8.putStrLn (formatJsonLabelled "aihc" False metrics)
+    FormatJson -> LBS8.putStrLn (formatJsonLabelled "aihc" False "module" metrics)
     FormatCsv -> do
       putStrLn formatCsvHeader
-      putStrLn (formatCsvLabelled "aihc" False metrics)
+      putStrLn (formatCsvLabelled "aihc" False "module" metrics)
 
   if null failures
     then exitSuccess

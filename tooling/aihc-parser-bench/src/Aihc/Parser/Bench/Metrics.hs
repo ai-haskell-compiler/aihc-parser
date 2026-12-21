@@ -24,7 +24,7 @@ module Aihc.Parser.Bench.Metrics
 where
 
 import Aihc.Parser.Bench.Benchmark (BenchmarkResult (..), GCStatsSnapshot (..), IterationResult (..))
-import Aihc.Parser.Bench.CLI (BenchOptions (..), ParserChoice (..))
+import Aihc.Parser.Bench.CLI (BenchOptions (..), BenchTask (..), ParserChoice (..), benchTaskName)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as LBS
@@ -135,12 +135,16 @@ computeGCMetrics _ _ = Nothing
 
 -- | Format metrics for human-readable output.
 formatHuman :: BenchOptions -> Metrics -> String
-formatHuman opts = formatHumanLabelled (parserName (benchParser opts) ++ modeStr)
+formatHuman opts = formatHumanLabelled (parserName (benchParser opts) ++ modeStr ++ taskStr)
   where
     modeStr =
       if benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat]
         then ", lexer-only"
         else ""
+    taskStr =
+      case benchTask opts of
+        TaskModule -> ""
+        task -> ", task " ++ benchTaskName task
 
 -- | Format metrics for human-readable output under a caller-supplied label.
 formatHumanLabelled :: String -> Metrics -> String
@@ -184,14 +188,17 @@ formatJson opts =
   formatJsonLabelled
     (parserName (benchParser opts))
     (benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat])
+    (benchTaskName (benchTask opts))
 
--- | Format metrics as JSON under a caller-supplied parser label.
-formatJsonLabelled :: String -> Bool -> Metrics -> LBS.ByteString
-formatJsonLabelled label lexerOnly m =
+-- | Format metrics as JSON under a caller-supplied parser label and task
+-- name.
+formatJsonLabelled :: String -> Bool -> String -> Metrics -> LBS.ByteString
+formatJsonLabelled label lexerOnly task m =
   Aeson.encode $
     Aeson.object $
       [ "parser" .= label,
         "lexer_only" .= lexerOnly,
+        "task" .= task,
         "total_files" .= metricsTotalFiles m,
         "total_bytes" .= metricsTotalBytes m,
         "wall_time_ms" .= metricsWallTimeMs m,
@@ -215,7 +222,7 @@ formatJsonLabelled label lexerOnly m =
 -- | Format CSV header.
 formatCsvHeader :: String
 formatCsvHeader =
-  "parser,lexer_only,total_files,total_bytes,wall_time_ms,bytes_per_sec,files_per_sec,parse_success,parse_failed,success_rate"
+  "parser,lexer_only,task,total_files,total_bytes,wall_time_ms,bytes_per_sec,files_per_sec,parse_success,parse_failed,success_rate"
 
 -- | Format metrics as a CSV row.
 formatCsv :: BenchOptions -> Metrics -> String
@@ -223,14 +230,17 @@ formatCsv opts =
   formatCsvLabelled
     (parserName (benchParser opts))
     (benchLexerOnly opts && benchParser opts `elem` [ParserAihc, ParserFlat])
+    (benchTaskName (benchTask opts))
 
--- | Format metrics as a CSV row under a caller-supplied parser label.
-formatCsvLabelled :: String -> Bool -> Metrics -> String
-formatCsvLabelled label lexerOnly m =
+-- | Format metrics as a CSV row under a caller-supplied parser label and
+-- task name.
+formatCsvLabelled :: String -> Bool -> String -> Metrics -> String
+formatCsvLabelled label lexerOnly task m =
   intercalate
     ","
     [ label,
       if lexerOnly then "true" else "false",
+      task,
       show (metricsTotalFiles m),
       show (metricsTotalBytes m),
       printf "%.2f" (metricsWallTimeMs m),

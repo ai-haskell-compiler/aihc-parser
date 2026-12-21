@@ -22,6 +22,16 @@ module Aihc.Parser.Bench.Parsers
     parseWithGhcExtsWithCpp,
     lexWithAihcExts,
     lexWithAihcExtsWithCpp,
+
+    -- * Reading the extensions of the module header
+    extensionsWithAihc,
+    extensionsWithHse,
+    extensionsWithGhc,
+
+    -- * Parsing the module header and the imports
+    importsWithAihcExtsWithCpp,
+    importsWithHseExtsWithCpp,
+    importsWithGhcExtsWithCpp,
     prepareSourceAndExtensionsWithCpp,
     runCppWithIncludes,
   )
@@ -33,6 +43,7 @@ import Aihc.Hackage.Util qualified as HU
 import Aihc.Parser qualified as Aihc
 import Aihc.Parser.Bench.Prepare
   ( ParseResult (..),
+    normalizeSourceForParser,
     parsePrepared,
     prepareSourceAndExtensions,
   )
@@ -49,9 +60,10 @@ import Aihc.Parser.Syntax
     parseLanguageEdition,
   )
 import Aihc.Parser.Syntax qualified as AihcSyntax
-import Aihc.Parser.Token (readModuleHeaderExtensions)
+import Aihc.Parser.Token (readModuleHeaderExtensions, readModuleHeaderPragmas)
 import Aihc.Parser.Token qualified as AihcToken
-import Control.DeepSeq (deepseq)
+import Control.DeepSeq (deepseq, rnf)
+import Control.Exception (SomeException, displayException, evaluate, try)
 import Control.Monad (mplus)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -64,21 +76,26 @@ import GHC.Data.EnumSet qualified as EnumSet
 import GHC.Data.FastString (mkFastString)
 import GHC.Data.StringBuffer (stringToStringBuffer)
 import GHC.Driver.Session qualified as DynFlags
+import GHC.Hs (HsModule (hsmodImports))
 import GHC.LanguageExtensions.Type qualified as GHC
-import GHC.Parser (parseModule)
+import GHC.Parser (parseHeader, parseModule)
+import GHC.Parser.Header (getOptions)
 import GHC.Parser.Lexer
-  ( getPsErrorMessages,
+  ( ParserOpts,
+    getPsErrorMessages,
     initParserState,
     mkParserOpts,
     unP,
   )
-import GHC.Parser.Lexer qualified as Lexer (ParseResult (..))
+import GHC.Parser.Lexer qualified as Lexer (P, ParseResult (..))
+import GHC.Platform.ArchOS (Arch (ArchX86_64), ArchOS (ArchOS), OS (OSLinux))
 import GHC.Types.Error (NoDiagnosticOpts (NoDiagnosticOpts), errorsFound)
-import GHC.Types.SrcLoc (mkRealSrcLoc)
+import GHC.Types.SrcLoc (mkRealSrcLoc, unLoc)
 import GHC.Utils.Error (emptyDiagOpts, pprMessages)
 import GHC.Utils.Outputable (showSDocUnsafe)
 import Language.Haskell.Exts qualified as HSE
 import System.FilePath (normalise, takeDirectory, (</>))
+import System.IO.Unsafe (unsafePerformIO)
 import Text.Read (readMaybe)
 
 --------------------------------------------------------------------------------
@@ -138,15 +155,7 @@ parseWithHseExts = parseWithHseExtsWithCpp False
 parseWithHseExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
 parseWithHseExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
-      hseExts = toHseExtensions extensions
-      langExts = languageToHseExtensions langName
-      baseLang = languageToHseLanguage langName
-      mode =
-        HSE.defaultParseMode
-          { HSE.baseLanguage = baseLang,
-            HSE.extensions = langExts <> hseExts
-          }
-   in case HSE.parseModuleWithMode mode (T.unpack preprocessedSource) of
+   in case HSE.parseModuleWithMode (hseParseMode langName extensions) (T.unpack preprocessedSource) of
         HSE.ParseOk m -> m `seq` ParseSuccess
         HSE.ParseFailed loc msg -> ParseFailure (HSE.prettyPrint loc ++ ": " ++ msg)
 
@@ -160,7 +169,27 @@ parseWithGhcExts = parseWithGhcExtsWithCpp False
 parseWithGhcExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
 parseWithGhcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
-      -- Start with language base extensions
+   in runGhcParser parseModule (`seq` ParseSuccess) (ghcParserOpts langName extensions) preprocessedSource
+
+-- | Run a parser of ghc-lib-parser on a source. GHC can return 'Lexer.POk'
+-- with errors, thus this function also examines the errors on success.
+runGhcParser :: Lexer.P a -> (a -> ParseResult) -> ParserOpts -> Text -> ParseResult
+runGhcParser parser onSuccess opts source =
+  let buffer = stringToStringBuffer (T.unpack source)
+      start = mkRealSrcLoc (mkFastString "<bench>") 1 1
+      failure pState =
+        ParseFailure (showSDocUnsafe (pprMessages NoDiagnosticOpts (getPsErrorMessages pState)))
+   in case unP parser (initParserState opts buffer start) of
+        Lexer.POk pState m
+          | errorsFound (getPsErrorMessages pState) -> failure pState
+          | otherwise -> onSuccess m
+        Lexer.PFailed pState -> failure pState
+
+-- | The ghc-lib-parser options for a Cabal language and a list of aihc
+-- extensions.
+ghcParserOpts :: Maybe String -> [AihcSyntax.Extension] -> ParserOpts
+ghcParserOpts langName extensions =
+  let -- Start with language base extensions
       langExts = languageToGhcExtensions langName
       baseExtSet = EnumSet.fromList langExts :: EnumSet.EnumSet GHC.Extension
       -- Convert aihc extensions to GHC extensions and apply
@@ -168,22 +197,85 @@ parseWithGhcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName 
       finalExtSet = List.foldl' applyGhcExtensionSetting baseExtSet ghcSettings
       -- Apply implied extensions
       extSet = applyGhcImpliedExtensions finalExtSet
-      opts = mkParserOpts extSet emptyDiagOpts False False False True
-      buffer = stringToStringBuffer (T.unpack preprocessedSource)
-      start = mkRealSrcLoc (mkFastString "<bench>") 1 1
-   in case unP parseModule (initParserState opts buffer start) of
-        Lexer.POk pState m ->
-          -- GHC can return POk with errors, so we must check
-          if errorsFound (getPsErrorMessages pState)
-            then
-              let msgs = getPsErrorMessages pState
-                  errText = showSDocUnsafe (pprMessages NoDiagnosticOpts msgs)
-               in ParseFailure errText
-            else m `seq` ParseSuccess
-        Lexer.PFailed pState ->
-          let msgs = getPsErrorMessages pState
-              errText = showSDocUnsafe (pprMessages NoDiagnosticOpts msgs)
-           in ParseFailure errText
+   in mkParserOpts extSet emptyDiagOpts False False False True
+
+--------------------------------------------------------------------------------
+-- Reading the extensions of the module header
+--------------------------------------------------------------------------------
+
+-- Each of these functions reads the LANGUAGE pragmas at the top of a raw
+-- source file, before CPP. A real tool does this step first, to know if it
+-- must run CPP. Thus the step must not fail when the rest of the file is not
+-- valid Haskell.
+
+-- | Read the header extensions with aihc-parser.
+extensionsWithAihc :: FilePath -> Text -> ParseResult
+extensionsWithAihc filePath source =
+  readModuleHeaderPragmas (normalizeSourceForParser filePath source) `deepseq` ParseSuccess
+
+-- | Read the header extensions with haskell-src-exts.
+extensionsWithHse :: FilePath -> Text -> ParseResult
+extensionsWithHse filePath source =
+  case HSE.readExtensions (T.unpack (normalizeSourceForParser filePath source)) of
+    Nothing -> ParseFailure "haskell-src-exts could not read the extensions"
+    Just (lang, exts) -> lang `seq` foldr seq () exts `seq` ParseSuccess
+
+-- | Read the header extensions with ghc-lib-parser. The lexer uses the base
+-- extensions of the Cabal language. 'getOptions' throws an exception for an
+-- unknown extension name, thus this function catches exceptions.
+extensionsWithGhc :: FilePath -> Maybe String -> Text -> ParseResult
+extensionsWithGhc filePath langName source =
+  let buffer = stringToStringBuffer (T.unpack (normalizeSourceForParser filePath source))
+      (msgs, options) = getOptions (ghcParserOpts langName []) ghcSupportedExtensions buffer "<bench>"
+      result
+        | errorsFound msgs = ParseFailure (showSDocUnsafe (pprMessages NoDiagnosticOpts msgs))
+        | otherwise = rnf (map unLoc options) `seq` ParseSuccess
+   in unsafePerformIO $ do
+        caught <- try (evaluate (rnf result `seq` result))
+        pure $ case caught of
+          Right r -> r
+          Left (err :: SomeException) -> ParseFailure (displayException err)
+{-# NOINLINE extensionsWithGhc #-}
+
+-- | The LANGUAGE pragma names that ghc-lib-parser accepts.
+ghcSupportedExtensions :: [String]
+ghcSupportedExtensions = DynFlags.supportedLanguagesAndExtensions (ArchOS ArchX86_64 OSLinux)
+{-# NOINLINE ghcSupportedExtensions #-}
+
+--------------------------------------------------------------------------------
+-- Parsing the module header and the imports
+--------------------------------------------------------------------------------
+
+-- | Parse the module header and the imports with aihc-parser. The parser is
+-- lazy in the declarations, thus this function does not demand them. It does
+-- not examine the error list either, because that list demands the
+-- declarations.
+importsWithAihcExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+importsWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+      config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
+      (_, m) = Aihc.parseModule config preprocessedSource
+   in AihcSyntax.moduleHead m `deepseq` AihcSyntax.moduleImports m `deepseq` ParseSuccess
+
+-- | Parse the module header and the imports with haskell-src-exts.
+importsWithHseExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+importsWithHseExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+   in case HSE.parseWithMode (hseParseMode langName extensions) (T.unpack preprocessedSource) of
+        HSE.ParseOk (HSE.NonGreedy (HSE.ModuleHeadAndImports (_ :: HSE.SrcSpanInfo) _ _ imports)) ->
+          length imports `seq` ParseSuccess
+        HSE.ParseFailed loc msg -> ParseFailure (HSE.prettyPrint loc ++ ": " ++ msg)
+
+-- | Parse the module header and the imports with ghc-lib-parser. This is
+-- the parser that GHC uses to find the dependencies of a module.
+importsWithGhcExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult
+importsWithGhcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source =
+  let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
+   in runGhcParser
+        parseHeader
+        (\m -> length (hsmodImports (unLoc m)) `seq` ParseSuccess)
+        (ghcParserOpts langName extensions)
+        preprocessedSource
 
 --------------------------------------------------------------------------------
 -- Source preparation with CPP preprocessing
@@ -275,6 +367,15 @@ collectCppIncludes packageRoot includeDirs absFile cabalExts cppOptions langName
 --------------------------------------------------------------------------------
 -- HSE extension conversion
 --------------------------------------------------------------------------------
+
+-- | The haskell-src-exts parse mode for a Cabal language and a list of aihc
+-- extensions.
+hseParseMode :: Maybe String -> [AihcSyntax.Extension] -> HSE.ParseMode
+hseParseMode langName extensions =
+  HSE.defaultParseMode
+    { HSE.baseLanguage = languageToHseLanguage langName,
+      HSE.extensions = languageToHseExtensions langName <> toHseExtensions extensions
+    }
 
 -- | Convert a list of aihc Extensions to HSE extensions.
 toHseExtensions :: [AihcSyntax.Extension] -> [HSE.Extension]
