@@ -31,6 +31,7 @@
 -- escapes, floating point literals and quasi-quotes.
 module Aihc.Parser.Internal.Flat.Lexer
   ( lexFlatTokens,
+    lexFlatImportTokens,
   )
 where
 
@@ -70,7 +71,7 @@ import Aihc.Parser.Syntax
     pattern SourceSpan,
   )
 import Control.Monad.ST (ST, runST)
-import Data.Array.Base (STUArray, unsafeNewArray_, unsafeRead, unsafeWrite)
+import Data.Array.Base (STUArray, newArray, unsafeNewArray_, unsafeRead, unsafeWrite)
 import Data.Array.Unsafe (unsafeFreeze)
 import Data.Char (chr, isDigit, isSpace)
 import Data.Maybe (fromMaybe)
@@ -95,13 +96,29 @@ import GHC.Exts (Int (I#), Int#)
 -- | The tokens of the input, without comments. The last token is 'TkEOF'.
 -- The source name goes into the spans of the tokens.
 lexFlatTokens :: FilePath -> [Extension] -> Text -> Tokens
-lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
-  let cap0 = len0 `quot` 3 + 16
+lexFlatTokens = lexFlatTokensWith False
+
+-- | The tokens of the module header and the imports. The lexer stops at the
+-- first item of the module body that is not an import, and writes
+-- 'TkEOF' there (see 'nextStopState'). Thus it does not lex the
+-- declarations.
+lexFlatImportTokens :: FilePath -> [Extension] -> Text -> Tokens
+lexFlatImportTokens = lexFlatTokensWith True
+
+-- | The lexer. The first argument tells if the lexer uses the stop rule of
+-- 'lexFlatImportTokens'. The state of the rule is in a mutable cell, not in
+-- an argument of the main loop. Thus the stop rule does not make the main
+-- loop of 'lexFlatTokens' slower.
+lexFlatTokensWith :: Bool -> FilePath -> [Extension] -> Text -> Tokens
+lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST $ do
+  -- The import tokens are few, thus import mode starts with small arrays.
+  let cap0 = if importsOnly then 256 else len0 `quot` 3 + 16
   kinds0 <- newSTArray (0, cap0 - 1) emptySlot
   spans0 <- newSTArray (0, cap0 - 1) emptySpanSlot
   ws0 <- unsafeNewArray_ (0, wordsPerToken * cap0 - 1)
   namesRef <- newSTRef (1, [srcName0])
-  Final kinds spans ws count <- go kinds0 spans0 ws0 0 namesRef off0 1 1 True noPrevious True False srcName0 0
+  stopCell <- newArray (0, 0) stopStart
+  Final kinds spans ws count <- go stopCell kinds0 spans0 ws0 0 namesRef off0 1 1 True noPrevious True False srcName0 0
   (nameCount, names) <- readSTRef namesRef
   frozenKinds <- case kinds of
     STArray _ _ _ m -> unsafeFreezeSTArray (STArray 0 (count - 1) count m)
@@ -174,6 +191,7 @@ lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
     -- The loop and the helpers that it calls have no local definitions
     -- that use the loop arguments. Thus a step allocates no closures.
     go ::
+      STUArray s Int Int ->
       STArray s Int LexTokenKind ->
       STArray s Int SourceSpan ->
       STUArray s Int Word64 ->
@@ -189,21 +207,22 @@ lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
       Text ->
       Int ->
       ST s (Final s)
-    go !kinds !spans !ws !n !names !p !line !col !atLS prev !hadTriv !inPrag !src !nameIx
+    go stopCell !kinds !spans !ws !n !names !p !line !col !atLS prev !hadTriv !inPrag !src !nameIx
       | n >= numElementsSTArray kinds = do
           Final kinds' spans' ws' _ <- grow kinds spans ws n
-          go kinds' spans' ws' n names p line col atLS prev hadTriv inPrag src nameIx
+          go stopCell kinds' spans' ws' n names p line col atLS prev hadTriv inPrag src nameIx
       | p >= end = do
           writeToken kinds spans ws n TkEOF line col line col (p - off0) (p - off0) atLS src nameIx
           pure (Final kinds spans ws (n + 1))
       | otherwise =
           case stepAt p prev hadTriv of
             (# _, TkEOF #) -> do
-              result <- oldLexerStep kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx
+              result <- oldLexerStep stopCell kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx
               case result of
                 OldLexerDone n' -> pure (Final kinds spans ws n')
                 OldLexerNext n' st' nameIx' ->
                   go
+                    stopCell
                     kinds
                     spans
                     ws
@@ -225,20 +244,74 @@ lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
                       -- A block comment without a line break keeps the line
                       -- start flag.
                       | A.unsafeIndex arr p == 123 && line' == line ->
-                          go kinds spans ws n names e line' col' atLS prev True inPrag src nameIx
-                      | otherwise -> go kinds spans ws n names e line' col' atLS' prev True inPrag src nameIx
+                          go stopCell kinds spans ws n names e line' col' atLS prev True inPrag src nameIx
+                      | otherwise -> go stopCell kinds spans ws n names e line' col' atLS' prev True inPrag src nameIx
             (# e#, kind #) ->
               let e = I# e#
                in case advance arr p e line col atLS of
-                    (# line', col', atLS' #) -> do
-                      writeToken kinds spans ws n kind line col line' col' (p - off0) (e - off0) atLS src nameIx
-                      go kinds spans ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+                    (# line', col', atLS' #)
+                      | importsOnly ->
+                          importToken stopCell kinds spans ws n names p e line col line' col' atLS atLS' kind inPrag src nameIx
+                      | otherwise -> do
+                          writeToken kinds spans ws n kind line col line' col' (p - off0) (e - off0) atLS src nameIx
+                          go stopCell kinds spans ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+
+    -- A token of 'lexFlatImportTokens': stop before the token, or write it
+    -- and go on. This is not in the main loop, thus the main loop of
+    -- 'lexFlatTokens' stays small.
+    importToken ::
+      STUArray s Int Int ->
+      STArray s Int LexTokenKind ->
+      STArray s Int SourceSpan ->
+      STUArray s Int Word64 ->
+      Int ->
+      Names s ->
+      Int ->
+      Int ->
+      Int ->
+      Int ->
+      Int ->
+      Int ->
+      Bool ->
+      Bool ->
+      LexTokenKind ->
+      Bool ->
+      Text ->
+      Int ->
+      ST s (Final s)
+    importToken !stopCell !kinds !spans !ws !n !names !p !e !line !col !line' !col' !atLS !atLS' kind !inPrag !src !nameIx = do
+      stopHere <- stopBefore stopCell kind col atLS
+      if stopHere
+        then stopAt kinds spans ws n p line col atLS src nameIx
+        else do
+          writeToken kinds spans ws n kind line col line' col' (p - off0) (e - off0) atLS src nameIx
+          go stopCell kinds spans ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+    {-# NOINLINE importToken #-}
+
+    -- Write 'TkEOF' at the index instead of the next token, and stop.
+    stopAt ::
+      STArray s Int LexTokenKind ->
+      STArray s Int SourceSpan ->
+      STUArray s Int Word64 ->
+      Int ->
+      Int ->
+      Int ->
+      Int ->
+      Bool ->
+      Text ->
+      Int ->
+      ST s (Final s)
+    stopAt !kinds !spans !ws !n !p !line !col !atLS !src !nameIx = do
+      writeToken kinds spans ws n TkEOF line col line col (p - off0) (p - off0) atLS src nameIx
+      pure (Final kinds spans ws (n + 1))
+    {-# NOINLINE stopAt #-}
 
     -- Give one step to the old lexer. The result is the count of tokens,
     -- the state of the old lexer after the step, and the index of its
     -- source name. This function does not call the main loop, thus the
     -- main loop is a simple loop.
     oldLexerStep ::
+      STUArray s Int Int ->
       STArray s Int LexTokenKind ->
       STArray s Int SourceSpan ->
       STUArray s Int Word64 ->
@@ -254,7 +327,7 @@ lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
       Text ->
       Int ->
       ST s OldLexerResult
-    oldLexerStep kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx =
+    oldLexerStep stopCell kinds spans ws n names p line col atLS prev hadTriv inPrag src nameIx =
       case scanOneToken lenv st of
         Nothing -> pure (OldLexerDone n)
         Just (tok, st') ->
@@ -264,28 +337,37 @@ lexFlatTokens sourceName exts input@(Text arr off0 len0) = runST $ do
             kind ->
               case lexTokenSpan tok of
                 sp@SourceSpan {} -> do
-                  let tokName = sourceSpanSourceName sp
-                  tokIx <- internName names nameIx src tokName
-                  writeToken
-                    kinds
-                    spans
-                    ws
-                    n
-                    kind
-                    (sourceSpanStartLine sp)
-                    (sourceSpanStartCol sp)
-                    (sourceSpanEndLine sp)
-                    (sourceSpanEndCol sp)
-                    (sourceSpanStartOffset sp)
-                    (sourceSpanEndOffset sp)
-                    (lexTokenAtLineStart tok)
-                    tokName
-                    tokIx
-                  case kind of
-                    TkEOF -> pure (OldLexerDone (n + 1))
-                    _ -> do
-                      nextIx <- internName names tokIx tokName (lexerLogicalSourceName st')
-                      pure (OldLexerNext (n + 1) st' nextIx)
+                  stopHere <-
+                    if importsOnly && kind /= TkEOF
+                      then stopBefore stopCell kind (sourceSpanStartCol sp) (lexTokenAtLineStart tok)
+                      else pure False
+                  if stopHere
+                    then do
+                      Final _ _ _ n' <- stopAt kinds spans ws n p line col atLS src nameIx
+                      pure (OldLexerDone n')
+                    else do
+                      let tokName = sourceSpanSourceName sp
+                      tokIx <- internName names nameIx src tokName
+                      writeToken
+                        kinds
+                        spans
+                        ws
+                        n
+                        kind
+                        (sourceSpanStartLine sp)
+                        (sourceSpanStartCol sp)
+                        (sourceSpanEndLine sp)
+                        (sourceSpanEndCol sp)
+                        (sourceSpanStartOffset sp)
+                        (sourceSpanEndOffset sp)
+                        (lexTokenAtLineStart tok)
+                        tokName
+                        tokIx
+                      case kind of
+                        TkEOF -> pure (OldLexerDone (n + 1))
+                        _ -> do
+                          nextIx <- internName names tokIx tokName (lexerLogicalSourceName st')
+                          pure (OldLexerNext (n + 1) st' nextIx)
       where
         comment st' = do
           nextIx <- internName names nameIx src (lexerLogicalSourceName st')
@@ -959,6 +1041,65 @@ isDigitChar = isDigit
 data OldLexerResult
   = OldLexerDone !Int
   | OldLexerNext !Int !LexerState !Int
+
+-- | The states of the rule that stops 'lexFlatImportTokens' after the
+-- imports. A positive state is the column of the module body: the lexer
+-- stops at the first token at the start of a line, at this column or to
+-- its left, that is not @import@. This is the layout rule of the module
+-- body: such a token starts a new item, or it closes the body.
+stopNever, stopStart, stopInHeader, stopAfterWhere, stopNow :: Int
+
+-- | Never stop. This is the state for a module body with explicit braces:
+-- the layout rule does not apply to it.
+stopNever = 0
+
+-- | Before the first token that is not a pragma.
+stopStart = -1
+
+-- | After @module@, before @where@.
+stopInHeader = -2
+
+-- | After the @where@ of the module header, before the first token of the
+-- body.
+stopAfterWhere = -3
+
+-- | Stop before this token.
+stopNow = -4
+
+-- | The next state of the stop rule after a token. Pragmas do not change the
+-- state, because the parser steps over them. A @;@ token only separates
+-- items, thus it never stops the lexer. But the first token of the body
+-- gives the column of the body, also if it is a @;@.
+nextStopState :: Int -> LexTokenKind -> Int -> Bool -> Int
+nextStopState stop kind col atLineStart =
+  case kind of
+    TkPragma _ -> stop
+    TkSpecialSemicolon
+      | stop == stopStart || stop == stopAfterWhere -> col
+      | otherwise -> stop
+    _
+      | stop > 0 ->
+          if atLineStart && col <= stop && kind /= TkKeywordImport
+            then stopNow
+            else stop
+      | stop == stopNever -> stopNever
+      | stop == stopInHeader ->
+          if kind == TkKeywordWhere then stopAfterWhere else stop
+      | stop == stopStart && kind == TkKeywordModule -> stopInHeader
+      -- The first token of the module body.
+      | kind == TkSpecialLBrace -> stopNever
+      | kind == TkKeywordImport -> col
+      | otherwise -> stopNow
+
+-- | Update the stop rule for the next token. The result is 'True' if the
+-- lexer must stop before the token.
+stopBefore :: STUArray s Int Int -> LexTokenKind -> Int -> Bool -> ST s Bool
+stopBefore !cell kind !col !atLineStart = do
+  stop <- unsafeRead cell 0
+  let stop' = nextStopState stop kind col atLineStart
+  unsafeWrite cell 0 stop'
+  pure (stop' == stopNow)
+{-# NOINLINE stopBefore #-}
 
 -- | The token arrays and the count of tokens in them.
 data Final s

@@ -23,6 +23,8 @@
 --
 -- * the header extensions of the flatparse header scanner with the header
 --   extensions of the old reader, and
+-- * the tokens of 'lexFlatImportTokens' with the tokens of 'lexFlatTokens':
+--   they must be the same up to the last token, which is 'TkEOF', and
 -- * the module header and the imports of 'flatParseModuleImports' with the
 --   module header and the imports of the megaparsec parser, if the
 --   megaparsec parser gives no errors.
@@ -60,6 +62,7 @@ import Aihc.Parser.Internal.Flat
     flatParseSignatureType,
     flatParseType,
     flatReadModuleHeaderExtensions,
+    lexFlatImportTokens,
     lexFlatTokens,
     tokensToList,
   )
@@ -157,6 +160,8 @@ checkHeaderExtensions name cfg input value
 -- errors.
 checkImports :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> a -> a
 checkImports name cfg input (errs, modu) value
+  | not (isTokenPrefix importTokens fullTokens) =
+      disagree (name <> " (import tokens)") cfg input (show fullTokens) (show importTokens)
   | not (null errs) = value
   | otherwise =
       case flatParseModuleImports cfg input of
@@ -166,6 +171,20 @@ checkImports name cfg input (errs, modu) value
         FlatParsed actual -> disagree (name <> " (imports)") cfg input (show expected) (showResult actual)
   where
     expected = (moduleHead modu, moduleImports modu)
+    exts =
+      applyExtensionSettings
+        (applyImpliedExtensions (parserExtensions cfg))
+        (readModuleHeaderExtensions input)
+    importTokens = tokensToList (lexFlatImportTokens (parserSourceName cfg) exts input)
+    fullTokens = tokensToList (lexFlatTokens (parserSourceName cfg) exts input)
+    -- The import tokens are the full tokens up to a point, then 'TkEOF'.
+    isTokenPrefix imports full =
+      case reverse imports of
+        lastTok : rest
+          | lexTokenKind lastTok == TkEOF ->
+              let before = reverse rest
+               in take (length before) full == before
+        _ -> False
 
 -- | Compare the tokens of the flatparse lexer with the tokens of the old
 -- lexer, then give the value.

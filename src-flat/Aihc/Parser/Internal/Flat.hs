@@ -28,6 +28,7 @@ module Aihc.Parser.Internal.Flat
     flatReadModuleHeaderExtensions,
     flatModuleTokens,
     lexFlatTokens,
+    lexFlatImportTokens,
     Tokens (..),
     tokenCount,
     tokensToList,
@@ -38,7 +39,7 @@ import Aihc.Parser (ParseResult (..), ParserConfig (..))
 import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Header (flatReadModuleHeaderExtensions)
-import Aihc.Parser.Internal.Flat.Lexer (lexFlatTokens)
+import Aihc.Parser.Internal.Flat.Lexer (lexFlatImportTokens, lexFlatTokens)
 import Aihc.Parser.Internal.Flat.Module (moduleImportsParser, moduleParser)
 import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
@@ -99,10 +100,13 @@ flatParseModule cfg input =
 -- For a module that 'Aihc.Parser.parseModule' parses without errors, the
 -- result is the same as 'moduleHead' and 'moduleImports' of the module.
 --
--- This version lexes all of the input.
+-- The lexer stops after the imports (see 'lexFlatImportTokens'), thus this
+-- function does not lex the declarations.
 flatParseModuleImports :: ParserConfig -> Text -> FlatResult (ParseResult (Maybe ModuleHead, [ImportDecl]))
 flatParseModuleImports cfg input =
-  runTokens moduleImportsParser (moduleExtensions cfg input) (flatModuleTokens cfg input)
+  runTokens moduleImportsParser exts (lexFlatImportTokens (parserSourceName cfg) exts input)
+  where
+    exts = moduleExtensions cfg input
 
 -- | The tokens that 'flatParseModule' parses: the tokens of the module
 -- without comments. The last token is 'TkEOF'.

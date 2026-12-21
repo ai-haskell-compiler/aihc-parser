@@ -828,7 +828,9 @@ test_flatImportsSkipDeclarations =
       ("module M\n( x\n) where\n\nimport A\n", "x = = 1\n"),
       ("{-# LANGUAGE CPP #-}\nimport A\nimport {-# SOURCE #-} B\n", "x = = 1\n"),
       ("module M where {\nimport A;\nimport B;\n", "x = = 1 }\n"),
-      ("module M where\n", "x = = 1\n")
+      ("module M where\n", "x = = 1\n"),
+      ("module M where\n;;;;  ;;\nimport A\n; ; ;\nimport B\n   ; ;;\n", "x = = 1\n"),
+      ("module M where\nimport A\n  hiding\n    (b)\nimport B\n", "x = = 1\n")
     ]
   where
     check (prefix, badDecls) = do
