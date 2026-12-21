@@ -36,6 +36,10 @@ import Data.Text qualified as T
 -- @module@ token drops the other pragmas. Without a header, the other
 -- pragmas are pragma declarations, unless the first token is @import@ or
 -- @{@, which drops them.
+--
+-- The first token can be a @;@, as in @{-# INLINE f #-}; f = 1@. The module
+-- then has no header, and its block opens at the @;@. A @;@ keeps the
+-- pragmas.
 moduleParser :: P Module
 moduleParser = do
   start <- tokIndex
@@ -46,14 +50,11 @@ moduleParser = do
   let first = start + length prelude
       firstTok = tokenAt env first
   skipToIndex first
-  case lexTokenKind firstTok of
-    TkSpecialSemicolon -> unsupported "a semicolon before the first token of a module"
-    _ -> pure ()
   mHeader <- optional moduleHeaderParser
   let droppedPragmas =
         isJust mHeader
-          || lexTokenKind firstTok == TkKeywordImport
           || lexTokenKind firstTok == TkSpecialLBrace
+          || lexTokenKind (tokenAt env (firstItemIndex env first)) == TkKeywordImport
       prefixDecls =
         if droppedPragmas
           then []
@@ -88,6 +89,14 @@ moduleParser = do
         PragmaLanguage _ -> True
         _ -> False
 
+    -- The index of the first token that is not a @;@ or a pragma. The last
+    -- token is 'TkEOF', thus the search ends.
+    firstItemIndex env j =
+      case lexTokenKind (tokenAt env j) of
+        TkSpecialSemicolon -> firstItemIndex env (j + 1)
+        TkPragma _ -> firstItemIndex env (j + 1)
+        _ -> j
+
 -- | The module header and the imports of a module. The parser stops at the
 -- first item of the module body that is not an import. It does not parse
 -- the declarations, thus it does not find errors in them.
@@ -98,12 +107,7 @@ moduleImportsParser :: P (Maybe ModuleHead, [ImportDecl])
 moduleImportsParser = do
   start <- tokIndex
   prelude <- leadingPragmas
-  env <- askEnv
-  let first = start + length prelude
-  skipToIndex first
-  case lexTokenKind (tokenAt env first) of
-    TkSpecialSemicolon -> unsupported "a semicolon before the first token of a module"
-    _ -> pure ()
+  skipToIndex (start + length prelude)
   mHeader <- optional moduleHeaderParser
   imports <- moduleBlockStart (declLikeItems importDeclParser)
   pure (mHeader, imports)
