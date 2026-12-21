@@ -84,6 +84,7 @@ module Aihc.Parser.Internal.Flat.Monad
     peekTokenKind,
     nextTokenIs,
     anySingle,
+    takePeeked,
     tokenSatisfy,
     expectedTok,
     optionalTok,
@@ -116,7 +117,7 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
-import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, emptySpanAfter, emptySpanBefore, kindAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, tokenCount)
+import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
@@ -234,10 +235,7 @@ colAtIndex env = startColAt (envTokens env)
 
 -- | 'True' if the token at the index is a pragma.
 isPragmaAt :: Env -> Int -> Bool
-isPragmaAt env j =
-  case kindAtIndex env j of
-    TkPragma _ -> True
-    _ -> False
+isPragmaAt env j = layoutClassAt (envTokens env) j == classPragma
 {-# INLINE isPragmaAt #-}
 
 -- | Fail at the next token.
@@ -443,24 +441,15 @@ scanTokens = do
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token at the index. The arguments are the fields of 'CtxImplicit'.
 closedByToken :: Env -> Int -> Maybe Int -> Int -> Bool
-closedByToken env indent depth i =
-  case kindAtIndex env i of
-    TkSpecialRParen -> True
-    TkSpecialUnboxedRParen -> True
-    TkSpecialRBracket -> True
-    TkTHExpQuoteClose -> True
-    TkTHTypedQuoteClose -> True
-    TkSpecialRBrace -> True
-    TkEOF -> True
-    TkKeywordWhere -> col <= indent
-    TkKeywordIn -> col <= indent
-    TkKeywordThen -> thenElse
-    TkKeywordElse -> thenElse
-    _ -> atLineStartAt (envTokens env) i && col < indent
+closedByToken env indent depth i
+  | cls == classCloser = True
+  | cls == classWhereIn = col <= indent
+  | cls == classThenElse = col < indent || col == indent && depth == Just 0
+  | otherwise = atLineStartAt (envTokens env) i && col < indent
   where
+    cls = layoutClassAt (envTokens env) i
     col = colAtIndex env i
-    thenElse =
-      col < indent || col == indent && depth == Just 0
+{-# INLINE closedByToken #-}
 
 -- | 'True' if the layout algorithm puts a virtual @;@ before the token at
 -- the index. Use it only for a token that does not close the context.
@@ -515,6 +504,15 @@ nextTokenIs expected = (== Just expected) <$> peekTokenKind
 anySingle :: P Token
 anySingle = tokenSatisfy Just
 {-# INLINE anySingle #-}
+
+-- | Take a token that 'peekToken' gave at the current position. Use it
+-- only when the parser did not move after the 'peekToken'. This is the
+-- same as 'anySingle', without a second search for the token.
+takePeeked :: Token -> P ()
+takePeeked tok = do
+  i <- tokIndex
+  skipTo (tokenIndex tok - i + 1) (lexTokenKind tok)
+{-# INLINE takePeeked #-}
 
 -- | Take the next token if the function accepts it.
 tokenSatisfy :: (Token -> Maybe a) -> P a

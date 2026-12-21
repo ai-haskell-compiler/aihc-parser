@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The parser makes no token record, and it makes the text of a token only when it needs it.
   The token primitives of the `flat` parser also make no intermediate results.
   On the Stackage benchmark, the `flat` parser now allocates approximately 30% less memory (56.3 GB, before 81.0 GB).
+- Make the layout checks of the `flat` parser cheaper. The lexer keeps a layout class for each token in the flags word, thus a layout check reads one word and does not examine the token kind.
+- Make the `flat` parser examine the next token fewer times. The expression, type, and pattern atom parsers give the token that they examined to the parser that consumes it.
+  On the Stackage benchmark, the `flat` parser is now approximately 7% faster.
 
 ## [9.0.0.3] - 2026-12-20
 

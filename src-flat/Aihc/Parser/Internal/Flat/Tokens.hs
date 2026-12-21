@@ -15,9 +15,10 @@
 -- * An unboxed array holds four words for each token: the start line and
 --   column, the end line and column, and the start and end byte offsets,
 --   each pair packed as in 'SourceSpan', and a flags word. The flags word
---   holds the line start flag in bit 0 and the index of the source name in
---   the other bits. The layout rule reads the column and the flag from this
---   array.
+--   holds the line start flag in bit 0, the layout class ('LayoutClass')
+--   in bits 1 to 3, and the index of the source name in the bits from bit
+--   4. The layout rule reads the column, the flag and the class from this
+--   array, thus it does not read the kind of the token.
 --
 -- * The text of a token is the part of the input between its byte offsets.
 --   'textAt' makes the 'Text' value only when the parser asks for it.
@@ -34,8 +35,18 @@ module Aihc.Parser.Internal.Flat.Tokens
     emptySpanAfter,
     textAt,
     atLineStartAt,
+    LayoutClass,
+    layoutClassAt,
+    layoutClassOf,
+    classOrdinary,
+    classPragma,
+    classCloser,
+    classWhereIn,
+    classThenElse,
+    flagsWord,
     startColAt,
     Token,
+    tokenIndex,
     tokenAt,
     lexTokenKind,
     lexTokenText,
@@ -106,7 +117,7 @@ spanAt toks = Arr.unsafeAt (tokensSpans toks)
 {-# INLINE spanAt #-}
 
 nameAt :: Tokens -> Int -> Text
-nameAt toks i = Arr.unsafeAt (tokensNames toks) (fromIntegral (wordAt toks i 3 `shiftR` 1))
+nameAt toks i = Arr.unsafeAt (tokensNames toks) (fromIntegral (wordAt toks i 3 `shiftR` 4))
 {-# INLINE nameAt #-}
 
 -- | The span from the start of the token at the first index to the end of
@@ -152,6 +163,62 @@ atLineStartAt :: Tokens -> Int -> Bool
 atLineStartAt toks i = testBit (wordAt toks i 3) 0
 {-# INLINE atLineStartAt #-}
 
+-- | The class of a token for the layout rule.
+type LayoutClass = Word64
+
+-- | A token that the layout rule does not treat specially.
+classOrdinary :: LayoutClass
+classOrdinary = 0
+
+-- | A 'TkPragma' token.
+classPragma :: LayoutClass
+classPragma = 1
+
+-- | A token that always closes an implicit layout context: a closing
+-- bracket, a closing quote bracket, @}@ or the end of the input.
+classCloser :: LayoutClass
+classCloser = 2
+
+-- | @where@ or @in@.
+classWhereIn :: LayoutClass
+classWhereIn = 3
+
+-- | @then@ or @else@.
+classThenElse :: LayoutClass
+classThenElse = 4
+
+-- | The layout class of a token kind.
+layoutClassOf :: LexTokenKind -> LayoutClass
+layoutClassOf kind =
+  case kind of
+    TkPragma _ -> classPragma
+    TkSpecialRParen -> classCloser
+    TkSpecialUnboxedRParen -> classCloser
+    TkSpecialRBracket -> classCloser
+    TkTHExpQuoteClose -> classCloser
+    TkTHTypedQuoteClose -> classCloser
+    TkSpecialRBrace -> classCloser
+    TkEOF -> classCloser
+    TkKeywordWhere -> classWhereIn
+    TkKeywordIn -> classWhereIn
+    TkKeywordThen -> classThenElse
+    TkKeywordElse -> classThenElse
+    _ -> classOrdinary
+
+-- | The flags word of a token: the line start flag, the layout class of
+-- the kind, and the source name index.
+flagsWord :: Bool -> LexTokenKind -> Int -> Word64
+flagsWord atLS kind nameIx =
+  (fromIntegral nameIx `shiftL` 4)
+    .|. (layoutClassOf kind `shiftL` 1)
+    .|. (if atLS then 1 else 0)
+{-# INLINE flagsWord #-}
+
+-- | The layout class of the token.
+layoutClassAt :: Tokens -> Int -> LayoutClass
+layoutClassAt toks i = (wordAt toks i 3 `shiftR` 1) .&. 7
+{-# INLINE layoutClassAt #-}
+
 -- | The start column of the token.
 startColAt :: Tokens -> Int -> Int
 startColAt toks i = fromIntegral (wordAt toks i 0 .&. 0xffffffff)
@@ -164,6 +231,11 @@ data Token = Token !Tokens !Int
 tokenAt :: Tokens -> Int -> Token
 tokenAt = Token
 {-# INLINE tokenAt #-}
+
+-- | The index of the token.
+tokenIndex :: Token -> Int
+tokenIndex (Token _ i) = i
+{-# INLINE tokenIndex #-}
 
 lexTokenKind :: Token -> LexTokenKind
 lexTokenKind (Token toks i) = kindAt toks i

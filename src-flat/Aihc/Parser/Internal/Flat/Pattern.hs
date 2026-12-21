@@ -131,8 +131,18 @@ buildPatternApp lhs rhs =
     _ -> lhs
 
 -- | 'Aihc.Parser.Internal.Pattern.apatParser'.
+--
+-- The parser peeks at the token one time. Only an identifier or an open
+-- parenthesis can start an as-pattern, thus the parser tries the
+-- as-pattern parser only for these tokens.
 apatParser :: P Pattern
-apatParser = asApatParser <|> nonAsApatParser
+apatParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkVarId {} -> asApatParser <|> nonAsApatParserWithToken tok
+    TkConId {} -> asApatParser <|> nonAsApatParserWithToken tok
+    TkSpecialLParen -> asApatParser <|> nonAsApatParserWithToken tok
+    _ -> nonAsApatParserWithToken tok
 
 -- | 'Aihc.Parser.Internal.Pattern.asApatParser'.
 asApatParser :: P Pattern
@@ -141,19 +151,20 @@ asApatParser = withSpanAnn PSourceSpan $ do
   PAs name <$> apatParser
 
 -- | 'Aihc.Parser.Internal.Pattern.nonAsApatParser'.
-nonAsApatParser :: P Pattern
-nonAsApatParser = do
-  tok <- peekToken
+--
+-- The caller peeked at the token.
+nonAsApatParserWithToken :: Token -> P Pattern
+nonAsApatParserWithToken tok =
   case lexTokenKind tok of
     TkPrefixBang -> strictPatternParser
     TkPrefixTilde -> irrefutablePatternParser
-    TkKeywordUnderscore -> wildcardPatternParser
-    TkInteger {} -> literalPatternParser
-    TkFloat {} -> literalPatternParser
-    TkChar {} -> literalPatternParser
-    TkCharHash {} -> literalPatternParser
-    TkString {} -> literalPatternParser
-    TkStringHash {} -> literalPatternParser
+    TkKeywordUnderscore -> PSourceSpan (lexTokenSpan tok) PWildcard <$ takePeeked tok
+    TkInteger {} -> literalPattern
+    TkFloat {} -> literalPattern
+    TkChar {} -> literalPattern
+    TkCharHash {} -> literalPattern
+    TkString {} -> literalPattern
+    TkStringHash {} -> literalPattern
     TkSpecialLBracket -> listPatternParser
     TkSpecialLParen -> parenOrTuplePatternParser
     TkSpecialUnboxedLParen -> unboxedParenPatternParser
@@ -162,15 +173,23 @@ nonAsApatParser = do
       requiredTypeArgumentsEnabled <- isExtensionEnabled RequiredTypeArguments
       if explicitNamespacesEnabled || requiredTypeArgumentsEnabled
         then explicitTypePatternParser
-        else varOrConPatternParser
+        else varOrConPattern
     TkTypeApp -> do
       typeAbstractionsEnabled <- isExtensionEnabled TypeAbstractions
-      if typeAbstractionsEnabled then typeBinderPatternParser else varOrConPatternParser
-    TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ anySingle
+      if typeAbstractionsEnabled then typeBinderPatternParser else varOrConPattern
+    TkQuasiQuote quoter body -> PSourceSpan (lexTokenSpan tok) (PQuasiQuote quoter body) <$ takePeeked tok
     TkTHSplice -> do
       thAny <- thAnyEnabled
-      if thAny then thSplicePatternParser else varOrConPatternParser
-    _ -> varOrConPatternParser
+      if thAny then thSplicePatternParser else varOrConPattern
+    _ -> varOrConPattern
+  where
+    varOrConPattern = varOrConPatternWithToken tok
+    literalPattern =
+      case literalFromToken tok of
+        Just lit ->
+          let ann = lexTokenSpan tok
+           in PSourceSpan ann (PLit (LitSourceSpan ann lit)) <$ takePeeked tok
+        Nothing -> failHere
 
 -- | 'Aihc.Parser.Internal.Pattern.explicitTypePatternParser'.
 explicitTypePatternParser :: P Pattern
@@ -229,20 +248,6 @@ negativeLiteralPatternParser = try $ withSpanAnn PSourceSpan $ do
 numericLiteralParser :: P Literal
 numericLiteralParser = intLiteralParser <|> floatLiteralParser
 
-wildcardPatternParser :: P Pattern
-wildcardPatternParser =
-  tokenSatisfy $ \tok ->
-    case lexTokenKind tok of
-      TkKeywordUnderscore -> Just (PSourceSpan (lexTokenSpan tok) PWildcard)
-      _ -> Nothing
-
-literalPatternParser :: P Pattern
-literalPatternParser =
-  tokenSatisfy $ \tok -> do
-    lit <- literalFromToken tok
-    let ann = lexTokenSpan tok
-    pure (PSourceSpan ann (PLit (LitSourceSpan ann lit)))
-
 tokenLiteralParser :: (Token -> Maybe Literal) -> P Literal
 tokenLiteralParser matchToken =
   tokenSatisfy $ \tok ->
@@ -274,10 +279,13 @@ floatLiteralParser =
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Pattern.varOrConPatternParser'.
-varOrConPatternParser :: P Pattern
-varOrConPatternParser = do
+--
+-- The caller peeked at the token.
+varOrConPatternWithToken :: Token -> P Pattern
+varOrConPatternWithToken tok = do
   start <- tokIndex
-  (tok, name) <- tokenSatisfy $ \tok -> (,) tok <$> identifierName tok
+  name <- maybe failHere pure (identifierName tok)
+  takePeeked tok
   next <- peekTokenKind
   let ann = lexTokenSpan tok
   case next of

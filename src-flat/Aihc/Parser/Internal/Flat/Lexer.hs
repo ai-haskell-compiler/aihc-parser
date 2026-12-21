@@ -34,7 +34,7 @@ module Aihc.Parser.Internal.Flat.Lexer
   )
 where
 
-import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), packPositions, wordsPerToken)
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), flagsWord, packPositions, wordsPerToken)
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
@@ -72,7 +72,6 @@ import Aihc.Parser.Syntax
 import Control.Monad.ST (ST, runST)
 import Data.Array.Base (STUArray, unsafeNewArray_, unsafeRead, unsafeWrite)
 import Data.Array.Unsafe (unsafeFreeze)
-import Data.Bits (shiftL, (.|.))
 import Data.Char (chr, isDigit, isSpace)
 import Data.Maybe (fromMaybe)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
@@ -1020,7 +1019,7 @@ writeToken kinds spans ws n !kind startLine startCol endLine endCol startOff end
   unsafeWrite ws base start
   unsafeWrite ws (base + 1) end
   unsafeWrite ws (base + 2) offsets
-  unsafeWrite ws (base + 3) (fromIntegral nameIx `shiftL` 1 .|. (if atLS then 1 else 0))
+  unsafeWrite ws (base + 3) (flagsWord atLS kind nameIx)
 {-# INLINE writeToken #-}
 
 -- | Copy the first @n@ tokens into arrays of double size.

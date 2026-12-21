@@ -139,7 +139,7 @@ lexpBaseParser atomContext = do
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
-    _ -> appExprParserWith atomContext
+    _ -> appExprParserWithToken atomContext tok
   where
     negateOrApp = try negateExprParser <|> appExprParserWith atomContext
 
@@ -949,7 +949,11 @@ appExprParser = appExprParserWith NormalExprAtom
 -- | 'Aihc.Parser.Internal.Expr.appExprParserWith' with
 -- 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 appExprParserWith :: AtomContext -> P Expr
-appExprParserWith atomContext = do
+appExprParserWith atomContext = peekToken >>= appExprParserWithToken atomContext
+
+-- | 'appExprParserWith' after a 'peekToken' that gave the token.
+appExprParserWithToken :: AtomContext -> Token -> P Expr
+appExprParserWithToken atomContext tok0 = do
   start <- tokIndex
   first <- headParser
   rest <- many appArg
@@ -960,28 +964,31 @@ appExprParserWith atomContext = do
       pure (ESourceSpan appSpan (foldl applyArg first rest))
   where
     -- The lexer gives 'TkKeywordStatic' only when StaticPointers is on.
-    headParser = do
-      tok <- peekToken
-      case lexTokenKind tok of
+    headParser =
+      case lexTokenKind tok0 of
         TkKeywordStatic -> staticExprParser
-        _ -> atomOrRecordExprParserWith atomContext
+        _ -> atomOrRecordExprParserWithToken atomContext tok0
     -- GHC does not check BlockArguments for the operand of @static@.
     staticExprParser = withSpanAnn ESourceSpan $ do
       expectedTok TkKeywordStatic
       tok <- peekToken
       EStatic <$> fromMaybe appExprArgParser (lexpBlockParserForToken NormalExprAtom (lexTokenKind tok))
-    appArg = (Left <$> typeAppArg) <|> (Right <$> appExprArgParser)
+    -- A type application, or else an argument. If the type application
+    -- fails, the argument parser fails at the same token, thus this parser
+    -- fails at the start.
+    appArg = do
+      tok <- peekToken
+      case lexTokenKind tok of
+        TkTypeApp -> Left <$> try (expectedTok TkTypeApp *> typeAtomParser)
+        -- GHC rejects bare explicit namespace syntax as a function argument.
+        TkKeywordType -> failHere
+        _ -> Right <$> atomOrRecordExprParserWithToken atomContext tok
     -- GHC rejects bare explicit namespace syntax as a function argument.
     appExprArgParser = do
       tok <- peekToken
       case lexTokenKind tok of
         TkKeywordType -> failHere
-        _ -> atomOrRecordExprParserWith atomContext
-    typeAppArg = do
-      hasAt <- nextTokenIs TkTypeApp
-      if hasAt
-        then try (expectedTok TkTypeApp *> typeAtomParser)
-        else failHere
+        _ -> atomOrRecordExprParserWithToken atomContext tok
     applyArg fn (Left ty) = ETypeApp fn ty
     applyArg fn (Right arg) = EApp fn arg
 
@@ -991,11 +998,14 @@ atomOrRecordExprParser = atomOrRecordExprParserWith NormalExprAtom
 
 -- | 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 atomOrRecordExprParserWith :: AtomContext -> P Expr
-atomOrRecordExprParserWith atomContext = do
-  tok <- peekToken
+atomOrRecordExprParserWith atomContext = peekToken >>= atomOrRecordExprParserWithToken atomContext
+
+-- | 'atomOrRecordExprParserWith' after a 'peekToken' that gave the token.
+atomOrRecordExprParserWithToken :: AtomContext -> Token -> P Expr
+atomOrRecordExprParserWithToken atomContext tok =
   if startsAtomOnlyForm atomContext (lexTokenKind tok)
     then atomExprParserWith atomContext
-    else simpleAtomExprParserWith atomContext >>= applyRecordSuffixes
+    else simpleAtomExprParserWithToken atomContext tok >>= applyRecordSuffixes
 
 -- | Record braces and record dots after an atom.
 applyRecordSuffixes :: Expr -> P Expr
@@ -1099,8 +1109,11 @@ atomExprParserWith atomContext = do
 
 -- | 'Aihc.Parser.Internal.Expr.simpleAtomExprParserWith'.
 simpleAtomExprParserWith :: AtomContext -> P Expr
-simpleAtomExprParserWith atomContext = do
-  tok <- peekToken
+simpleAtomExprParserWith atomContext = peekToken >>= simpleAtomExprParserWithToken atomContext
+
+-- | 'simpleAtomExprParserWith' after a 'peekToken' that gave the token.
+simpleAtomExprParserWithToken :: AtomContext -> Token -> P Expr
+simpleAtomExprParserWithToken atomContext tok =
   case lexTokenKind tok of
     TkSpecialLParen -> do
       -- The token after the parenthesis is in a delimiter context.
@@ -1139,12 +1152,12 @@ simpleAtomExprParserWith atomContext = do
     TkTHTypeQuoteTick -> thAtom thTypeNameQuoteParser
     TkTHTypedSplice -> thAtom (thSpliceParser TkTHTypedSplice ETHTypedSplice)
     TkTHSplice -> thAtom (thSpliceParser TkTHSplice ETHSplice)
-    _ -> varExprParser
+    _ -> varExprParserWithToken tok
   where
-    literal tok value = ESourceSpan (lexTokenSpan tok) value <$ anySingle
+    literal t value = ESourceSpan (lexTokenSpan t) value <$ takePeeked t
     thAtom parser = do
       thAny <- thAnyEnabled
-      if thAny then parser else varExprParser
+      if thAny then parser else varExprParserWithToken tok
 
 -- | 'Aihc.Parser.Internal.Expr.explicitTypeExprParser'.
 explicitTypeExprParser :: P Expr
@@ -1219,12 +1232,12 @@ isTHTypeNameQuoteBody ty =
     TTuple _ _ [] -> True
     _ -> False
 
-varExprParser :: P Expr
-varExprParser =
-  tokenSatisfy $ \tok ->
-    case identifierName tok of
-      Just name -> Just (ESourceSpan (lexTokenSpan tok) (EVar name))
-      Nothing -> Nothing
+-- | A variable or constructor, after a 'peekToken' that gave the token.
+varExprParserWithToken :: Token -> P Expr
+varExprParserWithToken tok =
+  case identifierName tok of
+    Just name -> ESourceSpan (lexTokenSpan tok) (EVar name) <$ takePeeked tok
+    Nothing -> failHere
 
 startsParenOperator :: LexTokenKind -> Bool
 startsParenOperator kind =

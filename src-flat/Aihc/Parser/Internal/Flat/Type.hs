@@ -29,7 +29,7 @@ where
 import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind, lexTokenSpan, lexTokenText)
+import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Char (isLower)
@@ -237,10 +237,15 @@ typeAppParser = do
   rest <- many typeAppArgParser
   pure (foldl applyTypeAppArg first rest)
 
+-- | The parser peeks at the token one time. A type application token
+-- cannot start a type atom, thus the parser does not try the atom parser
+-- after a failed type application.
 typeAppArgParser :: P (Either Type Type)
-typeAppArgParser =
-  (Left <$> try invisibleTypeAppParser)
-    <|> (Right <$> (typeAtomParser >>= rejectBareTypeImplicitParam))
+typeAppArgParser = do
+  tok <- peekToken
+  case lexTokenKind tok of
+    TkTypeApp -> Left <$> try invisibleTypeAppParser
+    _ -> Right <$> (typeAtomParserWithToken tok >>= rejectBareTypeImplicitParam)
 
 invisibleTypeAppParser :: P Type
 invisibleTypeAppParser = do
@@ -264,13 +269,16 @@ rejectBareTypeImplicitParam ty =
 -- implicit parameter token. Thus this parser fails for such a token if the
 -- extension is off.
 typeAtomParser :: P Type
-typeAtomParser = do
-  tok <- peekToken
+typeAtomParser = peekToken >>= typeAtomParserWithToken
+
+-- | 'typeAtomParser' for a token that the caller peeked at.
+typeAtomParserWithToken :: Token -> P Type
+typeAtomParserWithToken tok =
   case lexTokenKind tok of
-    TkInteger {} -> typeLiteralTypeParser
-    TkString {} -> typeLiteralTypeParser
-    TkChar {} -> typeLiteralTypeParser
-    TkQuasiQuote {} -> typeQuasiQuoteParser
+    TkInteger n _ -> typeLit (TypeLitInteger n (lexTokenText tok))
+    TkString str -> typeLit (TypeLitSymbol str (lexTokenText tok))
+    TkChar c -> typeLit (TypeLitChar c (lexTokenText tok))
+    TkQuasiQuote quoter body -> spanned (TQuasiQuote quoter body)
     TkTHSplice -> do
       thAny <- thAnyEnabled
       if thAny then thSpliceTypeParser else failHere
@@ -280,12 +288,15 @@ typeAtomParser = do
     TkSpecialLBracket -> typeListParser
     TkSpecialLParen -> try typeParenOperatorParser <|> typeParenOrTupleParser
     TkSpecialUnboxedLParen -> typeParenOrTupleParser
-    TkKeywordUnderscore -> typeWildcardParser
-    TkVarId {} -> typeIdentifierParser
-    TkConId {} -> typeIdentifierParser
-    TkQVarId {} -> typeIdentifierParser
-    TkQConId {} -> typeIdentifierParser
-    _ -> try promotedTypeParser <|> typeStarParser <|> typeIdentifierParser
+    TkKeywordUnderscore -> spanned TWildcard
+    TkVarId {} -> typeIdentifierWithToken tok
+    TkConId {} -> typeIdentifierWithToken tok
+    TkQVarId {} -> typeIdentifierWithToken tok
+    TkQConId {} -> typeIdentifierWithToken tok
+    _ -> try promotedTypeParser <|> typeStarParser <|> typeIdentifierWithToken tok
+  where
+    spanned ty = TSourceSpan (lexTokenSpan tok) ty <$ takePeeked tok
+    typeLit lit = spanned (TTypeLit lit)
 
 -- | 'Aihc.Parser.Internal.Type.thSpliceTypeParser'.
 thSpliceTypeParser :: P Type
@@ -312,22 +323,6 @@ implicitParamNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkImplicitParam name -> Just name
-      _ -> Nothing
-
-typeWildcardParser :: P Type
-typeWildcardParser =
-  tokenSatisfy $ \tok ->
-    case lexTokenKind tok of
-      TkKeywordUnderscore -> Just (TSourceSpan (lexTokenSpan tok) TWildcard)
-      _ -> Nothing
-
-typeLiteralTypeParser :: P Type
-typeLiteralTypeParser =
-  tokenSatisfy $ \tok ->
-    case lexTokenKind tok of
-      TkInteger n _ -> Just (TSourceSpan (lexTokenSpan tok) (TTypeLit (TypeLitInteger n (lexTokenText tok))))
-      TkString s -> Just (TSourceSpan (lexTokenSpan tok) (TTypeLit (TypeLitSymbol s (lexTokenText tok))))
-      TkChar c -> Just (TSourceSpan (lexTokenSpan tok) (TTypeLit (TypeLitChar c (lexTokenText tok))))
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Type.promotedTypeParser'.
@@ -361,25 +356,18 @@ typeParenOperatorParser = withSpanAnn TSourceSpan $ do
       (Nothing, NameConSym, ":") -> TBuiltinCon BuiltinCons Unpromoted
       _ -> TCon op Unpromoted
 
-typeQuasiQuoteParser :: P Type
-typeQuasiQuoteParser =
-  tokenSatisfy $ \tok ->
-    case lexTokenKind tok of
-      TkQuasiQuote quoter body -> Just (TSourceSpan (lexTokenSpan tok) (TQuasiQuote quoter body))
-      _ -> Nothing
-
-typeIdentifierParser :: P Type
-typeIdentifierParser =
-  tokenSatisfy $ \tok ->
-    case identifierName tok of
-      Nothing -> Nothing
-      Just name ->
-        Just . TSourceSpan (lexTokenSpan tok) $
-          case (nameQualifier name, nameType name, T.uncons (nameText name)) of
-            (Nothing, NameVarId, Just (c, _))
-              | isLower c || c == '_' ->
-                  TVar (nameToUnqualified name)
-            _ -> TCon name Unpromoted
+typeIdentifierWithToken :: Token -> P Type
+typeIdentifierWithToken tok =
+  case identifierName tok of
+    Nothing -> failHere
+    Just name -> TSourceSpan (lexTokenSpan tok) (identifierType name) <$ takePeeked tok
+  where
+    identifierType name =
+      case (nameQualifier name, nameType name, T.uncons (nameText name)) of
+        (Nothing, NameVarId, Just (c, _))
+          | isLower c || c == '_' ->
+              TVar (nameToUnqualified name)
+        _ -> TCon name Unpromoted
 
 typeStarParser :: P Type
 typeStarParser = do
