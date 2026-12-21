@@ -653,8 +653,13 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
             92 ->
               case escapeAt (i + 1) of
                 (# q, code #)
-                  | code >= 0 -> stringBody p q q (T.singleton (chr code) : slice segStart i : pieces)
-                  | code == escapeEmpty -> stringBody p q q (slice segStart i : pieces)
+                  | code >= 0 ->
+                      let !c = T.singleton (chr code)
+                          !seg = slice segStart i
+                       in stringBody p q q (c : seg : pieces)
+                  | code == escapeEmpty ->
+                      let !seg = slice segStart i
+                       in stringBody p q q (seg : pieces)
                   | otherwise -> needOldLexer p
             _ -> stringBody p (i + 1) segStart pieces
 
@@ -707,7 +712,10 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       case table of
         [] -> (# i, escapeInvalid #)
         (name, c) : rest
-          | asciiPrefixAt name i -> (# i + textByteLength name, fromEnum c #)
+          | asciiPrefixAt name i ->
+              let !q = i + textByteLength name
+                  !code = fromEnum c
+               in (# q, code #)
           | otherwise -> namedEscape i rest
 
     -- 'True' if the ASCII text comes at the index. This compares the

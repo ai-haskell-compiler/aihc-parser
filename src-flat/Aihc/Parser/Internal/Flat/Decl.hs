@@ -439,9 +439,9 @@ constructorOperatorParser =
     symbolic =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkConSym op -> Just (mkNameAt tok Nothing NameConSym op)
-          TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":")
-          TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op)
+          TkConSym op -> Just $! mkNameAt tok Nothing NameConSym op
+          TkReservedColon -> Just $! mkNameAt tok Nothing NameConSym ":"
+          TkQConSym modName op -> Just $! mkNameAt tok (Just modName) NameConSym op
           _ -> Nothing
     backtickConstructorIdentifierParser = do
       expectedTok TkSpecialBacktick
@@ -571,16 +571,16 @@ typeDeclHeadParser = declHeadParserWith typeSynonymOperatorParser
     symbolic =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
-          TkConSym op -> Just (mkUnqualifiedNameAt tok NameConSym op)
-          TkReservedAt -> Just (mkUnqualifiedNameAt tok NameVarSym "@")
+          TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
+          TkConSym op -> Just $! mkUnqualifiedNameAt tok NameConSym op
+          TkReservedAt -> Just $! mkUnqualifiedNameAt tok NameVarSym "@"
           _ -> Nothing
     backtickIdentifier = do
       expectedTok TkSpecialBacktick
       op <- tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
-          TkConId ident -> Just (mkUnqualifiedNameAt tok NameConId ident)
+          TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
+          TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
           _ -> Nothing
       expectedTok TkSpecialBacktick
       pure op
@@ -801,23 +801,23 @@ constructorUnqualifiedNameParser :: P UnqualifiedName
 constructorUnqualifiedNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkConId ident -> Just (mkUnqualifiedNameAt tok NameConId ident)
+      TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
       _ -> Nothing
 
 constructorOperatorUnqualifiedNameParser :: P UnqualifiedName
 constructorOperatorUnqualifiedNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkConSym op -> Just (mkUnqualifiedNameAt tok NameConSym op)
-      TkReservedColon -> Just (mkUnqualifiedNameAt tok NameConSym ":")
+      TkConSym op -> Just $! mkUnqualifiedNameAt tok NameConSym op
+      TkReservedColon -> Just $! mkUnqualifiedNameAt tok NameConSym ":"
       _ -> Nothing
 
 constructorNameParser :: P Name
 constructorNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
-      TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
+      TkConId ident -> Just $! mkNameAt tok Nothing NameConId ident
+      TkQConId modName ident -> Just $! mkNameAt tok (Just modName) NameConId ident
       _ -> Nothing
 
 -------------------------------------------------------------------------------
@@ -906,7 +906,7 @@ ruleForallParser = do
     ruleBinderNameParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
+          TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
           _ -> Nothing
 
 ruleBinderToTyVarBinder :: RuleBinder -> TyVarBinder

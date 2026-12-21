@@ -41,10 +41,10 @@ import Data.Text (Text)
 identifierName :: Token -> Maybe Name
 identifierName tok =
   case lexTokenKind tok of
-    TkVarId ident -> Just (mkNameAt tok Nothing NameVarId ident)
-    TkConId ident -> Just (mkNameAt tok Nothing NameConId ident)
-    TkQVarId modName ident -> Just (mkNameAt tok (Just modName) NameVarId ident)
-    TkQConId modName ident -> Just (mkNameAt tok (Just modName) NameConId ident)
+    TkVarId ident -> Just $! mkNameAt tok Nothing NameVarId ident
+    TkConId ident -> Just $! mkNameAt tok Nothing NameConId ident
+    TkQVarId modName ident -> Just $! mkNameAt tok (Just modName) NameVarId ident
+    TkQConId modName ident -> Just $! mkNameAt tok (Just modName) NameConId ident
     _ -> Nothing
 
 mkNameAt :: Token -> Maybe Text -> NameType -> Text -> Name
@@ -92,11 +92,11 @@ operatorNameParser :: P Name
 operatorNameParser =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkVarSym op -> Just (mkNameAt tok Nothing NameVarSym op)
-      TkConSym op -> Just (mkNameAt tok Nothing NameConSym op)
-      TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op)
-      TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op)
-      TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
+      TkVarSym op -> Just $! mkNameAt tok Nothing NameVarSym op
+      TkConSym op -> Just $! mkNameAt tok Nothing NameConSym op
+      TkQVarSym modName op -> Just $! mkNameAt tok (Just modName) NameVarSym op
+      TkQConSym modName op -> Just $! mkNameAt tok (Just modName) NameConSym op
+      TkReservedAt -> Just $! mkNameAt tok Nothing NameVarSym "@"
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Common.recordFieldsWithWildcardsParser'. The
@@ -128,8 +128,8 @@ identifierUnqualifiedNameParserC :: P UnqualifiedName
 identifierUnqualifiedNameParserC =
   tokenSatisfy $ \tok ->
     case lexTokenKind tok of
-      TkVarId ident -> Just (mkUnqualifiedNameAt tok NameVarId ident)
-      TkConId ident -> Just (mkUnqualifiedNameAt tok NameConId ident)
+      TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
+      TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
       _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Common.varIdTok'.
@@ -196,10 +196,10 @@ fixityDeclPartsParser = do
     symbolic =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
-          TkConSym op -> Just (mkUnqualifiedNameAt tok NameConSym op)
-          TkReservedColon -> Just (mkUnqualifiedNameAt tok NameConSym ":")
-          TkReservedRightArrow -> Just (mkUnqualifiedNameAt tok NameVarSym "->")
+          TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
+          TkConSym op -> Just $! mkUnqualifiedNameAt tok NameConSym op
+          TkReservedColon -> Just $! mkUnqualifiedNameAt tok NameConSym ":"
+          TkReservedRightArrow -> Just $! mkUnqualifiedNameAt tok NameVarSym "->"
           _ -> Nothing
     backtick = do
       expectedTok TkSpecialBacktick

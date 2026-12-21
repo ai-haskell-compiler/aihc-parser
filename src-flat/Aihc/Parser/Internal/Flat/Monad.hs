@@ -485,7 +485,7 @@ data Scan s
   = -- | Stop the scan with this result.
     ScanDone !Bool
   | -- | Go to the next token with this scan state.
-    ScanNext s
+    ScanNext !s
 
 -- | A scan in a lookahead over the tokens from the next token to the end of
 -- the input. The step function gets the scan state, the token kind, and
@@ -548,7 +548,7 @@ peekToken = withVisibleToken (\env _ j -> pure (tokenAt env j)) failHere
 
 -- | The kind of the next token, or 'Nothing' at the end of the input.
 peekTokenKind :: P (Maybe LexTokenKind)
-peekTokenKind = withVisibleToken (\env _ j -> pure (Just (kindAtIndex env j))) (pure Nothing)
+peekTokenKind = withVisibleToken (\env _ j -> pure (Just $! kindAtIndex env j)) (pure Nothing)
 {-# INLINE peekTokenKind #-}
 
 -- | The kind of the token at an offset from the next token. This ignores
@@ -563,14 +563,14 @@ peekRawTokenKindAt offset = do
       forward j n
         | not (valid j) = Nothing
         | isPragmaAt env j = forward (j + 1) n
-        | n == 0 = Just (kindAtIndex env j)
+        | n == 0 = Just $! kindAtIndex env j
         | otherwise = forward (j + 1) (n - 1)
       backward j n
         | not (valid j) = Nothing
         | isPragmaAt env j = backward (j - 1) n
-        | n == 1 = Just (kindAtIndex env j)
+        | n == 1 = Just $! kindAtIndex env j
         | otherwise = backward (j - 1) (n - 1)
-  pure $
+  pure $!
     if offset >= 0
       then forward (max i grant) offset
       else backward (i - 1) (negate offset)
@@ -978,7 +978,7 @@ peekRawTokenKind = do
   env <- FP.ask
   pure $
     if i < envCount env
-      then Just (kindAtIndex env i)
+      then Just $! kindAtIndex env i
       else Nothing
 
 -- | The block of a multi-way if. Call it before the first @|@. The block
