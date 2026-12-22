@@ -6,6 +6,7 @@ module Aihc.Parser.Lex.Numbers
     lexHexFloat,
     lexInt,
     lexIntBase,
+    maxFloatExponent,
     withOptionalMagicHashSuffix,
   )
 where
@@ -160,13 +161,22 @@ lexIntSuffix env st raw n =
 
 -- | Parse optional MagicHash and ExtendedLiterals suffix for floats.
 -- Handles: (nothing), #, ##
-lexFloatSuffix :: LexerEnv -> LexerState -> Text -> Rational -> (Text, LexTokenKind, LexerState)
-lexFloatSuffix env st raw value =
+-- The value is 'Nothing' if the exponent is too large.
+lexFloatSuffix :: LexerEnv -> LexerState -> Text -> Maybe Rational -> (Text, LexTokenKind, LexerState)
+lexFloatSuffix env st raw mValue =
   let st' = advanceChars raw st
+      float ty = maybe (TkError "the exponent of the literal is too large") (`TkFloat` ty) mValue
    in case magicHashSuffix env st' of
-        Just ("##", st'') -> (raw <> "##", TkFloat value TDoubleHash, st'')
-        Just ("#", st'') -> (raw <> "#", TkFloat value TFloatHash, st'')
-        _ -> (raw, TkFloat value TFractional, st')
+        Just ("##", st'') -> (raw <> "##", float TDoubleHash, st'')
+        Just ("#", st'') -> (raw <> "#", float TFloatHash, st'')
+        _ -> (raw, float TFractional, st')
+
+-- | The largest absolute value of the exponent of a float literal. The value
+-- of the literal is an exact 'Rational', so its size increases with the
+-- exponent. Without a limit, a literal such as @1e-9999999999@ uses all the
+-- time and the memory.
+maxFloatExponent :: Integer
+maxFloatExponent = 100000
 
 -- | Parse an ExtendedLiterals type suffix after the initial '#'.
 -- Returns (NumericType, length of type name without the '#').
@@ -284,13 +294,14 @@ readOctLiteral = readBaseLiteral "octal" readOct
 readBinLiteral :: Text -> Integer
 readBinLiteral = readBaseLiteral "binary" (readInt 2 (`elem` ("01" :: String)) digitToInt)
 
-parseDecimalFloatLiteral :: Text -> Rational
+-- | The value of a decimal float, or 'Nothing' if the exponent is too large.
+parseDecimalFloatLiteral :: Text -> Maybe Rational
 parseDecimalFloatLiteral txt =
   case parseSignedDecimalRational txt of
     Just value -> value
     Nothing -> error ("invalid decimal float literal: " ++ T.unpack txt)
 
-parseSignedDecimalRational :: Text -> Maybe Rational
+parseSignedDecimalRational :: Text -> Maybe (Maybe Rational)
 parseSignedDecimalRational txt = do
   let (sign, unsigned) =
         case T.uncons txt of
@@ -304,7 +315,10 @@ parseSignedDecimalRational txt = do
     if T.null exponentTxt0
       then Just 0
       else parseSignedInteger exponentTxt
-  pure (applyDecimalExponent (fromInteger sign * mantissa) exponentN)
+  pure $
+    if abs exponentN > maxFloatExponent
+      then Nothing
+      else Just (applyDecimalExponent (fromInteger sign * mantissa) exponentN)
 
 parseDecimalMantissa :: Text -> Maybe Rational
 parseDecimalMantissa txt = do
@@ -336,9 +350,14 @@ applyDecimalExponent value exponentN
   | exponentN >= 0 = value * fromInteger (10 ^ exponentN)
   | otherwise = value / fromInteger (10 ^ negate exponentN)
 
-parseHexFloatLiteral :: String -> String -> String -> Rational
-parseHexFloatLiteral intDigits fracDigits expo =
-  (parseHexDigits intDigits + parseHexFraction fracDigits) * (2 ^^ exponentValue expo)
+-- | The value of a hexadecimal float, or 'Nothing' if the exponent is too
+-- large.
+parseHexFloatLiteral :: String -> String -> String -> Maybe Rational
+parseHexFloatLiteral intDigits fracDigits expo
+  | abs exponentN > maxFloatExponent = Nothing
+  | otherwise = Just ((parseHexDigits intDigits + parseHexFraction fracDigits) * (2 ^^ exponentN))
+  where
+    exponentN = exponentValue expo
 
 parseHexDigits :: String -> Rational
 parseHexDigits = foldl (\acc d -> acc * 16 + fromIntegral (digitToInt d)) 0
@@ -347,7 +366,7 @@ parseHexFraction :: String -> Rational
 parseHexFraction ds =
   sum [fromIntegral (digitToInt d) % (16 ^ i) | (d, i) <- zip ds [1 :: Integer ..]]
 
-exponentValue :: String -> Int
+exponentValue :: String -> Integer
 exponentValue expo =
   case expo of
     _ : '-' : ds | not (null ds) -> negate (fromMaybe 0 (readMaybe ds))

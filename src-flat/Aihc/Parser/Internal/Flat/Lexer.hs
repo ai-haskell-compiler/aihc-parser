@@ -49,6 +49,7 @@ import Aihc.Parser.Internal.Testing
     isSymbolicOpChar,
     isVarIdentifierStartChar,
     keywordTokenKind,
+    maxFloatExponent,
     mkLexerEnv,
     parsePragmaType,
     prevTokenAllowsRecordDot,
@@ -603,7 +604,8 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       | otherwise = simple p 1 TkSpecialLBracket
 
     -- A number. The forms with an underscore or a MagicHash suffix, and
-    -- the hexadecimal floats, go to the old lexer.
+    -- the hexadecimal floats, go to the old lexer. A decimal float with a
+    -- too large exponent also goes there, for the error.
     numberAt :: Int -> Step
     numberAt p
       | A.unsafeIndex arr p == 48 && isBaseMarker (byteAt (p + 1)) = baseNumberAt p
@@ -637,20 +639,22 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
     floatAt !p !wholeEnd !fracEnd0 !fracEnd !x
       | byteAt x == 95 = needOldLexer p
       | byteAt x == 35 && hasNumberHash = needOldLexer p
+      | abs expo > maxFloatExponent = needOldLexer p
       | otherwise =
           let fracStart = if fracEnd0 > wholeEnd then wholeEnd + 1 else wholeEnd
               fracLen = fracEnd - fracStart
               mantissa = integerValue 10 p wholeEnd * 10 ^ fracLen + integerValue 10 fracStart fracEnd
-              expo
-                | x == fracEnd = 0
-                | byteAt (fracEnd + 1) == 45 = negate (integerValue 10 (fracEnd + 2) x)
-                | byteAt (fracEnd + 1) == 43 = integerValue 10 (fracEnd + 2) x
-                | otherwise = integerValue 10 (fracEnd + 1) x
               k = expo - toInteger fracLen
               !value
                 | k >= 0 = fromInteger (mantissa * 10 ^ k)
                 | otherwise = mantissa % (10 ^ negate k)
            in step x (TkFloat value TFractional)
+      where
+        expo
+          | x == fracEnd = 0
+          | byteAt (fracEnd + 1) == 45 = negate (integerValue 10 (fracEnd + 2) x)
+          | byteAt (fracEnd + 1) == 43 = integerValue 10 (fracEnd + 2) x
+          | otherwise = integerValue 10 (fracEnd + 1) x
 
     -- The end of the exponent at an @e@ or an @E@, or -1 if no valid
     -- exponent comes there.
