@@ -76,7 +76,9 @@ import Aihc.Parser.Syntax
 import Control.Monad.ST (ST, runST)
 import Data.Array.Base (STUArray, newArray, unsafeNewArray_, unsafeRead, unsafeWrite)
 import Data.Array.Unsafe (unsafeFreeze)
+import Data.Bits (unsafeShiftL, unsafeShiftR, (.|.))
 import Data.Char (chr, isDigit, isSpace)
+import Data.List qualified as List
 import Data.Maybe (fromMaybe)
 import Data.Ratio ((%))
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
@@ -118,7 +120,7 @@ lexFlatImportTokens = lexFlatTokensWith True
 lexFlatTokensWith :: Bool -> FilePath -> [Extension] -> Text -> Tokens
 lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST $ do
   -- The import tokens are few, thus import mode starts with small arrays.
-  let cap0 = if importsOnly then 256 else len0 `quot` 6 + 16
+  let cap0 = if importsOnly then 256 else len0 `quot` 8 + 16
   kinds0 <- newSTArray (0, cap0 - 1) emptySlot
   ws0 <- unsafeNewArray_ (0, wordsPerToken * cap0 - 1)
   namesRef <- newSTRef (1, [srcName0])
@@ -212,7 +214,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       ST s (Final s)
     go stopCell !kinds !ws !n !names !p !line !col !atLS prev !hadTriv !inPrag !src !nameIx
       | n >= numElementsSTArray kinds = do
-          Final kinds' ws' _ <- grow kinds ws n
+          Final kinds' ws' _ <- grow kinds ws n (nextCapacity n p)
           go stopCell kinds' ws' n names p line col atLS prev hadTriv inPrag src nameIx
       | p >= end = do
           writeToken kinds ws n TkEOF line col line col (p - off0) (p - off0) atLS nameIx
@@ -257,6 +259,17 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
                       | otherwise -> do
                           writeToken kinds ws n kind line col line' col' (p - off0) (e - off0) atLS nameIx
                           go stopCell kinds ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+
+    -- The size of the new arrays when the arrays are full: @n@ tokens come
+    -- before the byte index @p@. The lexer assumes that the remaining input
+    -- has the same count of tokens for each byte, and adds one eighth. In
+    -- import mode the lexer stops early, thus the size is only doubled.
+    nextCapacity :: Int -> Int -> Int
+    nextCapacity !n !p
+      | importsOnly = 2 * n
+      | otherwise =
+          let total = n + (n * (end - p)) `quot` max 1 (p - off0)
+           in total + total `quot` 8 + 16
 
     -- A token of 'lexFlatImportTokens': stop before the token, or write it
     -- and go on. This is not in the main loop, thus the main loop of
@@ -851,27 +864,17 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       | i < end, isSpace (charAt i) = gapSpaceEnd (i + charWidth (A.unsafeIndex arr i))
       | otherwise = i
 
-    namedEscape :: Int -> [(Text, Char)] -> EscapeResult
-    namedEscape !i table =
-      case table of
-        [] -> Escape i escapeInvalid
-        (name, c) : rest
-          | asciiPrefixAt name i ->
-              let !q = i + textByteLength name
-                  !code = fromEnum c
-               in Escape q code
-          | otherwise -> namedEscape i rest
-
-    -- 'True' if the ASCII text comes at the index. This compares the
-    -- bytes, thus it allocates nothing.
-    asciiPrefixAt :: Text -> Int -> Bool
-    asciiPrefixAt (Text nameArr nameOff nameLen) !i = asciiPrefixLoop nameArr nameOff nameLen i 0
-
-    asciiPrefixLoop :: A.Array -> Int -> Int -> Int -> Int -> Bool
-    asciiPrefixLoop nameArr !nameOff !nameLen !i !k
-      | k >= nameLen = True
-      | byteAt (i + k) == A.unsafeIndex nameArr (nameOff + k) = asciiPrefixLoop nameArr nameOff nameLen i (k + 1)
-      | otherwise = False
+    -- The first name in the table that comes at the index.
+    namedEscape :: Int -> [NamedEscape] -> EscapeResult
+    namedEscape !i = findName
+      where
+        !bytes = packBytes (byteAt i) (byteAt (i + 1)) (byteAt (i + 2))
+        findName table =
+          case table of
+            [] -> Escape i escapeInvalid
+            NamedEscape len name code : rest
+              | bytes `unsafeShiftR` (24 - 8 * len) == name -> Escape (i + len) code
+              | otherwise -> findName rest
 
     -- Helpers that do not use the lexer state.
 
@@ -1018,45 +1021,59 @@ digitValue base b
   | otherwise = Nothing
 {-# INLINE digitValue #-}
 
+-- | A name of an ASCII control character in an escape: the length of the
+-- name, the bytes of the name in the low bits of a word, and the code of the
+-- character.
+data NamedEscape = NamedEscape !Int !Word !Int
+
+-- | Pack three bytes into the low 24 bits of a word.
+packBytes :: Word8 -> Word8 -> Word8 -> Word
+packBytes a b c =
+  (fromIntegral a `unsafeShiftL` 16) .|. (fromIntegral b `unsafeShiftL` 8) .|. fromIntegral c
+{-# INLINE packBytes #-}
+
 -- | The named escapes of the Haskell report, in the order of the old
 -- lexer: @SOH@ comes before @SO@, thus the longer name wins.
-namedEscapes :: [(Text, Char)]
+namedEscapes :: [NamedEscape]
 namedEscapes =
-  [ ("NUL", '\NUL'),
-    ("SOH", '\SOH'),
-    ("STX", '\STX'),
-    ("ETX", '\ETX'),
-    ("EOT", '\EOT'),
-    ("ENQ", '\ENQ'),
-    ("ACK", '\ACK'),
-    ("BEL", '\BEL'),
-    ("BS", '\BS'),
-    ("HT", '\HT'),
-    ("LF", '\LF'),
-    ("VT", '\VT'),
-    ("FF", '\FF'),
-    ("CR", '\CR'),
-    ("SO", '\SO'),
-    ("SI", '\SI'),
-    ("DLE", '\DLE'),
-    ("DC1", '\DC1'),
-    ("DC2", '\DC2'),
-    ("DC3", '\DC3'),
-    ("DC4", '\DC4'),
-    ("NAK", '\NAK'),
-    ("SYN", '\SYN'),
-    ("ETB", '\ETB'),
-    ("CAN", '\CAN'),
-    ("EM", '\EM'),
-    ("SUB", '\SUB'),
-    ("ESC", '\ESC'),
-    ("FS", '\FS'),
-    ("GS", '\GS'),
-    ("RS", '\RS'),
-    ("US", '\US'),
-    ("SP", '\SP'),
-    ("DEL", '\DEL')
+  [ named "NUL" '\NUL',
+    named "SOH" '\SOH',
+    named "STX" '\STX',
+    named "ETX" '\ETX',
+    named "EOT" '\EOT',
+    named "ENQ" '\ENQ',
+    named "ACK" '\ACK',
+    named "BEL" '\BEL',
+    named "BS" '\BS',
+    named "HT" '\HT',
+    named "LF" '\LF',
+    named "VT" '\VT',
+    named "FF" '\FF',
+    named "CR" '\CR',
+    named "SO" '\SO',
+    named "SI" '\SI',
+    named "DLE" '\DLE',
+    named "DC1" '\DC1',
+    named "DC2" '\DC2',
+    named "DC3" '\DC3',
+    named "DC4" '\DC4',
+    named "NAK" '\NAK',
+    named "SYN" '\SYN',
+    named "ETB" '\ETB',
+    named "CAN" '\CAN',
+    named "EM" '\EM',
+    named "SUB" '\SUB',
+    named "ESC" '\ESC',
+    named "FS" '\FS',
+    named "GS" '\GS',
+    named "RS" '\RS',
+    named "US" '\US',
+    named "SP" '\SP',
+    named "DEL" '\DEL'
   ]
+  where
+    named name c =
+      NamedEscape (length name) (List.foldl' (\acc b -> acc * 256 + fromIntegral (fromEnum b)) 0 (name :: String)) (fromEnum c)
 
 -- | The characters after a promotion tick, after horizontal white space.
 isPromotionStart :: Char -> Bool
@@ -1312,12 +1329,11 @@ writeToken kinds ws n !kind startLine startCol endLine endCol startOff endOff at
   unsafeWrite ws (base + 3) (flagsWord atLS kind nameIx)
 {-# INLINE writeToken #-}
 
--- | Copy the first @n@ tokens into arrays of double size.
-grow :: STArray s Int LexTokenKind -> STUArray s Int Word64 -> Int -> ST s (Final s)
-grow kinds ws n = do
-  let cap = numElementsSTArray kinds
-  kinds' <- newSTArray (0, 2 * cap - 1) emptySlot
-  ws' <- unsafeNewArray_ (0, wordsPerToken * 2 * cap - 1)
+-- | Copy the first @n@ tokens into arrays with space for @cap@ tokens.
+grow :: STArray s Int LexTokenKind -> STUArray s Int Word64 -> Int -> Int -> ST s (Final s)
+grow kinds ws n cap = do
+  kinds' <- newSTArray (0, cap - 1) emptySlot
+  ws' <- unsafeNewArray_ (0, wordsPerToken * cap - 1)
   let copyKinds i
         | i >= n = pure ()
         | otherwise = do

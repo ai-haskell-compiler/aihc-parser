@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -170,7 +171,7 @@ module Aihc.Parser.Syntax.Core
   )
 where
 
-import Data.Bits (clearBit, countTrailingZeros, setBit, shiftL, shiftR, testBit, (.&.), (.|.))
+import Data.Bits (clearBit, countLeadingZeros, setBit, shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Char (GeneralCategory (..), generalCategory)
 import Data.List qualified as List
 import Data.Map qualified as Map
@@ -370,14 +371,21 @@ deleteExtension ext (ExtensionSet low middle high) =
 
 -- | The members of the set, in 'Extension' constructor order.
 extensionSetToList :: ExtensionSet -> [Extension]
-extensionSetToList (ExtensionSet low middle high) =
-  wordMembers 0 low (wordMembers 64 middle (wordMembers 128 high []))
+extensionSetToList = foldrExtensionSet (:) []
+
+-- | A right fold over the members, in 'Extension' constructor order. The
+-- function uses the members from the last to the first, and it does not make
+-- a list of them.
+foldrExtensionSet :: (Extension -> b -> b) -> b -> ExtensionSet -> b
+foldrExtensionSet f initial (ExtensionSet low middle high) =
+  go 0 low (go 64 middle (go 128 high initial))
   where
-    wordMembers base word rest
-      | word == 0 = rest
+    go !base !word !acc
+      | word == 0 = acc
       | otherwise =
-          let bit = countTrailingZeros word
-           in toEnum (base + bit) : wordMembers base (clearBit word bit) rest
+          let bit = 63 - countLeadingZeros word
+           in go base (clearBit word bit) (f (toEnum (base + bit)) acc)
+{-# INLINE foldrExtensionSet #-}
 
 memberExtension :: Extension -> ExtensionSet -> Bool
 memberExtension ext (ExtensionSet low middle high) =
@@ -698,10 +706,10 @@ applyImpliedExtensions extensions
     initial = mkExtensionSet extensions
     closure = go initial
     go current =
-      let settings = concatMap impliedBy (extensionSetToList current)
-          next = foldr applySettingToSet current settings
+      let next = foldrExtensionSet applyImplications current current
        in if next == current then current else go next
-    impliedBy ext = Map.findWithDefault [] ext impliedExtensionMap
+    applyImplications ext set =
+      foldr applySettingToSet set (Map.findWithDefault [] ext impliedExtensionMap)
 
 applySettingToSet :: ExtensionSetting -> ExtensionSet -> ExtensionSet
 applySettingToSet (EnableExtension ext) = insertExtension ext

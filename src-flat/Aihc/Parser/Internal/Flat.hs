@@ -79,11 +79,12 @@ flatParseDecl = runEntry (declParser <* eofTok)
 -- | The flatparse version of 'Aihc.Parser.parseModule'.
 flatParseModule :: ParserConfig -> Text -> FlatResult ([(SourceSpan, Text)], Module)
 flatParseModule cfg input =
-  case runTokens moduleParser (moduleExtensions cfg input) (flatModuleTokens cfg input) of
+  case runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input) of
     FlatUnsupported reason -> FlatUnsupported reason
     FlatParsed (ParseOk modu) -> FlatParsed ([], modu)
     FlatParsed (ParseErr errs) -> FlatParsed (errs, emptyModule)
   where
+    exts = moduleExtensions cfg input
     emptyModule =
       Module
         { moduleSourceSpan = noSourceSpan,
