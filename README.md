@@ -110,7 +110,8 @@ parsed = parseModule defaultConfig "main = pure ()"
 It also has `parseModuleImports`, which parses only the module header and the
 imports.
 
-The flat parser gives no warnings and no token trace.
+`parseModuleWithWarnings` gives the same warnings as the main parser for a module
+without errors. The flat parser gives no token trace.
 
 ## Caveats
 

@@ -226,6 +226,10 @@ test_operatorWhitespaceExtConflictWarnings =
       ("x = f $y\ny = g $$z", [("$", 7), ("$$", 7)]),
       ("x = f $ y", []),
       ("x = f$y", []),
+      -- A virtual layout token or a pragma is not the token before the operator.
+      ("x = case y of$z", []),
+      ("x = (do y;$z)", [("$", 11)]),
+      ("x = f {-# SCC \"a\" #-}$y", [("$", 22)]),
       ("x = (f)$y", []),
       ("x = f $! y", []),
       ("x = f % y", []),

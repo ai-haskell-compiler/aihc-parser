@@ -18,17 +18,24 @@
 --
 -- To use the two parsers in one module, import this module qualified.
 --
--- The flat parser gives no warnings and no token trace. The text of an error
--- message can be different from that of "Aihc.Parser".
+-- For a module without errors, the flat parser gives the same warnings as
+-- "Aihc.Parser". After an error, the warnings can be different, because the
+-- two parsers do not continue at the same token. The flat parser gives no token
+-- trace. The text of an error message can be different from that of
+-- "Aihc.Parser".
 module Aihc.Parser.Flat
   ( -- * Parsing modules
     parseModule,
+    parseModuleWithWarnings,
     parseModuleImports,
     readModuleHeaderExtensions,
 
     -- * Configuration
     ParserConfig (..),
     defaultConfig,
+
+    -- * Parser warnings
+    ParserWarning (..),
 
     -- * Parse results
     ParseResult (..),
@@ -43,7 +50,7 @@ module Aihc.Parser.Flat
   )
 where
 
-import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors)
+import Aihc.Parser (ParseResult (..), ParserConfig (..), ParserWarning (..), defaultConfig, formatParseErrors)
 import Aihc.Parser.Internal.Flat
 import Aihc.Parser.Syntax
 import Data.Text (Text)
@@ -60,6 +67,13 @@ import Data.Text (Text)
 -- module, and adds their extensions to those of the configuration.
 parseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 parseModule = flatParseModule
+
+-- | Parse a module and return the warnings of the parser with it.
+--
+-- A warning does not change the errors or the 'Module'. The warnings are in
+-- source order. The list is empty after an error in the module header.
+parseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module)
+parseModuleWithWarnings = flatParseModuleWithWarnings
 
 -- | Parse the module header and the imports of a module. The parser does not
 -- read the declarations, thus it is faster than 'parseModule' and does not

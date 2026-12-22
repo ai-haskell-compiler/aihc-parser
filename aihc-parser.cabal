@@ -96,7 +96,7 @@ library data
 -- same AST. Its public module is Aihc.Parser.Flat. The test suite runs it next
 -- to the main parser. It has this limit:
 --
--- * It gives no warnings and no token trace.
+-- * It gives no token trace.
 --
 -- It is a sublibrary, thus the main library does not include it.
 library flat
@@ -117,6 +117,7 @@ library flat
     Aihc.Parser.Internal.Flat.Pattern
     Aihc.Parser.Internal.Flat.Tokens
     Aihc.Parser.Internal.Flat.Type
+    Aihc.Parser.Internal.Flat.Warnings
 
   hs-source-dirs: src-flat
   build-depends:
@@ -188,6 +189,7 @@ test-suite spec
     Aihc.Parser.Internal.Flat.Pattern
     Aihc.Parser.Internal.Flat.Tokens
     Aihc.Parser.Internal.Flat.Type
+    Aihc.Parser.Internal.Flat.Warnings
     Aihc.Parser.Internal.FromTokens
     Aihc.Parser.Internal.Import
     Aihc.Parser.Internal.Module

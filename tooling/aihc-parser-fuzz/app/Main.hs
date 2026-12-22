@@ -12,7 +12,7 @@
 module Main (main) where
 
 import Aihc.Parser (ParseResult (..), ParserConfig (..), defaultConfig, formatParseErrors, parseModuleWithWarnings)
-import Aihc.Parser.Internal.Flat (flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions, lexFlatImportTokens, lexFlatTokens, tokensToList)
+import Aihc.Parser.Internal.Flat (flatParseModuleImports, flatParseModuleWithWarnings, flatReadModuleHeaderExtensions, lexFlatImportTokens, lexFlatTokens, tokensToList)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax (LanguageEdition (Haskell2010Edition), Module (..), applyExtensionSettings, languageEditionExtensions)
 import Control.Exception (evaluate)
@@ -42,13 +42,14 @@ main = do
     _ -> failure "import tokens: no TkEOF at the end"
 
   let (errors, warnings, modu) = parseModuleWithWarnings config source
-      (flatErrors, flatModu) = flatParseModule config source
+      (flatErrors, flatWarnings, flatModu) = flatParseModuleWithWarnings config source
   -- The text of the errors must not raise an exception.
   _ <- evaluate (T.length (T.pack (formatParseErrors name (Just source) errors <> formatParseErrors name (Just source) flatErrors)))
   _ <- evaluate (length (show warnings))
   case (null errors, null flatErrors) of
     (True, True) -> do
       same "module" modu flatModu
+      same "warnings" warnings flatWarnings
       case flatParseModuleImports config source of
         ParseOk imports -> same "imports" (moduleHead modu, moduleImports modu) imports
         ParseErr _ -> failure "imports: only flatParseModuleImports gives an error"

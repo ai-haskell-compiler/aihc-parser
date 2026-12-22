@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `parseModuleWithWarnings` and `ParserWarning` to `Aihc.Parser.Flat`.
+  For a module without errors, the flat parser gives the same warnings as the main parser.
+
+### Fixed
+
+- Do not give the warning `operator-whitespace-ext-conflict` for an operator directly after an empty implicit block.
+  Before, `parseModuleWithWarnings` gave the warning for `case x of$y`. GHC gives no warning.
+
 ## [10.0.0.0] - 2026-12-22
 
 ### Fixed
