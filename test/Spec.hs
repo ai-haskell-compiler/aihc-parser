@@ -817,7 +817,10 @@ test_flatRarePragmas = do
       "f = \\ {-# FOO #-} cases A -> b\n",
       -- The parse-error rule does not close a block before a bracket.
       "f = a where [| b |]\n",
-      "f = a\n  where\n   [| b |]\n"
+      "f = a\n  where\n   [| b |]\n",
+      -- The exponent is too large.
+      "f = 1e100001\n",
+      "f = 1.5e-100001\n"
     ]
   where
     checkFlatFails input = do

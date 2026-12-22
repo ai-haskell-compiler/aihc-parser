@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Give an error for a float literal with an exponent of more than 100000, or less than -100000.
+  Before, a literal such as `1e-9999999999` used all the time and the memory, because the value is an exact `Rational`.
+  Also, a very large exponent of a hexadecimal float gave an incorrect value.
+- Read open parentheses, brackets, and braces without a close in linear time in a pattern.
+  Before, the time was quadratic. For example, a declaration with 800 open parentheses took some seconds.
 - End the source span of an implicit layout block at the last token of the block.
   Before, a virtual `}` before a new line, a closing delimiter, or a keyword such as `in` had the span of the next token.
   Thus the span of a block, and of each construct that ends with a block, went into the next token.

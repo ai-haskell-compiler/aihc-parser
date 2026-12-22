@@ -400,7 +400,7 @@ listPatternParser = withSpanAnn PSourceSpan $ do
 -- around each intermediate view pattern.
 subpatternWithBareViewParser :: TokParser Pattern
 subpatternWithBareViewParser = do
-  mResult <- MP.optional . MP.try $ do
+  mResult <- optionalInDelimiters $ do
     expr <- exprParser
     tok <- peekToken
     case lexTokenKind tok of
@@ -487,7 +487,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
     -- Uses exprParser which stops before '->', then checks for the arrow.
     -- Returns Nothing if the content is not a view pattern.
     viewPatternParser :: LexTokenKind -> TokParser (Maybe Pattern)
-    viewPatternParser closeTok = MP.optional . MP.try $ do
+    viewPatternParser closeTok = optionalInDelimiters $ do
       expr <- exprParser <* lookAhead (expectedTok TkReservedRightArrow)
       expectedTok TkReservedRightArrow
       inner <- subpatternWithBareViewParser

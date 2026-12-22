@@ -46,6 +46,10 @@ timeoutMicros = 1000000
 generatedCaseSize :: Int
 generatedCaseSize = 200
 
+-- | The number of parentheses without a close. Keep the source below 10KiB.
+openParenSize :: Int
+openParenSize = 4000
+
 -- | Depth for nested list-pattern cases. Keep the source below 10KiB.
 listPatternSize :: Int
 listPatternSize = 4000
@@ -322,6 +326,9 @@ generatedPerfCases =
       (mkExprModule (malformedNestedLetExpr generatedCaseSize))
       StatusFail
       "",
+    -- Open parentheses at the start of a declaration must not be read again
+    -- at each level.
+    mkGeneratedPerfCaseWithStatus "open-parens" (T.replicate openParenSize "(") StatusFail "",
     -- Nested patterns must reuse the expression parse.
     mkGeneratedPerfCaseFull
       "nested-list-pattern"
