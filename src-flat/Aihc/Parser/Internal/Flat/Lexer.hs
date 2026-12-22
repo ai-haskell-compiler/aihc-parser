@@ -431,7 +431,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
                   | isIdentStart c -> identifierAt p c w
                   | isSymbolicOpChar c -> operatorAt p c prev hadTriv
                   | otherwise -> needOldLexer p
-          | isAsciiIdentStart b -> identifierAt p (chr (fromIntegral b)) 1
+          | isAsciiIdentStart b, !c <- chr (fromIntegral b) -> identifierAt p c 1
           | isAsciiDigit b -> numberAt p
         45
           -- With these extensions, the old lexer can make a negative
@@ -626,7 +626,7 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
         b1 = byteAt e
         intToken
           | e - p > 18 = step e (TkInteger (integerValue 10 p e) TInteger)
-          | otherwise = step e (TkInteger (toInteger (digitsValue p e 0)) TInteger)
+          | !value <- toInteger (digitsValue p e 0) = step e (TkInteger value TInteger)
 
     -- A decimal float. The arguments are the start, the end of the whole
     -- part, the start and the end of the fraction digits after the @.@

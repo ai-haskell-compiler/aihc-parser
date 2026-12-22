@@ -22,6 +22,7 @@ where
 
 import Aihc.Parser.Internal.Common (TokParser, isConLikeName, isExtensionEnabled, liftCheck, nameToUnqualified)
 import Aihc.Parser.Syntax.Core
+import Control.Monad ((<$!>))
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 
@@ -40,14 +41,14 @@ checkPattern expr = do
 -- interpreted as a valid pattern.
 checkPatternWith :: Bool -> Expr -> Either Text Pattern
 checkPatternWith nPlusK expr = case expr of
-  ESourceSpan ann sub -> fmap (PSourceSpan ann) (checkPattern' sub)
+  ESourceSpan ann sub -> PSourceSpan ann <$!> checkPattern' sub
   EPragma pragma _ -> checkPragmaPattern pragma
   -- Variables and constructors
   EVar name
     | nameText name == "_" -> Right PWildcard
-    | isConLikeName name -> Right (PCon name [] [])
+    | isConLikeName name -> Right $! PCon name [] []
     | isJust (nameQualifier name) -> Left "unexpected qualified name in pattern"
-    | otherwise -> Right (PVar (nameToUnqualified name))
+    | otherwise -> Right $! PVar (nameToUnqualified name)
   EImplicitParam {} -> Left "unexpected implicit parameter in pattern"
   ETypeSyntax form ty -> Right (PTypeSyntax form ty)
   -- Parenthesized expression
@@ -56,27 +57,27 @@ checkPatternWith nPlusK expr = case expr of
   -- the AST, matching the shape produced by the dedicated pattern parser.
   EParen inner
     | Just vp <- asViewPat nPlusK inner -> Right (PParen vp)
-    | otherwise -> PParen <$> checkPattern' inner
+    | otherwise -> PParen <$!> checkPattern' inner
   -- Tuple
   ETuple fl elems
     | Just tupleCon <- tupleConstructorPattern fl elems -> Right tupleCon
     | otherwise -> do
         pats <- traverse (checkTupleElement nPlusK) elems
-        Right (PTuple fl pats)
+        Right $! PTuple fl pats
   -- List
-  EList elems -> PList <$> traverse checkPattern' elems
+  EList elems -> PList <$!> traverse checkPattern' elems
   -- Unboxed sum
-  EUnboxedSum i n e -> PUnboxedSum i n <$> checkPattern' e
+  EUnboxedSum i n e -> PUnboxedSum i n <$!> checkPattern' e
   -- View pattern: @expr -> pat@.
   EViewPat l r -> do
     rPat <- checkPattern' r
-    Right (PView l rPat)
+    Right $! PView l rPat
   -- Infix: only constructor operators (starting with ':') are valid in patterns.
   EInfix l op r
     | isConLikeOp op -> do
         lPat <- checkPattern' l
         rPat <- checkPattern' r
-        Right (PInfix lPat op rPat)
+        Right $! PInfix lPat op rPat
     | nPlusK,
       Just pat <- nPlusKPattern l op r ->
         Right pat
@@ -84,7 +85,7 @@ checkPatternWith nPlusK expr = case expr of
   -- Type signature
   ETypeSig e ty -> do
     pat <- checkPattern' e
-    Right (PTypeSig pat ty)
+    Right $! PTypeSig pat ty
   -- Negation (must be a literal)
   ENegate inner -> checkNegLitPattern inner
   -- Application: accumulate arguments into PCon
@@ -92,8 +93,8 @@ checkPatternWith nPlusK expr = case expr of
     fPat <- checkPattern' f
     xPat <- checkPattern' x
     case peelPatternSourceSpan fPat of
-      PCon name typeArgs args -> Right (PCon name typeArgs (args ++ [xPat]))
-      PBuiltinCon con typeArgs args -> Right (PBuiltinCon con typeArgs (args ++ [xPat]))
+      PCon name typeArgs args -> Right $! PCon name typeArgs (args ++ [xPat])
+      PBuiltinCon con typeArgs args -> Right $! PBuiltinCon con typeArgs (args ++ [xPat])
       _ -> Left "invalid pattern: application of non-constructor"
   -- Record construction -> record pattern
   ERecordCon name fields wc -> do
@@ -137,8 +138,8 @@ checkPatternWith nPlusK expr = case expr of
   ETypeApp fun ty -> do
     funPat <- checkPattern' fun
     case peelPatternSourceSpan funPat of
-      PCon name typeArgs args -> Right (PCon name (typeArgs ++ [ty]) args)
-      PBuiltinCon con typeArgs args -> Right (PBuiltinCon con (typeArgs ++ [ty]) args)
+      PCon name typeArgs args -> Right $! PCon name (typeArgs ++ [ty]) args
+      PBuiltinCon con typeArgs args -> Right $! PBuiltinCon con (typeArgs ++ [ty]) args
       _ -> Left "unexpected type application in pattern"
   ETHExpQuote {} -> Left "unexpected Template Haskell expression quote in pattern"
   ETHTypedQuote {} -> Left "unexpected Template Haskell typed quote in pattern"
@@ -177,7 +178,7 @@ checkNegLitPattern :: Expr -> Either Text Pattern
 checkNegLitPattern inner = case inner of
   EInt n nt repr -> Right (PNegLit (LitInt n nt repr))
   EFloat x ft repr -> Right (PNegLit (LitFloat x ft repr))
-  ESourceSpan ann sub -> fmap (PSourceSpan ann) (checkNegLitPattern sub)
+  ESourceSpan ann sub -> PSourceSpan ann <$!> checkNegLitPattern sub
   _ -> Left "negation in pattern requires a numeric literal"
 
 -- | Try to interpret @l op r@ as an n+k pattern such as @n+1@.

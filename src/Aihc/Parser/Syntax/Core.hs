@@ -384,7 +384,8 @@ foldrExtensionSet f initial (ExtensionSet low middle high) =
       | word == 0 = acc
       | otherwise =
           let bit = 63 - countLeadingZeros word
-           in go base (clearBit word bit) (f (toEnum (base + bit)) acc)
+              !ext = toEnum (base + bit)
+           in go base (clearBit word bit) (f ext acc)
 {-# INLINE foldrExtensionSet #-}
 
 memberExtension :: Extension -> ExtensionSet -> Bool

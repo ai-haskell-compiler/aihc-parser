@@ -170,14 +170,12 @@ moduleNameParser =
 
 isModuleName :: Text -> Bool
 isModuleName name =
-  case T.splitOn "." name of
-    [] -> False
-    segments -> all isConstructorIdentifier segments
-  where
-    isConstructorIdentifier txt =
-      case T.uncons txt of
-        Just (c, _) -> isUpper c
-        Nothing -> False
+  case T.uncons name of
+    Just (c, _)
+      | isUpper c ->
+          let rest = T.dropWhile (/= '.') name
+           in T.null rest || isModuleName (T.drop 1 rest)
+    _ -> False
 
 identifierNameParser :: P Name
 identifierNameParser = tokenSatisfy identifierName

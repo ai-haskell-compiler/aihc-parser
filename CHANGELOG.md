@@ -81,6 +81,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   A failure of the parser now allocates no memory. The parser makes approximately 2.5 failures for each token, for example when an optional part is not in the input.
   `aihc-parser:flat` does not depend on `flatparse` and `bytestring` now.
   On the Stackage benchmark, the full flat parse allocates approximately 19% less memory and uses approximately 21% less time.
+- Make the flat parser make fewer partial applications and thunks.
+  Each parser function is now marked as one-shot. Thus GHC compiles a parser with arguments to one function that takes all the arguments.
+  On the Stackage benchmark, the full flat parse allocates approximately 8% less memory.
 
 ## [9.0.0.3] - 2026-12-20
 
