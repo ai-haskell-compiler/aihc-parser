@@ -36,7 +36,7 @@ module Aihc.Parser.Internal.Flat.Lexer
   )
 where
 
-import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), flagsWord, packPositions, wordsPerToken)
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), classCloser, flagsWord, layoutClassOf, packPositions, wordsPerToken)
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
@@ -1224,8 +1224,9 @@ data OldLexerResult
 -- | The states of the rule that stops 'lexFlatImportTokens' after the
 -- imports. A positive state is the column of the module body: the lexer
 -- stops at the first token at the start of a line, at this column or to
--- its left, that is not @import@. This is the layout rule of the module
--- body: such a token starts a new item, or it closes the body.
+-- its left, that is not @import@, a comma, or a closing bracket. This is the
+-- layout rule of the module body: such a token starts a new item, or it closes
+-- the body.
 stopNever, stopStart, stopInHeader, stopAfterWhere, stopNow :: Int
 
 -- | Never stop. This is the state for a module body with explicit braces:
@@ -1258,7 +1259,7 @@ nextStopState stop kind col atLineStart =
       | otherwise -> stop
     _
       | stop > 0 ->
-          if atLineStart && col <= stop && kind /= TkKeywordImport
+          if atLineStart && col <= stop && kind /= TkKeywordImport && not (isListTail kind)
             then stopNow
             else stop
       | stop == stopNever -> stopNever
@@ -1269,6 +1270,10 @@ nextStopState stop kind col atLineStart =
       | kind == TkSpecialLBrace -> stopNever
       | kind == TkKeywordImport -> col
       | otherwise -> stopNow
+  where
+    -- A comma or a closing bracket cannot start an item. It is an error in
+    -- the import before it, and the parser continues at the next item.
+    isListTail k = k == TkSpecialComma || k /= TkEOF && layoutClassOf k == classCloser
 
 -- | Update the stop rule for the next token. The result is 'True' if the
 -- lexer must stop before the token.

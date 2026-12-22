@@ -26,7 +26,9 @@
 --   they must be the same up to the last token, which is 'TkEOF', and
 -- * the module header and the imports of 'Flat.parseModuleImports' with the
 --   module header and the imports of the megaparsec parser, if the
---   megaparsec parser gives no errors.
+--   megaparsec parser gives no errors, and
+-- * the errors and the imports of 'Flat.parseModuleImports' with those of
+--   'Flat.parseModule', if the megaparsec parser gives errors.
 module BothParsers
   ( module Aihc.Parser,
     parseExpr,
@@ -55,6 +57,7 @@ import Aihc.Parser.Flat qualified as Flat
 import Aihc.Parser.Internal.Flat (lexFlatImportTokens, lexFlatTokens, tokensToList)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax (Decl, Expr, Extension, Module (..), Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
+import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -139,14 +142,21 @@ checkHeaderExtensions name cfg input value
 
 -- | Compare the module header and the imports of 'Flat.parseModuleImports'
 -- with the result of the megaparsec parser, then give the value. If the
--- megaparsec parser gives errors, the result of 'Flat.parseModuleImports' is
--- not examined: it does not parse the declarations, which can have the
--- errors.
+-- megaparsec parser gives errors, compare with 'Flat.parseModule'. Then
+-- 'Flat.parseModuleImports' must give the first errors, or the first imports:
+-- it does not parse the declarations, which can have the other errors.
 checkImports :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> a -> a
 checkImports name cfg input (errs, modu) value
   | not (isTokenPrefix importTokens fullTokens) =
       disagree (name <> " (import tokens)") cfg input (show fullTokens) (show importTokens)
-  | not (null errs) = value
+  | not (null errs) =
+      let (flatErrs, flatModu) = Flat.parseModule cfg input
+          agrees = case Flat.parseModuleImports cfg input of
+            ParseErr importErrs -> not (null importErrs) && importErrs `isPrefixOf` flatErrs
+            ParseOk (_, imports) -> imports `isPrefixOf` moduleImports flatModu
+       in if agrees
+            then value
+            else disagree (name <> " (imports)") cfg input (show (flatErrs, moduleImports flatModu)) (showResult (Flat.parseModuleImports cfg input))
   | otherwise =
       case Flat.parseModuleImports cfg input of
         ParseOk actual

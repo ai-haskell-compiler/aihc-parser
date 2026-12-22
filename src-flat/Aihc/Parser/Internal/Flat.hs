@@ -95,11 +95,17 @@ flatParseModule cfg input =
 -- For a module that 'Aihc.Parser.parseModule' parses without errors, the
 -- result is the same as 'moduleHead' and 'moduleImports' of the module.
 --
+-- After an error in an import, the parser continues at the next import, as
+-- 'flatParseModule' does. The result is then a 'ParseErr' with each error.
+--
 -- The lexer stops after the imports (see 'lexFlatImportTokens'), thus this
 -- function does not lex the declarations.
 flatParseModuleImports :: ParserConfig -> Text -> ParseResult (Maybe ModuleHead, [ImportDecl])
 flatParseModuleImports cfg input =
-  runTokens moduleImportsParser exts (lexFlatImportTokens (parserSourceName cfg) exts input)
+  case runTokens moduleImportsParser exts (lexFlatImportTokens (parserSourceName cfg) exts input) of
+    ParseOk ([], result) -> ParseOk result
+    ParseOk (errs, _) -> ParseErr errs
+    ParseErr errs -> ParseErr errs
   where
     exts = moduleExtensions cfg input
 

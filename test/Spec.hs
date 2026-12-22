@@ -325,6 +325,11 @@ buildTests = do
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
+            testCase "the flat parser continues after a token that cannot follow an import" test_flatTokenAfterImport,
+            testCase "the flat parser continues the imports after an item that is not an import" test_flatWrongItemInImports,
+            testCase "the flat parser gives one error for the imports after a declaration" test_flatImportsAfterDeclaration,
+            testCase "the flat parser stops at a line to the left of the module" test_flatLineLeftOfModule,
+            testCase "the flat import parser gives the errors of the imports" test_flatImportErrors,
             testCase "a bracket does not stop the layout rule" test_layoutInBrackets,
             testCase "a declaration pragma opens the block of a module without a header" test_moduleBlockAtPragma,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
@@ -844,6 +849,97 @@ test_flatBracedMultiWayIf =
       "f = do\n  if a then do\n    y <- if { | p -> q }\n    if b\n    then c\n    else d\n  else e\n",
       "f = if a then b else do\n  if { | p -> if c then d else e }\n  if g\n  then h\n  else i\n"
     ]
+
+-- | A token after a complete import is an error at the token. The parser then
+-- continues at the next import. Before the fix, the token started the
+-- declarations, and each later import gave an error.
+test_flatTokenAfterImport :: Assertion
+test_flatTokenAfterImport =
+  mapM_
+    checkFlatRecovery
+    [ ("import A as B C\nimport D\nf = 1\n", [(1, 15)], ["A", "D"], 1),
+      -- The tokens after the import can be the start of a declaration.
+      ("import A B (c))\nimport D\nf = 1\n", [(1, 10)], ["A", "D"], 1),
+      ("{-# LANGUAGE TemplateHaskell #-}\nimport A B (c)\nimport D\nf = 1\n", [(2, 10)], ["A", "D"], 1),
+      -- The tokens after the import can be a full declaration or an import.
+      ("import A f = 1\nimport D\n", [(1, 10)], ["A", "D"], 0),
+      ("import A import B\nimport D\n", [(1, 10)], ["A", "D"], 0),
+      ("import A\n  import B\nimport D\n", [(2, 3)], ["A", "D"], 0),
+      ("import A )\nimport D\n", [(1, 10)], ["A", "D"], 0),
+      ("import A\n)\nimport D\n", [(2, 1)], ["A", "D"], 0),
+      ("import A B; import D; f = 1", [(1, 10)], ["A", "D"], 1),
+      ("import; import D; f = 1", [(1, 7)], ["D"], 1),
+      ("{import A B; import D; f = 1}", [(1, 11)], ["A", "D"], 1),
+      ("import A B\nimport C D\nimport E\nf = )\ng = 1\n", [(1, 10), (2, 10), (4, 5)], ["A", "C", "E"], 1)
+    ]
+
+-- | An item that is not an import and not a declaration does not end the
+-- imports.
+test_flatWrongItemInImports :: Assertion
+test_flatWrongItemInImports =
+  mapM_
+    checkFlatRecovery
+    [ ("import A\nimprt B\nimport C\nimport D\nf = 1\n", [(2, 7)], ["A", "C", "D"], 1),
+      ("A\nimport B\nx\nimport C\nimport D\n", [(1, 1), (3, 1)], ["B", "C", "D"], 0),
+      ("{import A; imprt B; import C; import D; f = 1}", [(1, 19)], ["A", "C", "D"], 1)
+    ]
+
+-- | A line to the left of the block of the module ends the block. The parser
+-- must not continue at a later token that is at the indentation of the block
+-- but in a different item.
+test_flatLineLeftOfModule :: Assertion
+test_flatLineLeftOfModule =
+  mapM_
+    checkFlatRecovery
+    [ (" import A\nimport B\nf = x\n where\n x = 1\n", [(2, 1)], ["A"], 0),
+      ("  f = 1\ng = do\n  x )\n  y )\n", [(2, 1)], [], 1)
+    ]
+
+-- | A declaration ends the imports. The imports together after it have the
+-- same cause, thus they give one error.
+test_flatImportsAfterDeclaration :: Assertion
+test_flatImportsAfterDeclaration =
+  mapM_
+    checkFlatRecovery
+    [ ("import A\nf = 1\nimport B\nimport C\ng = 2\n", [(3, 1)], ["A"], 2),
+      ("f = 1\nimport B\nimport C\ng = 2\nimport D\nimport E\n", [(2, 1), (5, 1)], [], 2),
+      ("{f = 1; import B; import C; g = 2}", [(1, 9)], [], 2)
+    ]
+
+-- | The errors of 'flatParseModuleImports' are the errors of
+-- 'flatParseModule' in the imports.
+test_flatImportErrors :: Assertion
+test_flatImportErrors =
+  mapM_
+    check
+    [ "import A as B C\nimport D\nf = 1\n",
+      "import A )\nimport D\nf = 1\n",
+      "import A B\nimport\nimport D\nf = 1\n",
+      "import A (b,\nf = 1\n",
+      "import A B; import; import D; f = 1\n",
+      "import A (\n)\nimport D\nf = 1\n",
+      "import A (b\n, c)\nimport D\nf = 1\n",
+      "  import A (\n b)\n"
+    ]
+  where
+    check input = do
+      let errs = fst (flatParseModule defaultConfig input)
+      assertBool ("expected an error of " <> show input) (not (null errs))
+      case flatParseModuleImports defaultConfig input of
+        ParseErr importErrs -> assertEqual ("import errors of " <> show input) errs importErrs
+        ParseOk imports -> assertFailure ("expected errors in the imports of " <> show input <> ", got: " <> show imports)
+
+-- | The flat parser must give errors at these lines and columns only. The
+-- module must have these imports and this count of declarations. The
+-- megaparsec parser must also give an error, but its errors are not examined.
+checkFlatRecovery :: (Text, [(Int, Int)], [Text], Int) -> Assertion
+checkFlatRecovery (input, expectedErrs, expectedImports, expectedDecls) = do
+  let (errs, modu) = flatParseModule defaultConfig input
+      positions = [(sourceSpanStartLine sp, sourceSpanStartCol sp) | (sp@SourceSpan {}, _) <- errs]
+  assertEqual ("errors of " <> show input <> ": " <> show errs) expectedErrs positions
+  assertEqual ("imports of " <> show input) expectedImports (map importDeclModule (moduleImports modu))
+  assertEqual ("declarations of " <> show input) expectedDecls (length (moduleDecls modu))
+  assertBool ("expected an error of the megaparsec parser for " <> show input) (not (null (fst (parseModule defaultConfig input))))
 
 -- | The two parsers must parse the module without an error, and must give
 -- the same module.

@@ -1292,12 +1292,22 @@ type ItemErrors = [(Int, ParseFailure)]
 --
 -- The check for the end of the block comes after an item fails. Thus an item
 -- that does not fail has no additional work.
+--
+-- An import can come after items that all failed, as in @imprt A@ before
+-- @import B@. Then the items end before the import, thus the caller can read
+-- the import. In all other cases, the items end at the end of the block.
 recoverItems :: ItemErrors -> P a -> P (ItemErrors, [a])
 recoverItems = recoverItemsWith False
 {-# INLINE recoverItems #-}
 
 -- | The same as 'recoverItems', but the items also end at a token that cannot
 -- start an item.
+--
+-- A separator or the end of the block must come after each item. If a
+-- different token comes after an item, as in @import A B@, the error is at
+-- the token, and the parser continues at the next item. Without this rule, the
+-- items would end at the token, and the caller would read it as the start of
+-- a declaration.
 recoverLeadingItems :: ItemErrors -> P a -> P (ItemErrors, [a])
 recoverLeadingItems = recoverItemsWith True
 {-# INLINE recoverLeadingItems #-}
@@ -1315,27 +1325,63 @@ recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
       skipSemicolons
       result <- P.recover (ItemParsed <$> item) (\j far expected -> pure (ItemFailed j far expected))
       case result of
-        ItemParsed parsed -> go errs (parsed : acc)
+        ItemParsed parsed
+          | stopAtOtherItem -> do
+              ended <- atItemEnd
+              next <- if ended then pure (Just errs) else skipToNextItem True 0 ExpectedUnknown errs
+              case next of
+                Nothing -> pure (errs, reverse (parsed : acc))
+                Just errs' -> go errs' (parsed : acc)
+          | otherwise -> go errs (parsed : acc)
         ItemFailed j far expected -> do
           start <- tokIndex
           next <-
             if stopAtOtherItem && j == start
               then pure Nothing
-              else skipToNextItem far expected errs
+              else skipToNextItem stopAtOtherItem far expected errs
           case next of
             Nothing -> pure (errs, reverse acc)
-            Just errs' -> go errs' acc
+            Just errs' -> do
+              skipSemicolons
+              atImport <- nextTokenIs TkKeywordImport
+              if atImport && null acc && not stopAtOtherItem
+                then pure (errs', [])
+                else go errs' acc
 {-# INLINE recoverItemsWith #-}
 
+-- | 'True' if the item before the next index is complete: the next token is a
+-- separator, the @}@ of explicit braces or the end of the input, or the next
+-- token starts a new item of the block or closes the block. A closing bracket
+-- does not complete an item, although the token primitives do not see it.
+atItemEnd :: P Bool
+atItemEnd = do
+  i <- tokIndex
+  env <- P.ask
+  grant <- P.get
+  let ends j =
+        case kindAtIndex env j of
+          TkEOF -> True
+          TkSpecialSemicolon -> True
+          kind
+            | CtxImplicit indent _ _ : _ <- envLayout env ->
+                atLineStartAt (envTokens env) j
+                  && colAtIndex env j <= indent
+                  && layoutClassAt (envTokens env) j /= classCloser
+                  || isPragmaAt env j && ends (j + 1)
+            | otherwise -> kind == TkSpecialRBrace || isPragmaAt env j && ends (j + 1)
+  pure $! ends (max i (grantIndex grant))
+
 -- | Go from the start of an item that failed to the next item of the block of
--- the module. The arguments are the index of the farthest token that the
--- item reached, what the parser expected there, and the errors before it. The
--- result is the errors with the new error, or 'Nothing' at the end of the
--- block. At the end of the block, the parser does not move.
+-- the module. The arguments are whether the item is an import, the index of the
+-- farthest token that the item reached, what the parser expected there, and
+-- the errors before it. The result is the errors with the new error, or
+-- 'Nothing' at the end of the block. At the end of the block, the parser does
+-- not move.
 --
 -- * In an implicit layout block, the next item starts at the next token that
 --   gets a virtual @;@ in this block. The search ignores a @;@ token, because
---   it can be a part of an inner block.
+--   it can be a part of an inner block. But an import has no inner block, thus
+--   the next item after an import can also start at a @;@ token.
 --
 --   The search starts at the failed item and not at the failure. After a
 --   missing closing brace, the parser reads into the next item, because
@@ -1343,11 +1389,19 @@ recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
 --   failure. For the same reason, the parser can find an error again. Thus an
 --   error is new only if it comes after the last error.
 --
+--   A line to the left of the block ends the search at the end of the input,
+--   because it ends the block. This occurs if only the first item of the
+--   module has an indentation. A later token at the same indentation is then
+--   a part of an item, and an error in it is not a real error.
+--
 -- * In explicit braces, the next item starts at the next @;@ outside the
 --   braces that the failed item opened. The search ignores the other
 --   brackets, because an error is frequently a missing bracket.
-skipToNextItem :: Int -> Expected -> ItemErrors -> P (Maybe ItemErrors)
-skipToNextItem failIndex0 itemExpected errs = do
+--
+-- * An @import@ that is not in the import section gives one error together
+--   with the imports directly after it. They have the same cause.
+skipToNextItem :: Bool -> Int -> Expected -> ItemErrors -> P (Maybe ItemErrors)
+skipToNextItem isImport failIndex0 itemExpected errs = do
   i <- tokIndex
   env <- P.ask
   grant <- P.get
@@ -1368,18 +1422,26 @@ skipToNextItem failIndex0 itemExpected errs = do
             Just TkSpecialSemicolon -> True
             Just TkSpecialLBrace -> True
             _ -> False
+      -- The item failed at its first token, and the token is @import@.
+      isMisplacedImport = not isImport && failIndex == start && kindAtIndex env start == TkKeywordImport
+      skipsItemAt j = isMisplacedImport && kindAtIndex env (skipPragmaTokens toks j) == TkKeywordImport
       previousKind j
         | j < 0 = Nothing
         | isPragmaAt env j = previousKind (j - 1)
         | otherwise = Just (kindAtIndex env j)
-      nextLayoutItem indent semis depth = go (start + 1)
+      isLeftOf indent j = atLineStartAt toks j && colAtIndex env j < indent
+      nextLayoutItem indent semis depth = go start
         where
           go j
             | j >= eof = eof
+            | isLeftOf indent j = eof
+            | isImport && j >= failIndex && kindAtIndex env j == TkSpecialSemicolon = j
+            | j == start = go (j + 1)
             | startsLayoutItem env indent semis j
                 && not (closedByToken env indent depth False j)
                 -- A comma cannot start an item. It is a part of a list.
-                && kindAtIndex env j /= TkSpecialComma =
+                && kindAtIndex env j /= TkSpecialComma
+                && not (skipsItemAt j) =
                 j
             | otherwise = go (j + 1)
       nextBracedItem = go (0 :: Int) start
@@ -1393,7 +1455,7 @@ skipToNextItem failIndex0 itemExpected errs = do
                     | open == 0 -> j
                     | otherwise -> go (open - 1) (j + 1)
                   TkSpecialSemicolon
-                    | open == 0 && j >= failIndex -> j
+                    | open == 0 && j >= failIndex && not (skipsItemAt (j + 1)) -> j
                   _ -> go open (j + 1)
       -- The parser is at the next item. The state shows that the parser took
       -- the virtual @;@ before the item.
@@ -1408,11 +1470,14 @@ skipToNextItem failIndex0 itemExpected errs = do
     _ | start >= eof -> pure Nothing
     CtxImplicit indent semis depth : _ ->
       let next = nextLayoutItem indent semis depth
-       in if failIndex == next
+          layoutEndsItem =
+            failIndex == next && kindAtIndex env next /= TkSpecialSemicolon
+              || failIndex /= start && isLeftOf indent failIndex
+       in if layoutEndsItem
             then
               -- The parser needed more tokens, but the layout rule ended the
               -- item. The error is at the last token of the item.
-              continueAt next (next - 1) (unexpectedEnd toks next expected)
+              continueAt next (failIndex - 1) (unexpectedEnd toks failIndex expected)
             else continueAt next failIndex (unexpectedToken toks failIndex expected)
     _
       | kindAtIndex env start == TkSpecialRBrace -> pure Nothing

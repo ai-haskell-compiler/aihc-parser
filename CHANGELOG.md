@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Give an error for a token directly after an import, as GHC does.
+  Before, the parsers accepted a second item without a separator, such as `import A import B` or `import A f = 1` on one line.
+- Continue at the next import after an error at the end of an import, in the flat parser and in the main parser.
+  Before, the main parser stopped. The flat parser started the declarations, thus each later import gave a false error.
+  For example, `import M as T T` with eight imports after it gave nine errors in the flat parser. Now it gives one error, and the module has the other imports.
+  The error is now at the first incorrect token. For example, the error in `import A B (c))` is at `B`, not at the last `)`.
+- Continue the imports in the flat parser after an item that is not an import and not a declaration, such as `imprt A`.
+- Give one error in the flat parser for the imports together after a declaration. Before, each import gave an error.
+- Stop the flat parser at a line to the left of the module body, which ends the body.
+  Before, the parser continued at a later token with the indentation of the body, and could give false errors. This occurs, for example, if only the first import has an indentation.
+- Give a `ParseErr` with all errors of the imports in `parseModuleImports` of the flat parser.
+  Before, the function gave only the first error. For an error at the end of an import, it gave a `ParseOk` without the subsequent imports.
+
 ## [10.0.0.0] - 2026-12-22
 
 ### Fixed
