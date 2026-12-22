@@ -47,13 +47,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** Put a `PParen` around the `POr` of an or-pattern in parentheses.
   `(A; B)` is now `PParen (POr [A, B])`, and a `POr` without a `PParen` has no parentheses. Before, `(A; B)` was `POr [A, B]`.
 - Add the public sublibrary `aihc-parser:flat`.
-  It has a second parser for the full grammar, in the internal module `Aihc.Parser.Internal.Flat`. It makes the same AST as the main parser, with the same source spans.
+  It has a second parser for the full grammar, in the module `Aihc.Parser.Flat`. It makes the same AST as the main parser, with the same source spans.
   On the Stackage benchmark, it uses approximately a quarter of the time of the main parser, and approximately an eighth of the allocations.
   The functions of `Aihc.Parser` do not use the flat parser, and the main library does not include it.
-  - `flatParseModule`, `flatParseDecl`, `flatParseExpr`, `flatParsePattern`, `flatParseType`, and `flatParseSignatureType` have the same arguments and result types as the functions of `Aihc.Parser`.
-  - `flatParseModuleImports` parses only the module header and the imports.
-  - `flatReadModuleHeaderExtensions` reads only the LANGUAGE and OPTIONS pragmas at the top of a module.
-  - After an error in an import or a declaration, `flatParseModule` continues at the next top-level item. An error tells what the parser expected, and in which context.
+  - `parseModule`, `parseDecl`, `parseExpr`, `parsePattern`, `parseType`, and `parseSignatureType` have the same names, arguments, and result types as the functions of `Aihc.Parser`.
+  - `parseModuleImports` parses only the module header and the imports.
+  - `readModuleHeaderExtensions` reads only the LANGUAGE and OPTIONS pragmas at the top of a module.
+  - After an error in an import or a declaration, `parseModule` continues at the next top-level item. An error tells what the parser expected, and in which context.
   - It gives no warnings and no token trace.
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.

@@ -6,6 +6,8 @@
 -- the megaparsec parser and the flat parser on the same input, and
 -- gives the result of the megaparsec parser.
 --
+-- The flat parser runs through its public module, "Aihc.Parser.Flat".
+--
 -- If the two parsers disagree, the result is an exception that shows the
 -- input and the two results. The parsers agree when:
 --
@@ -22,7 +24,7 @@
 --   extensions of the old reader, and
 -- * the tokens of 'lexFlatImportTokens' with the tokens of 'lexFlatTokens':
 --   they must be the same up to the last token, which is 'TkEOF', and
--- * the module header and the imports of 'flatParseModuleImports' with the
+-- * the module header and the imports of 'Flat.parseModuleImports' with the
 --   module header and the imports of the megaparsec parser, if the
 --   megaparsec parser gives no errors.
 module BothParsers
@@ -49,38 +51,27 @@ import Aihc.Parser hiding
     parseType,
   )
 import Aihc.Parser qualified as Megaparsec
-import Aihc.Parser.Internal.Flat
-  ( flatParseDecl,
-    flatParseExpr,
-    flatParseModule,
-    flatParseModuleImports,
-    flatParsePattern,
-    flatParseSignatureType,
-    flatParseType,
-    flatReadModuleHeaderExtensions,
-    lexFlatImportTokens,
-    lexFlatTokens,
-    tokensToList,
-  )
+import Aihc.Parser.Flat qualified as Flat
+import Aihc.Parser.Internal.Flat (lexFlatImportTokens, lexFlatTokens, tokensToList)
 import Aihc.Parser.Internal.Testing (LexToken (..), LexTokenKind (..), readModuleHeaderExtensions, scanRawTokens)
 import Aihc.Parser.Syntax (Decl, Expr, Extension, Module (..), Pattern, SourceSpan, Type, applyExtensionSettings, applyImpliedExtensions)
 import Data.Text (Text)
 import Data.Text qualified as T
 
 parseExpr :: ParserConfig -> Text -> ParseResult Expr
-parseExpr = compareEntry "parseExpr" Megaparsec.parseExpr flatParseExpr
+parseExpr = compareEntry "parseExpr" Megaparsec.parseExpr Flat.parseExpr
 
 parsePattern :: ParserConfig -> Text -> ParseResult Pattern
-parsePattern = compareEntry "parsePattern" Megaparsec.parsePattern flatParsePattern
+parsePattern = compareEntry "parsePattern" Megaparsec.parsePattern Flat.parsePattern
 
 parseType :: ParserConfig -> Text -> ParseResult Type
-parseType = compareEntry "parseType" Megaparsec.parseType flatParseType
+parseType = compareEntry "parseType" Megaparsec.parseType Flat.parseType
 
 parseSignatureType :: ParserConfig -> Text -> ParseResult Type
-parseSignatureType = compareEntry "parseSignatureType" Megaparsec.parseSignatureType flatParseSignatureType
+parseSignatureType = compareEntry "parseSignatureType" Megaparsec.parseSignatureType Flat.parseSignatureType
 
 parseDecl :: ParserConfig -> Text -> ParseResult Decl
-parseDecl = compareEntry "parseDecl" Megaparsec.parseDecl flatParseDecl
+parseDecl = compareEntry "parseDecl" Megaparsec.parseDecl Flat.parseDecl
 
 parseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 parseModule cfg input =
@@ -125,7 +116,7 @@ checkModule name cfg input expected@(errs, modu) =
   checkTokens name cfg moduleExts input $
     checkHeaderExtensions name cfg input $
       checkImports name cfg input expected $
-        case flatParseModule cfg input of
+        case Flat.parseModule cfg input of
           actual@(flatErrs, flatModu)
             | null errs && null flatErrs && modu == flatModu -> expected
             | not (null errs) && not (null flatErrs) -> expected
@@ -144,11 +135,11 @@ checkHeaderExtensions name cfg input value
   | otherwise = disagree (name <> " (header extensions)") cfg input (show expected) (show actual)
   where
     expected = readModuleHeaderExtensions input
-    actual = flatReadModuleHeaderExtensions input
+    actual = Flat.readModuleHeaderExtensions input
 
--- | Compare the module header and the imports of 'flatParseModuleImports'
+-- | Compare the module header and the imports of 'Flat.parseModuleImports'
 -- with the result of the megaparsec parser, then give the value. If the
--- megaparsec parser gives errors, the result of 'flatParseModuleImports' is
+-- megaparsec parser gives errors, the result of 'Flat.parseModuleImports' is
 -- not examined: it does not parse the declarations, which can have the
 -- errors.
 checkImports :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> a -> a
@@ -157,7 +148,7 @@ checkImports name cfg input (errs, modu) value
       disagree (name <> " (import tokens)") cfg input (show fullTokens) (show importTokens)
   | not (null errs) = value
   | otherwise =
-      case flatParseModuleImports cfg input of
+      case Flat.parseModuleImports cfg input of
         ParseOk actual
           | actual == expected -> value
         actual -> disagree (name <> " (imports)") cfg input (show expected) (showResult actual)

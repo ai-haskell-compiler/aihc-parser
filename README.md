@@ -95,18 +95,22 @@ build-depends:
   aihc-parser:{aihc-parser, flat}
 ```
 
-The functions are in `Aihc.Parser.Internal.Flat`. They have the same arguments
-and result types as the functions of `Aihc.Parser`:
+The module `Aihc.Parser.Flat` has functions with the same names, arguments, and
+result types as the functions of `Aihc.Parser`. Thus you can change the import
+to change the parser:
 
 ```haskell
-import Aihc.Parser (defaultConfig)
-import Aihc.Parser.Internal.Flat (flatParseModule)
+{-# LANGUAGE OverloadedStrings #-}
 
-parsed = flatParseModule defaultConfig "main = pure ()"
+import Aihc.Parser.Flat (defaultConfig, parseModule)
+
+parsed = parseModule defaultConfig "main = pure ()"
 ```
 
-The flat parser gives no warnings and no token trace. It is an internal module,
-thus its API can change in each release.
+It also has `parseModuleImports`, which parses only the module header and the
+imports.
+
+The flat parser gives no warnings and no token trace.
 
 ## Caveats
 

@@ -93,15 +93,18 @@ library data
   default-language: GHC2021
 
 -- The flat parser. It is a second, faster parser for the full grammar and the
--- same AST. The test suite runs it next to the main parser. It has this
--- limit:
+-- same AST. Its public module is Aihc.Parser.Flat. The test suite runs it next
+-- to the main parser. It has this limit:
 --
 -- * It gives no warnings and no token trace.
 --
 -- It is a sublibrary, thus the main library does not include it.
 library flat
   visibility: public
-  exposed-modules: Aihc.Parser.Internal.Flat
+  exposed-modules:
+    Aihc.Parser.Flat
+    Aihc.Parser.Internal.Flat
+
   other-modules:
     Aihc.Parser.Internal.Flat.Common
     Aihc.Parser.Internal.Flat.Decl
@@ -163,6 +166,7 @@ test-suite spec
   main-is: Spec.hs
   other-modules:
     Aihc.Parser
+    Aihc.Parser.Flat
     Aihc.Parser.Instances.Data
     Aihc.Parser.Instances.Generic
     Aihc.Parser.Instances.NFData
