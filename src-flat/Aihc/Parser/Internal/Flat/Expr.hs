@@ -1338,32 +1338,33 @@ parenExprParser = withSpanAnn ESourceSpan $ do
           mBase <- optional (try negateExprParser <|> lexpParser)
           case mBase of
             Nothing -> finishBoxed Nothing
-            Just base -> do
-              mOp <- optional infixOperatorParser
-              case mOp of
-                Nothing -> do
-                  mArrowSection <- optional (try (arrowSectionOperatorParser <* expectedTok TkSpecialRParen))
-                  case mArrowSection of
-                    Just op -> pure (EParen (ESectionL base op))
-                    Nothing -> do
-                      finalExpr <- withTypeSig base >>= maybeViewPattern
-                      finishBoxed (Just finalExpr)
-                Just op -> do
-                  closedAfterOperator <- optionalTok TkSpecialRParen
-                  if closedAfterOperator
-                    then pure (EParen (ESectionL base op))
-                    else do
-                      rhs <- lexpParser
-                      more <- many (try ((,) <$> infixOperatorParser <*> lexpParser))
-                      let !fullInfix = foldInfixL buildInfix base ((op, rhs) : more)
-                      mTrailingOp <- optional infixOperatorParser
-                      case mTrailingOp of
-                        Just trailOp -> do
-                          expectedTok TkSpecialRParen
-                          pure (EParen (ESectionL fullInfix trailOp))
-                        Nothing -> do
-                          finalExpr <- withTypeSig fullInfix >>= maybeViewPattern
-                          finishBoxed (Just finalExpr)
+            Just base -> infixOrSectionL base []
+
+    -- The operands and operators after the first operand. Only the
+    -- parenthesis can come after the operator of a section. Thus the parser
+    -- does not go back to the operator if the next operand is not correct,
+    -- and the error is in the operand.
+    infixOrSectionL base operands = do
+      let fullInfix = foldInfixL buildInfix base (reverse operands)
+      mOp <- optional infixOperatorParser
+      case mOp of
+        Just op -> do
+          closedAfterOperator <- optionalTok TkSpecialRParen
+          if closedAfterOperator
+            then pure (EParen (ESectionL fullInfix op))
+            else do
+              operand <- region "after infix operator" lexpParser
+              infixOrSectionL base ((op, operand) : operands)
+        Nothing -> do
+          mArrowSection <-
+            if null operands
+              then optional (try (arrowSectionOperatorParser <* expectedTok TkSpecialRParen))
+              else pure Nothing
+          case mArrowSection of
+            Just op -> pure (EParen (ESectionL base op))
+            Nothing -> do
+              finalExpr <- withTypeSig fullInfix >>= maybeViewPattern
+              finishBoxed (Just finalExpr)
 
     parseProjectionSection = do
       recordDotEnabled <- isExtensionEnabled OverloadedRecordDot

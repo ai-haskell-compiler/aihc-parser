@@ -1239,7 +1239,7 @@ typeFamilyLhsParser = do
   hasInfixTail <- optional (lookAhead typeInfixOperatorParser)
   case hasInfixTail of
     Just _ -> do
-      rest <- many (try ((,) <$> typeInfixOperatorParser <*> typeAppParser))
+      rest <- many ((,) <$> typeInfixOperatorParser <*> typeAppParser)
       pure (TypeHeadInfix, foldInfixR buildInfixType lhs rest)
     Nothing -> pure (TypeHeadPrefix, lhs)
   where

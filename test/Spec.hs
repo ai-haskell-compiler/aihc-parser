@@ -931,6 +931,7 @@ test_flatExpected =
       ("f = \\x ->", [["unexpected end of input", "expecting expression", "context: while parsing lambda body", equation]]),
       ("f = do { a <- }", [["unexpected '}'", "expecting expression", "context: while parsing '<-' binding", equation]]),
       ("(a, b) = 1 + ]", [["unexpected ']'", "expecting expression", "context: after infix operator", equation]]),
+      ("f = (a + b + (c ]))", [["unexpected ']'", "expecting ',' or ')'", "context: after infix operator", equation]]),
       ( "instance C T where\n  f x = if x then else 3",
         [["unexpected 'else'", "expecting expression", equation, "context: while parsing instance declaration"]]
       )
