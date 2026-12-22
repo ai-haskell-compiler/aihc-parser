@@ -1,0 +1,8 @@
+extensions: []
+input: |
+  import Data.List (
+  )
+  x = 1
+ast: |-
+status: fail
+reason: the line starts at the column of the module block

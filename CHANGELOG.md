@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Reject an import list with a line that starts at or before the column of the module block, as GHC does.
+  For example, `import Data.List (` with the `)` in column 1 of a later line is now an error.
+  A module block in explicit braces can still have such a line.
 - Give an error for a float literal with an exponent of more than 100000, or less than -100000.
   Before, a literal such as `1e-9999999999` used all the time and the memory, because the value is an exact `Rational`.
   Also, a very large exponent of a hexadecimal float gave an incorrect value.

@@ -243,6 +243,10 @@ data LayoutContext
   = LayoutExplicit
   | LayoutImplicit !LayoutFrame
   | LayoutDelimiter
+  | -- | Parentheses in an import declaration. The field is the indentation of
+    -- the block that contains the declaration. The layout rule stays active
+    -- in these parentheses, as in GHC.
+    LayoutImportDelimiter !Int
   deriving (Eq, Show)
 
 data LayoutFrame = LayoutFrame
@@ -303,7 +307,9 @@ data LayoutState = LayoutState
     layoutPrevTokenEndSpan :: !(Maybe SourceSpan),
     layoutBuffer :: [LexToken],
     layoutNondecreasingIndent :: !Bool,
-    layoutLambdaCase :: !Bool
+    layoutLambdaCase :: !Bool,
+    -- | 'True' in an import declaration of an implicit layout block.
+    layoutInImport :: !Bool
   }
   deriving (Eq, Show)
 
@@ -352,7 +358,8 @@ mkInitialLayoutState enableModuleLayout exts =
       layoutPrevTokenEndSpan = Nothing,
       layoutBuffer = [],
       layoutNondecreasingIndent = Syntax.NondecreasingIndentation `elem` exts,
-      layoutLambdaCase = Syntax.LambdaCase `elem` exts
+      layoutLambdaCase = Syntax.LambdaCase `elem` exts,
+      layoutInImport = False
     }
 
 mkToken :: LexerState -> LexerState -> Text -> LexTokenKind -> LexToken

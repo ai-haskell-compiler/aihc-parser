@@ -239,23 +239,48 @@ flushPendingCaseLayoutAtEOF st anchor =
 
 {-# INLINE bolLayout #-}
 bolLayout :: LayoutState -> LexToken -> ([LexToken], LayoutState)
-bolLayout st tok
-  | not (isBOL st tok) = ([], st)
+bolLayout st0 tok
+  | not (isBOL st0 tok) = ([], st0)
   | otherwise =
-      case closeImplicitLayouts semiAnchor (\indent _ -> col < indent) (layoutContexts st) of
-        (inserted, contexts') ->
-          let eqSemi =
-                case currentLayoutIndentMaybe contexts' of
-                  Just indent
-                    | col == indent,
-                      currentLayoutAllowsSemicolon contexts',
-                      lexTokenKind tok /= TkKeywordWhere ->
-                        [virtualSymbolToken ";" semiAnchor]
-                  _ -> []
-           in (inserted <> eqSemi, st {layoutContexts = contexts'})
+      case leaveImportList st0 tok of
+        (errors, st) ->
+          case closeImplicitLayouts semiAnchor (\indent _ -> col < indent) (layoutContexts st) of
+            (inserted, contexts') ->
+              let eqSemi =
+                    case currentLayoutIndentMaybe contexts' of
+                      Just indent
+                        | col == indent,
+                          currentLayoutAllowsSemicolon contexts',
+                          lexTokenKind tok /= TkKeywordWhere ->
+                            [virtualSymbolToken ";" semiAnchor]
+                      _ -> []
+               in (errors <> inserted <> eqSemi, st {layoutContexts = contexts', layoutInImport = layoutInImport st && null eqSemi})
   where
     !col = tokenStartCol tok
-    semiAnchor = closeAnchor st tok
+    semiAnchor = closeAnchor st0 tok
+
+-- | Apply the layout rule in the parentheses of an import list. The token is
+-- the first token of a line.
+--
+-- If the line is not to the right of the module block, GHC inserts a @;@ or a
+-- @}@, and then gives an error at the token. This function inserts a copy of
+-- the token as an error token. Thus the error is also at the token, and the
+-- parser can continue after the import.
+leaveImportList :: LayoutState -> LexToken -> ([LexToken], LayoutState)
+leaveImportList st tok =
+  case layoutContexts st of
+    LayoutImportDelimiter indent : outer
+      | tokenStartCol tok <= indent ->
+          ( [errorToken],
+            -- A closing token closes the parentheses, so the context stays.
+            -- For a different token, the parentheses have no close.
+            if closesDelimiter (lexTokenKind tok)
+              then st
+              else st {layoutContexts = dropWhile isImportDelimiter outer}
+          )
+    _ -> ([], st)
+  where
+    errorToken = tok {lexTokenKind = TkError "the lines of an import list must have more indentation than the module block"}
 
 -- | The span of a virtual @}@, @;@ or empty @{@ that the layout algorithm
 -- inserts before a token: the span of the previous source token. Thus the
@@ -322,6 +347,14 @@ stepTokenContext st tok =
         { layoutContexts = LayoutDelimiter : layoutContexts st,
           layoutPendingLayout = Just (PendingImplicitLayout thDeclQuoteLayout)
         }
+    TkKeywordImport
+      | layoutPrevTokenKind st /= Just TkKeywordForeign,
+        LayoutImplicit _ : _ <- layoutContexts st ->
+          st {layoutInImport = True}
+      | otherwise -> st
+    TkSpecialSemicolon -> st {layoutInImport = False}
+    TkSpecialLParen
+      | layoutInImport st -> openImportDelimiter st
     kind
       | opensDelimiter kind ->
           st {layoutContexts = LayoutDelimiter : layoutContexts st}
@@ -331,6 +364,23 @@ stepTokenContext st tok =
     TkSpecialLBrace -> st {layoutContexts = LayoutExplicit : layoutContexts st}
     TkSpecialRBrace -> st {layoutContexts = popOneContext (layoutContexts st)}
     _ -> st
+
+-- | Open parentheses in an import declaration. See 'LayoutImportDelimiter'.
+openImportDelimiter :: LayoutState -> LayoutState
+openImportDelimiter st =
+  st {layoutContexts = context : layoutContexts st}
+  where
+    context =
+      case layoutContexts st of
+        LayoutImplicit frame : _ -> LayoutImportDelimiter (layoutFrameIndent frame)
+        LayoutImportDelimiter indent : _ -> LayoutImportDelimiter indent
+        _ -> LayoutDelimiter
+
+isImportDelimiter :: LayoutContext -> Bool
+isImportDelimiter ctx =
+  case ctx of
+    LayoutImportDelimiter _ -> True
+    _ -> False
 
 mapAfterThenElse :: (Int -> Int) -> [LayoutContext] -> [LayoutContext]
 mapAfterThenElse f = go
@@ -352,6 +402,7 @@ popToDelimiter :: [LayoutContext] -> [LayoutContext]
 popToDelimiter contexts =
   case contexts of
     LayoutDelimiter : rest -> rest
+    LayoutImportDelimiter _ : rest -> rest
     _ : rest -> popToDelimiter rest
     [] -> []
 
@@ -382,6 +433,7 @@ isImplicitLayoutContext ctx =
     LayoutImplicit _ -> True
     LayoutExplicit -> False
     LayoutDelimiter -> False
+    LayoutImportDelimiter _ -> False
 
 -- | Tokens that open a delimiter context (parens, brackets, TH quotes,
 -- unboxed parens).  These push 'LayoutDelimiter' to suppress implicit-layout
