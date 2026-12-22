@@ -19,7 +19,6 @@ module Aihc.Parser.Lex.Types
     LayoutFrame (..),
     LayoutSemicolons (..),
     LayoutIndentPolicy (..),
-    LayoutBaseline (..),
     ImplicitLayoutSpec (..),
     PendingLayout (..),
     ModuleLayoutMode (..),
@@ -240,15 +239,23 @@ data LexerState = LexerState
   deriving (Eq, Show)
 
 data LayoutContext
-  = LayoutExplicit
-  | LayoutImplicit !LayoutFrame
-  | LayoutDelimiter
+  = -- | Explicit braces. The layout algorithm inserts no virtual token
+    -- directly in them.
+    LayoutExplicit
+  | -- | An implicit layout block.
+    LayoutImplicit !LayoutFrame
+  | -- | Parentheses, brackets, or a TH quote. A bracket does not stop the
+    -- layout rule: a new line in it is compared with the block around the
+    -- bracket. The field is that block, or 'Nothing' if there is no block or
+    -- if explicit braces come first. The field is a copy, thus the layout
+    -- algorithm does not search the stack at each line. The copy does not get
+    -- the later changes to 'layoutFrameThenElseDepth'.
+    LayoutDelimiter !(Maybe LayoutFrame)
   deriving (Eq, Show)
 
 data LayoutFrame = LayoutFrame
   { layoutFrameIndent :: !Int,
     layoutFrameSemicolons :: !LayoutSemicolons,
-    layoutFrameChildBaseline :: !LayoutBaseline,
     -- do-block opened directly by a preceding 'then'/'else'; tracks nested
     -- classic ifs inside the block while the lexer still approximates this
     -- parse-error close.
@@ -266,16 +273,9 @@ data LayoutIndentPolicy
   | LayoutAllowNondecreasingIndent
   deriving (Eq, Show)
 
-data LayoutBaseline
-  = LayoutCurrentIndent
-  | LayoutColumnZero
-  deriving (Eq, Show)
-
 data ImplicitLayoutSpec = ImplicitLayoutSpec
   { implicitLayoutSemicolons :: !LayoutSemicolons,
     implicitLayoutIndentPolicy :: !LayoutIndentPolicy,
-    implicitLayoutBaseline :: !LayoutBaseline,
-    implicitLayoutChildBaseline :: !LayoutBaseline,
     implicitLayoutThenElseDepth :: !(Maybe Int),
     implicitLayoutFlushEmptyAtEOF :: !Bool
   }

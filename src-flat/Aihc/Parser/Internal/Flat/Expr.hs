@@ -168,7 +168,7 @@ lexpBlockParserForToken atomContext kind =
 -- | 'Aihc.Parser.Internal.Expr.ifExprParser'.
 ifExprParser :: P Expr
 ifExprParser = do
-  expectedTok TkKeywordIf
+  ifKeyword
   -- The layout algorithm opens a multi-way if block only when @|@ comes
   -- directly after @if@. A pragma between them stops this.
   next <- peekRawTokenKind
@@ -196,7 +196,7 @@ bracedMultiWayIfExprParser :: P Expr
 bracedMultiWayIfExprParser =
   withSpanAnn ESourceSpan $ do
     expectedTok TkSpecialLBrace
-    alts <- delimited (some multiWayIfAlternative <* expectedTok TkSpecialRBrace)
+    alts <- braced (some multiWayIfAlternative <* expectedTok TkSpecialRBrace)
     pure (EMultiWayIf alts)
 
 -- | 'Aihc.Parser.Internal.Expr.multiWayIfExprParser'.
@@ -805,7 +805,7 @@ cmdDoParser = withSpanAnn CmdSourceSpan $ do
 -- layout algorithm counts the @if@ as a classic @if@.
 cmdIfParser :: P Cmd
 cmdIfParser = withSpanAnn CmdSourceSpan $ do
-  expectedTok TkKeywordIf
+  ifKeyword
   (cond, yes) <- withClassicIf $ do
     cond <- exprParser
     skipSemicolons
@@ -1084,7 +1084,7 @@ applyRecordSuffixes e = do
 recordBracesParser :: P ([(Name, Maybe Expr, SourceSpan)], Bool)
 recordBracesParser = do
   expectedTok TkSpecialLBrace
-  delimited $ do
+  braced $ do
     out <- recordFieldsWithWildcardsParser (sepEndBy recordFieldBindingParser (expectedTok TkSpecialComma))
     expectedTok TkSpecialRBrace
     pure out
@@ -1182,7 +1182,7 @@ simpleAtomExprParserWithToken atomContext tok =
     TkOverloadedLabel lbl repr -> literal tok (EOverloadedLabel lbl repr)
     TkTHExpQuoteOpen -> thAtom (thQuoteParser TkTHExpQuoteOpen TkTHExpQuoteClose exprParser ETHExpQuote)
     TkTHTypedQuoteOpen -> thAtom (thQuoteParser TkTHTypedQuoteOpen TkTHTypedQuoteClose exprParser ETHTypedQuote)
-    TkTHDeclQuoteOpen -> thAtom (thQuoteParser TkTHDeclQuoteOpen TkTHExpQuoteClose (bracedSemiSep BlockDeclQuote declParser) ETHDeclQuote)
+    TkTHDeclQuoteOpen -> thAtom (thQuoteParser TkTHDeclQuoteOpen TkTHExpQuoteClose (bracedSemiSep BlockStrict declParser) ETHDeclQuote)
     TkTHTypeQuoteOpen -> thAtom (thQuoteParser TkTHTypeQuoteOpen TkTHExpQuoteClose typeParser ETHTypeQuote)
     TkTHPatQuoteOpen -> thAtom (thQuoteParser TkTHPatQuoteOpen TkTHExpQuoteClose caseAltPatternParser ETHPatQuote)
     TkTHQuoteTick -> thAtom thValueNameQuoteParser

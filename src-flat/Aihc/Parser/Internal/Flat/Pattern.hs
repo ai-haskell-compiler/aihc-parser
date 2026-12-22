@@ -325,7 +325,7 @@ varOrConPatternWithToken tok = do
 recordPatternBracesParser :: P ([RecordField Pattern], Bool)
 recordPatternBracesParser = do
   expectedTok TkSpecialLBrace
-  delimited $ do
+  braced $ do
     out <- recordFieldsWithWildcardsParser (sepEndBy recordFieldPatternParser (expectedTok TkSpecialComma))
     expectedTok TkSpecialRBrace
     pure out
@@ -452,8 +452,11 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
     orPatternAltsParser = do
       orPatterns <- isExtensionEnabled OrPatterns
       if orPatterns
-        then many (expectedTok TkSpecialSemicolon *> (snd <$> parenPatElementParser))
+        then many (orPatternSemicolon *> (snd <$> parenPatElementParser))
         else pure []
+
+    -- The @;@ can be a virtual token: see 'CtxBracket'.
+    orPatternSemicolon = layoutSemicolon >>= guardP
 
 -- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser' for @(#@: an
 -- unboxed tuple or an unboxed sum.

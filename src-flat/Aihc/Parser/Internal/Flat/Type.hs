@@ -112,7 +112,7 @@ forallBinderParser =
   where
     inferredBinder = do
       expectedTok TkSpecialLBrace
-      delimited $ do
+      braced $ do
         ident <- tyVarNameParser
         mKind <- optionalTokThen TkReservedDoubleColon typeParser
         expectedTok TkSpecialRBrace

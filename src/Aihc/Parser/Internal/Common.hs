@@ -231,6 +231,10 @@ nextTokenKind s =
 -- The delimiters are not closed before that end. Thus no pattern can match
 -- there. Without this rule, each level of @((((@ reads the rest of the block
 -- again, and the time is quadratic.
+--
+-- A virtual @;@ in the delimiters is the end of the layout item, thus the same
+-- rule applies. But the alternatives of an or-pattern can have a virtual @;@
+-- between them, thus the failure is not final if @OrPatterns@ is on.
 optionalInDelimiters :: TokParser a -> TokParser (Maybe a)
 optionalInDelimiters parser =
   MPI.ParsecT $ \s cok cerr eok _ ->
@@ -241,7 +245,13 @@ optionalInDelimiters parser =
   where
     atBlockEnd errState =
       case tokStreamNext (MP.stateInput errState) of
-        Just (tok, _) -> lexTokenKind tok == TkEOF || lexTokenOrigin tok == InsertedLayout
+        Just (tok, _) ->
+          case lexTokenKind tok of
+            TkEOF -> True
+            TkSpecialSemicolon
+              | lexTokenOrigin tok == InsertedLayout ->
+                  not (memberExtension OrPatterns (tokStreamExtensionSet (MP.stateInput errState)))
+            _ -> lexTokenOrigin tok == InsertedLayout
         Nothing -> True
 
 -- | Consume the next token if it has the given kind, reporting whether it

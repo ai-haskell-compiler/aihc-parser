@@ -20,10 +20,11 @@ import Control.DeepSeq (rnf)
 import Control.Exception (ErrorCall, evaluate, try)
 import Data.Char (ord)
 import Data.Data (Data, dataTypeConstrs, dataTypeOf, gmapQl, isAlgType, showConstr, toConstr)
-import Data.Maybe (isNothing)
+import Data.Maybe (isNothing, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import GhcOracle (parseWithGhcWithExtensions, toGhcExtension)
 import Numeric (showHex, showOct)
 import ParserValidation (formatDiff, stripParens, stripSourceSpans, validateParser)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
@@ -323,6 +324,7 @@ buildTests = do
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
+            testCase "a bracket does not stop the layout rule" test_layoutInBrackets,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
             testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
@@ -856,6 +858,89 @@ checkFlatModule extensions input = do
       assertEqual ("imports of " <> show input) (moduleHead (snd expected), moduleImports (snd expected)) imports
     ParseErr errs -> assertFailure ("expected the imports of " <> show input <> ", got: " <> show errs)
 
+-- | A bracket does not stop the layout rule. A line in the bracket that is not
+-- to the right of the block around it gives a virtual @;@ or @}@. Each case
+-- runs GHC, the megaparsec parser, and the flat parser.
+test_layoutInBrackets :: Assertion
+test_layoutInBrackets = do
+  mapM_
+    (check False exts)
+    [ -- The closing bracket is at the indentation of the module.
+      "x = (1\n)\n",
+      "x = [1\n]\n",
+      "x = (# 1\n#)\n",
+      "x = [| 1\n|]\n",
+      "x = [d| f = 1\n|]\n",
+      "x = $(a\n)\n",
+      "x = (do\n  a\n)\n",
+      "x = (case y of\n)\n",
+      "x = R {a = 1} (\n)\n",
+      "f (a\n) = 1\n",
+      "f :: (Int\n) -> Int\n",
+      "data T = A (Int\n)\n",
+      "class (A a\n) => B a\n",
+      "import A (b\n)\n",
+      -- A different token is at the indentation.
+      "x = [1\n, 2]\n",
+      "x = (\n1)\n",
+      "x = (1\n{-# FOO #-}\n )\n",
+      -- The block is not the block of the module.
+      "f = do\n  a (b\n  )\n",
+      "f = do\n  a (b\n )\n",
+      "f = do\n  let x = (1\n      )\n  a\n",
+      "f = case a of\n  b -> (c\n  )\n",
+      -- A multi-way if has no virtual @;@.
+      "x = if | a -> (1\n      )\n       | b -> 2\n",
+      -- A new block in the bracket must be to the right of the outer block.
+      "f = do\n  a (do\n  b)\n",
+      "x = [d| f y = case y of\n   A -> 1 |]\n",
+      -- A brace that opens a block is to the left of the outer block.
+      "f = do\n  a (do\n {b})\n"
+    ]
+  mapM_
+    (check True exts)
+    [ "x = (1\n )\n",
+      "f = do\n  a (b\n   )\n",
+      "x = (do\n  a\n  )\n",
+      "x = (do\n  a\n )\n",
+      "x = (case y of\n )\n",
+      "x = [d|\n  f = 1\n |]\n",
+      "x = if | a -> (1\n       )\n       | b -> 2\n",
+      -- Explicit braces stop the layout rule.
+      "x = R {a = 1\n}\n",
+      "x = R {a = (1\n)\n}\n",
+      "module M where {\nx = (1\n) }\n",
+      -- There is no block around the export list.
+      "module M (a\n) where\n",
+      -- An @if@ and an or-pattern can have a virtual @;@.
+      "x = (if a\nthen b\nelse c)\n",
+      "f x = case x of\n  (A\n  B) -> 1\n",
+      "f x = case x of\n  ((A, C)\n  a@B) -> 1\n",
+      -- The layout rule does not look at the token after @if@ or at the brace
+      -- after a layout keyword.
+      "x = (if\na then b else c)\n",
+      "f = do\n  a (if\n b then c else d)\n  e\n",
+      "x = if\na then b else c\n",
+      "x = (let\n{y = 1} in y)\n",
+      "x = do\n{ y }\n"
+    ]
+  -- The inner block and the outer block have the same indentation.
+  mapM_
+    (check True (NondecreasingIndentation : exts))
+    [ "f = do\n  a (do\n  b\n  )\n",
+      "f = do\n  a (do\n  b\n  , c)\n",
+      "x = [do\na\n]\n"
+    ]
+  where
+    exts = applyImpliedExtensions [DoAndIfThenElse, LambdaCase, MultiWayIf, OrPatterns, TemplateHaskell, TraditionalRecordSyntax, UnboxedTuples]
+    check :: Bool -> [Extension] -> Text -> Assertion
+    check valid extensions input = do
+      let config = defaultConfig {parserExtensions = extensions}
+          ghc = parseWithGhcWithExtensions "test" (mapMaybe toGhcExtension extensions) input
+      assertEqual ("GHC accepts " <> show input) valid (either (const False) (const True) ghc)
+      -- This function also makes sure that the two parsers agree.
+      assertEqual ("the parsers accept " <> show input) valid (null (fst (parseModule config input)))
+
 -- | After an error in an import or a declaration, the flat parser continues at
 -- the next top-level item. Each case has the input, the errors, the count of
 -- the imports, and the count of the declarations.
@@ -874,11 +959,12 @@ test_flatRecovery =
       -- An item before an unexpected token stays.
       ("f = 1 )\ng = 1", [(1, 7, "unexpected ')'")], 0, 2),
       -- A missing bracket does not hide the next item.
-      ("f = (1 +\ng = 1\nh = 2", [(2, 3, "unexpected '='")], 0, 2),
+      ("f = (1 +\ng = 1\nh = 2", [(1, 8, end)], 0, 2),
+      ("f = [1,\ng ] )\nh = 1", [(1, 7, end), (2, 3, "unexpected ']'")], 0, 1),
       -- The parser goes back from the token of the error.
       ("(a, b) = foo (1 + ]\ng = 1", [(1, 19, "unexpected ']'")], 0, 1),
       -- The parser reads @g@ two times, but it gives each error one time.
-      ("f = [1,\ng ] )\nh = 1", [(2, 5, "unexpected ')'")], 0, 2),
+      ("f = R { a = 1,\ng } )\nh = 1", [(2, 5, "unexpected ')'")], 0, 2),
       (")\ng = 1", [(1, 1, "unexpected ')'")], 0, 1),
       -- A pragma is the start of an item.
       ("f = )\n{-# INLINE g #-}\ng = 1", [(1, 5, "unexpected ')'")], 0, 2),
