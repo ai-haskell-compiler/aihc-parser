@@ -2,3 +2,4 @@
 /result
 /.aihc-target/
 /cabal.project.local
+/.aihc-fuzz/
