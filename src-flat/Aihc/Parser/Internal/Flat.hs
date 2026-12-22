@@ -6,6 +6,9 @@
 -- runs it next to the megaparsec parser and makes sure that the two parsers
 -- agree.
 --
+-- This module is for the tests and the tools of this repository. It also gives
+-- the tokens of the parser. For other code, use "Aihc.Parser.Flat".
+--
 -- Each entry point has the same arguments as the entry point of
 -- "Aihc.Parser" with the same name, and a result of the same type.
 --
