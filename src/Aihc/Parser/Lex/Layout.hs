@@ -8,6 +8,7 @@ module Aihc.Parser.Lex.Layout
   )
 where
 
+import Aihc.Parser.Lex.Pragmas (opensModuleBlock)
 import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core (Extension, SourceSpan)
 import Control.Applicative ((<|>))
@@ -85,7 +86,8 @@ noteModuleLayoutBeforeToken st tok =
     ModuleLayoutAwaitBody -> st {layoutModuleMode = ModuleLayoutDone}
     ModuleLayoutSeekStart ->
       case lexTokenKind tok of
-        TkPragma _ -> st
+        -- A pragma that is a token for GHC opens the block, as other tokens do.
+        TkPragma pragma | not (opensModuleBlock pragma) -> st
         TkLineComment -> st
         TkBlockComment -> st
         TkKeywordModule -> st {layoutModuleMode = ModuleLayoutAwaitWhere}

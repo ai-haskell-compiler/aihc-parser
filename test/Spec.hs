@@ -325,6 +325,7 @@ buildTests = do
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
             testCase "a bracket does not stop the layout rule" test_layoutInBrackets,
+            testCase "a declaration pragma opens the block of a module without a header" test_moduleBlockAtPragma,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
             testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
@@ -933,13 +934,74 @@ test_layoutInBrackets = do
     ]
   where
     exts = applyImpliedExtensions [DoAndIfThenElse, LambdaCase, MultiWayIf, OrPatterns, TemplateHaskell, TraditionalRecordSyntax, UnboxedTuples]
-    check :: Bool -> [Extension] -> Text -> Assertion
-    check valid extensions input = do
-      let config = defaultConfig {parserExtensions = extensions}
-          ghc = parseWithGhcWithExtensions "test" (mapMaybe toGhcExtension extensions) input
-      assertEqual ("GHC accepts " <> show input) valid (either (const False) (const True) ghc)
-      -- This function also makes sure that the two parsers agree.
-      assertEqual ("the parsers accept " <> show input) valid (null (fst (parseModule config input)))
+    check = checkLayoutWithGhc
+
+-- | A pragma that is a token for GHC opens the block of a module without a
+-- header. To GHC, the file-header pragmas and the unknown pragmas are comments,
+-- thus the block opens at the token after them.
+test_moduleBlockAtPragma :: Assertion
+test_moduleBlockAtPragma = do
+  mapM_
+    (check True)
+    [ -- The next lines are to the left of the @;@, but not of the pragma.
+      "{-# INLINE (|.) #-}; (|.\n  ) :: Int -> Int -> Int; (|.) a b = a + b\n",
+      "{-# INLINE f #-}; f = 1\ng = 2\n",
+      "{-# INLINE f #-}\nf = 1\n",
+      "{-# INLINE f #-} ; f = a\n b\n",
+      "  {-# INLINE f #-}; f = 1\n  g = 2\n",
+      "{-# INLINE f #-}\n",
+      "{-# inline f #-}; f = 1\ng = 2\n",
+      "{-# RULES #-}; f = 1\ng = 2\n",
+      -- The parser has no type for these pragmas, but GHC knows them.
+      "{-# SPECIALISE f :: Int -> Int #-}; f = 1\ng = 2\n",
+      "{-# ANN f 1 #-}; f = 1\ng = 2\n",
+      "{-# COMPLETE A #-}; f = 1\ng = 2\n",
+      "{-# OPAQUE f #-}; f = 1\ng = 2\n",
+      -- A pragma that is a comment does not open the block.
+      "{-# LANGUAGE CPP #-}\n  f = 1\n  g = 2\n",
+      "{-# OPTIONS_GHC -Wall #-}\n  f = 1\n  g = 2\n",
+      "{-# OPTIONS_HADDOCK hide #-}\n  f = 1\n  g = 2\n",
+      "{-# FOO #-}\n  f = 1\n  g = 2\n",
+      "{-# FOO #-} f = 1\n",
+      "{-# FOO #-}; f = 1\n           g = 2\n",
+      "{-# LANGUAGE CPP #-}\n{-# FOO #-}\n  {-# INLINE f #-}; f = 1\n  g = 2\n",
+      "{-# LANGUAGE CPP #-} {-# INLINE f #-}; f = 1\n                     g = 2\n",
+      "{-# FOO #-} { f = 1\n}\n",
+      "{-# FOO #-}\n  import A\n  f = 1\n",
+      -- A pragma before the @module@ keyword.
+      "{-# LANGUAGE CPP #-}\nmodule M where\nf = 1\n",
+      "{-# OPTIONS_GHC -Wall #-} module M where\nf = 1\n",
+      "{-# FOO #-} module M where\nf = 1\n",
+      "  {-# FOO #-}\nmodule M where\n  f = 1\n  g = 2\n",
+      -- After @where@, each pragma opens the block.
+      "module M where {-# INLINE f #-}; f = 1\n               g = 2\n"
+    ]
+  mapM_
+    (check False)
+    [ -- The second line is to the left of the block.
+      "  {-# INLINE f #-}; f = 1\ng = 2\n",
+      "{-# FOO #-}; f = 1\ng = 2\n",
+      "{-# LANGUAGE CPP #-}; f = 1\ng = 2\n",
+      "{-# OPTIONS_GHC -Wall #-}; f = 1\ng = 2\n",
+      "{-# LANGUAGE CPP #-} {-# INLINE f #-}; f = 1\ng = 2\n",
+      -- The block is open, thus no header and no brace can come next.
+      "{-# INLINE f #-}\nmodule M where\nf = 1\n",
+      "{-# ANN module 1 #-}\nmodule M where\nf = 1\n",
+      "{-# LANGUAGE CPP #-}\n{-# INLINE f #-}\nmodule M where\nf = 1\n",
+      "{-# INLINE f #-} { f = 1 }\n"
+    ]
+  where
+    check valid = checkLayoutWithGhc valid []
+
+-- | Make sure that GHC and the two parsers accept the input, or that they all
+-- reject it.
+checkLayoutWithGhc :: Bool -> [Extension] -> Text -> Assertion
+checkLayoutWithGhc valid extensions input = do
+  let config = defaultConfig {parserExtensions = extensions}
+      ghc = parseWithGhcWithExtensions "test" (mapMaybe toGhcExtension extensions) input
+  assertEqual ("GHC accepts " <> show input) valid (either (const False) (const True) ghc)
+  -- This function also makes sure that the two parsers agree.
+  assertEqual ("the parsers accept " <> show input) valid (null (fst (parseModule config input)))
 
 -- | After an error in an import or a declaration, the flat parser continues at
 -- the next top-level item. Each case has the input, the errors, the count of

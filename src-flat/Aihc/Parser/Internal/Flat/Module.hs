@@ -22,7 +22,7 @@ import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Pattern (identifierUnqualifiedNameParser, operatorUnqualifiedNameParser)
 import Aihc.Parser.Internal.Flat.Tokens (lexTokenKind, lexTokenSpan)
-import Aihc.Parser.Internal.Testing (LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexTokenKind (..), opensModuleBlock)
 import Aihc.Parser.Syntax
 import Control.Monad (when)
 import Data.Char (isUpper)
@@ -40,7 +40,12 @@ import Data.Text qualified as T
 -- pragmas are pragma declarations, unless the first token is @import@ or
 -- @{@, which drops them.
 --
--- The first token can be a @;@, as in @{-# INLINE f #-}; f = 1@. The module
+-- A pragma that is a token for GHC is the first token of the module, as in
+-- @{-# INLINE f #-}; f = 1@. See 'opensModuleBlock'. The module then has no
+-- header, and its block opens at the pragma. The pragma is an item of the
+-- block, and it is not one of the pragmas before the first token.
+--
+-- The first token can also be a @;@, as in @{-# FOO #-}; f = 1@. The module
 -- then has no header, and its block opens at the @;@. A @;@ keeps the
 -- pragmas.
 moduleParser :: P ([ParseFailure], Module)
@@ -53,7 +58,7 @@ moduleParser = do
   let first = start + length prelude
       firstTok = tokenAt env first
   skipToIndex first
-  mHeader <- optional moduleHeaderParser
+  mHeader <- optionalModuleHeader
   let droppedPragmas =
         isJust mHeader
           || lexTokenKind firstTok == TkSpecialLBrace
@@ -63,7 +68,8 @@ moduleParser = do
           then []
           else [DeclSourceSpan sp (DeclPragma p) | (sp, p) <- otherPragmas]
       startSpan
-        | isJust mHeader || first == start = lexTokenSpan firstTok
+        -- A virtual @{@ has the span of the token before it.
+        | isJust mHeader || first == start || lexTokenKind firstTok == TkSpecialLBrace = lexTokenSpan firstTok
         | otherwise = lexTokenSpan (tokenAt env (first - 1))
   (errs, (imports, decls), explicitClose) <- moduleBlock $ do
     (importErrs, imports) <- recoverLeadingItems [] importDeclParser
@@ -117,18 +123,20 @@ moduleImportsParser = do
   start <- tokIndex
   prelude <- leadingPragmas
   skipToIndex (start + length prelude)
-  mHeader <- optional moduleHeaderParser
+  mHeader <- optionalModuleHeader
   imports <- moduleBlockStart (declLikeItems importDeclParser)
   pure (mHeader, imports)
 
--- | The pragma tokens at the index, with their spans.
+-- | The pragma tokens at the index that do not open the block of the module,
+-- with their spans.
 leadingPragmas :: P [(SourceSpan, Pragma)]
 leadingPragmas = do
   i <- tokIndex
   env <- askEnv
   let go j
         | j < envCount env,
-          TkPragma p <- lexTokenKind (tokenAt env j) =
+          TkPragma p <- lexTokenKind (tokenAt env j),
+          not (opensModuleBlock p) =
             (lexTokenSpan (tokenAt env j), p) : go (j + 1)
         | otherwise = []
   pure (go i)
@@ -145,6 +153,15 @@ declLikeItems item = go []
       case next of
         Nothing -> pure (reverse acc)
         Just parsed -> go (parsed : acc)
+
+-- | The module header, if the next token starts one. The parser usually steps
+-- over a pragma token. But no header can come after a pragma that opens the
+-- block of the module.
+optionalModuleHeader :: P (Maybe ModuleHead)
+optionalModuleHeader =
+  peekRawTokenKind >>= \case
+    Just (TkPragma _) -> pure Nothing
+    _ -> optional moduleHeaderParser
 
 -- | 'Aihc.Parser.Internal.Import.moduleHeaderParser'.
 moduleHeaderParser :: P ModuleHead
