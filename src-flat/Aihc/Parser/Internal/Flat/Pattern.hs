@@ -139,10 +139,27 @@ apatParser :: P Pattern
 apatParser = do
   tok <- peekToken
   case lexTokenKind tok of
-    TkVarId {} -> asApatParser <|> nonAsApatParserWithToken tok
-    TkConId {} -> asApatParser <|> nonAsApatParserWithToken tok
-    TkSpecialLParen -> asApatParser <|> nonAsApatParserWithToken tok
+    TkVarId {} -> asApatOr 1 tok
+    TkConId {} -> asApatOr 1 tok
+    -- An operator in parentheses can be the name.
+    TkSpecialLParen -> asApatOr 3 tok
     _ -> nonAsApatParserWithToken tok
+  where
+    asApatOr atOffset tok = do
+      hasAt <- hasReservedAt atOffset
+      if hasAt
+        then asApatParser <|> nonAsApatParserWithToken tok
+        else nonAsApatParserWithToken tok
+
+-- | 'True' if the token at the offset from the next token is @\@@. This
+-- ignores the layout rule, thus the caller must also use a parser that does
+-- not ignore it.
+hasReservedAt :: Int -> P Bool
+hasReservedAt offset = do
+  kind <- peekRawTokenKindAt offset
+  pure $! case kind of
+    Just TkReservedAt -> True
+    _ -> False
 
 -- | 'Aihc.Parser.Internal.Pattern.asApatParser'.
 asApatParser :: P Pattern
@@ -401,7 +418,13 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
               Left (con, inner)
         _ -> Right (PParen inner)
 
-    viewPatternParser = optional . try $ do
+    -- Most patterns in parentheses are not view patterns. Without this
+    -- check, the parser would parse each pattern as an expression first.
+    viewPatternParser = do
+      hasArrow <- tokenAhead (\kind -> if kind == TkReservedRightArrow then Just True else Nothing)
+      if hasArrow then optional (try viewPattern) else pure Nothing
+
+    viewPattern = do
       expr <- exprParser <* lookAhead (expectedTok TkReservedRightArrow)
       expectedTok TkReservedRightArrow
       inner <- subpatternWithBareViewParser
@@ -517,8 +540,13 @@ parenPatElementParser = do
 -- | 'Aihc.Parser.Internal.Common.startsWithAsPattern'.
 startsWithAsPattern :: P Bool
 startsWithAsPattern = do
-  found <- optional . try . lookAhead $ binderNameParser *> expectedTok TkReservedAt
-  pure (found == Just ())
+  next <- peekTokenKind
+  hasAt <- hasReservedAt (if next == Just TkSpecialLParen then 3 else 1)
+  if hasAt
+    then do
+      found <- optional . try . lookAhead $ binderNameParser *> expectedTok TkReservedAt
+      pure (found == Just ())
+    else pure False
 
 isPatternAppHead :: Pattern -> Bool
 isPatternAppHead pat =

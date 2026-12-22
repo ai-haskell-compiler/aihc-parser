@@ -241,7 +241,7 @@ declHeadPreferringInlineKind headParser =
 {-# INLINE declHeadWithOptionalContext #-}
 declHeadWithOptionalContext :: P head -> P (Maybe [Type], head)
 declHeadWithOptionalContext headParser =
-  try ((,) . Just <$> (declContextParser <* expectedTok TkReservedDoubleArrow) <*> headParser)
+  try (startsWithDeclContext *> ((,) . Just <$> (declContextParser <* expectedTok TkReservedDoubleArrow) <*> headParser))
     <|> ((Nothing,) <$> headParser)
 
 -- | 'Aihc.Parser.Internal.Decl.declContextParser'.
@@ -250,7 +250,25 @@ declContextParser = contextItemsParserWith ContextPlain
 
 -- | 'Aihc.Parser.Internal.Decl.contextPrefixDispatchList'.
 contextPrefixDispatchList :: P [Type]
-contextPrefixDispatchList = try (declContextParser <* expectedTok TkReservedDoubleArrow) <|> pure []
+contextPrefixDispatchList =
+  try (startsWithDeclContext *> declContextParser <* expectedTok TkReservedDoubleArrow) <|> pure []
+
+-- | Fail if no @=>@ comes before the end of the declaration head or of the
+-- constructor. Most declarations have no context, and a context parser would
+-- make types that the parser then discards.
+startsWithDeclContext :: P ()
+startsWithDeclContext = tokenAhead test >>= guardP
+  where
+    {-# INLINE test #-}
+    test kind =
+      case kind of
+        TkReservedDoubleArrow -> Just True
+        TkReservedEquals -> Just False
+        TkReservedPipe -> Just False
+        TkSpecialSemicolon -> Just False
+        TkKeywordWhere -> Just False
+        TkKeywordDeriving -> Just False
+        _ -> Nothing
 
 -- | 'Aihc.Parser.Internal.Decl.dataConDeclParser'.
 dataConDeclParser :: P DataConDecl
@@ -362,10 +380,25 @@ dataConRecordOrPrefixParser forallVars context = do
 -- | 'Aihc.Parser.Internal.Decl.dataConInfixParser'.
 dataConInfixParser :: [TyVarBinder] -> [Type] -> P DataConDecl
 dataConInfixParser forallVars context = do
+  hasOperator <- tokenAhead startsOperator
+  guardP hasOperator
   lhs <- infixConstructorArgParser
   op <- constructorOperatorUnqualifiedNameParser <|> backtickConstructorUnqualifiedParser
   InfixCon forallVars context lhs op <$> infixConstructorArgParser
   where
+    -- Most constructors are not infix. Without this check, the parser would
+    -- parse the constructor and its fields as a type first.
+    startsOperator kind =
+      case kind of
+        TkConSym {} -> Just True
+        TkReservedColon -> Just True
+        TkSpecialBacktick -> Just True
+        TkSpecialLBrace -> Just False
+        TkReservedEquals -> Just False
+        TkReservedPipe -> Just False
+        TkSpecialSemicolon -> Just False
+        TkKeywordDeriving -> Just False
+        _ -> Nothing
     backtickConstructorUnqualifiedParser = do
       expectedTok TkSpecialBacktick
       name <- constructorUnqualifiedNameParser

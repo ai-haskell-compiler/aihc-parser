@@ -109,6 +109,7 @@ module Aihc.Parser.Internal.Flat.Monad
     takePragmaWithSpan,
     Scan (..),
     scanTokens,
+    tokenAhead,
     prevTokenKind,
     layoutSemicolon,
     skipSemicolons,
@@ -518,6 +519,56 @@ scanTokens step s0 = do
                       ScanNext s' -> go (j + 1) s'
   pure $! go (max i grant) s0
 {-# INLINE scanTokens #-}
+
+-- | Find a token outside brackets. The function gets the kind of each token
+-- that is outside the brackets that the scan opened. It gives 'Just' to
+-- stop the scan with a result. The scan gives 'False' at a token that the
+-- layout rule hides, and at a bracket that closes an outer bracket.
+--
+-- Use this scan before a parser for a rare form that has a mandatory token.
+-- The scan makes no syntax tree. It can give 'True' for a different form,
+-- thus the caller must be able to go back. It must not give 'False' for the
+-- rare form.
+tokenAhead :: (LexTokenKind -> Maybe Bool) -> P Bool
+tokenAhead test = scanTokens go (0 :: Int)
+  where
+    {-# INLINE go #-}
+    go depth kind hidden
+      | depth == 0 && hidden = ScanDone False
+      | depth == 0, Just result <- test kind = ScanDone result
+      | otherwise =
+          case bracketChange kind of
+            0
+              | TkEOF <- kind -> ScanDone False
+              | otherwise -> ScanNext depth
+            change
+              | depth + change < 0 -> ScanDone False
+              | otherwise -> ScanNext (depth + change)
+{-# INLINE tokenAhead #-}
+
+-- | 1 for an opening bracket, -1 for a closing bracket, and 0 for each
+-- other token.
+bracketChange :: LexTokenKind -> Int
+bracketChange kind =
+  case kind of
+    TkSpecialLParen -> 1
+    TkSpecialUnboxedLParen -> 1
+    TkSpecialLBracket -> 1
+    TkSpecialLBrace -> 1
+    TkBananaOpen -> 1
+    TkTHExpQuoteOpen -> 1
+    TkTHTypedQuoteOpen -> 1
+    TkTHDeclQuoteOpen -> 1
+    TkTHTypeQuoteOpen -> 1
+    TkTHPatQuoteOpen -> 1
+    TkSpecialRParen -> -1
+    TkSpecialUnboxedRParen -> -1
+    TkSpecialRBracket -> -1
+    TkSpecialRBrace -> -1
+    TkBananaClose -> -1
+    TkTHExpQuoteClose -> -1
+    TkTHTypedQuoteClose -> -1
+    _ -> 0
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token at the index. The arguments are the fields of 'CtxImplicit'.
