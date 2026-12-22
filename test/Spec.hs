@@ -318,6 +318,8 @@ buildTests = do
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "the flat parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
+            testCase "the flat parser continues after an error in a top-level item" test_flatRecovery,
+            QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
@@ -849,6 +851,92 @@ checkFlatModule extensions input = do
     ParseOk imports ->
       assertEqual ("imports of " <> show input) (moduleHead (snd expected), moduleImports (snd expected)) imports
     ParseErr errs -> assertFailure ("expected the imports of " <> show input <> ", got: " <> show errs)
+
+-- | After an error in an import or a declaration, the flat parser continues at
+-- the next top-level item. Each case has the input, the errors, the count of
+-- the imports, and the count of the declarations.
+test_flatRecovery :: Assertion
+test_flatRecovery =
+  mapM_
+    check
+    [ -- The layout rule ends the item.
+      ("x =\ny =\nz = 1", [(1, 3, end), (2, 3, end)], 0, 1),
+      ("x =", [(1, 3, end)], 0, 0),
+      -- The parser does not continue in the block of the broken item.
+      ("f = do\n  a\n  b )\n  c\n  d\ng = 1", [(3, 5, "unexpected ')'")], 0, 2),
+      ("f = case x of\n  A => 1\n  B -> 2\n  where\n    y = 1\ng = 1\nh = )", [(2, 5, "unexpected '=>'"), (7, 5, "unexpected ')'")], 0, 1),
+      -- A token at the indentation that cannot start an item.
+      ("f = [ = 1\n  , 2\n]\ng = 1", [(1, 7, "unexpected '='")], 0, 1),
+      -- An item before an unexpected token stays.
+      ("f = 1 )\ng = 1", [(1, 7, "unexpected ')'")], 0, 2),
+      -- A missing bracket does not hide the next item.
+      ("f = (1 +\ng = 1\nh = 2", [(2, 3, "unexpected '='")], 0, 2),
+      -- The parser reads @g@ two times, but it gives each error one time.
+      ("f = [1,\ng ] )\nh = 1", [(2, 5, "unexpected ')'")], 0, 2),
+      (")\ng = 1", [(1, 1, "unexpected ')'")], 0, 1),
+      -- A pragma is the start of an item.
+      ("f = )\n{-# INLINE g #-}\ng = 1", [(1, 5, "unexpected ')'")], 0, 2),
+      ("import A (\nimport B\nimport 1\nimport C\nf = )\ng = 1", [(1, 10, end), (3, 8, "unexpected '1'"), (5, 5, "unexpected ')'")], 2, 1),
+      -- The import is after a declaration.
+      ("f = 1\nimport A\ng = 1", [(2, 1, "unexpected 'import'")], 0, 2),
+      -- Explicit braces.
+      ("{ import qualified; import qualified; x = 1 }", [(1, 19, "unexpected ';'"), (1, 37, "unexpected ';'")], 0, 1),
+      ("{ f = do { a; b ) ; c }; g = 1; h = = ; i = 3 }", [(1, 17, "unexpected ')'"), (1, 37, "unexpected '='")], 0, 2),
+      ("{ f = ( }", [(1, 9, "unexpected '}'")], 0, 0),
+      ("{ f = 1", [(1, 7, end)], 0, 1),
+      ("{", [(1, 1, end)], 0, 0),
+      ("{ f = 1 } g = 2", [(1, 11, "unexpected 'g'")], 0, 1),
+      -- The missing brace is not a second error.
+      ("{ f = R { a = ; g = 1 }", [(1, 15, "unexpected ';'")], 0, 0),
+      -- An error in the module header stops the parser.
+      ("module m where\nf = 1", [(1, 8, "unexpected 'm'")], 0, 0)
+    ]
+  where
+    end = "unexpected end of input"
+    check :: (T.Text, [(Int, Int, T.Text)], Int, Int) -> Assertion
+    check (input, expectedErrs, importCount, declCount) = do
+      let (errs, modu) = flatParseModule defaultConfig input
+      assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, message) | (sp, message) <- errs]
+      assertEqual ("count of the imports of " <> show input) importCount (length (moduleImports modu))
+      assertEqual ("count of the declarations of " <> show input) declCount (length (moduleDecls modu))
+
+-- | A module of correct and broken items, in a layout block or in explicit
+-- braces. The flat parser gives one error for each broken item, and it gives
+-- the same declarations as for the correct items only.
+prop_flatRecovery :: Property
+prop_flatRecovery =
+  QC.forAll QC.arbitrary $ \braces ->
+    QC.forAll (QC.listOf (QC.elements ([(True, item) | item <- good] <> [(False, item) | item <- bad <> (if braces then openBracket else [])]))) $ \items ->
+      let (errs, modu) = parseItems braces (map snd items)
+          (goodErrs, goodModu) = parseItems braces [item | (True, item) <- items]
+       in QC.conjoin
+            [ length errs QC.=== length (filter (not . fst) items),
+              length goodErrs QC.=== 0,
+              show (map shorthand (moduleDecls modu)) QC.=== show (map shorthand (moduleDecls goodModu))
+            ]
+  where
+    parseItems braces items = flatParseModule defaultConfig ((if braces then bracedBlock else layoutBlock) items)
+    layoutBlock items = T.unlines ("module M where" : items)
+    bracedBlock items = "module M where {\n" <> T.intercalate ";\n" items <> "\n}\n"
+    good =
+      [ "f x = x + 1",
+        "data T = A | B",
+        "g = do { a; b }",
+        "h y = case y of { A -> 1; B -> 2 }",
+        "class C a where { m :: a }"
+      ]
+    bad =
+      [ "f x =",
+        "data T = A | | B",
+        "g = do { a; b ) ; c }",
+        "h y = case y of { A -> 1; B => 2; C -> 3 }",
+        "class C a where { m :: ; n :: a }",
+        "= 1"
+      ]
+    -- In a layout block, the parser reads from an open bracket into the next
+    -- item. The two items can then have their error at the same token, and
+    -- the parser gives only one error for it.
+    openBracket = ["k = (1 + ", "k = [1, 2"]
 
 -- | The header scanner reads the raw source before CPP. It must give the
 -- same extension settings as the header reader for any text, also for text

@@ -7,9 +7,10 @@
 --
 -- Ports of "Aihc.Parser.Internal.Module" and "Aihc.Parser.Internal.Import".
 --
--- The megaparsec parser recovers from an error in a declaration and gives
--- each error. This parser stops at the first error. The two parsers fail on
--- the same modules.
+-- The two parsers fail on the same modules, and both continue after an error
+-- in an import or a declaration. But they do not give the same errors: the
+-- megaparsec parser continues at the next @;@, which can be in an inner block.
+-- This parser continues at the next top-level item.
 module Aihc.Parser.Internal.Flat.Module
   ( moduleParser,
     moduleImportsParser,
@@ -29,7 +30,9 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 
--- | 'Aihc.Parser.Internal.Module.moduleParser'.
+-- | 'Aihc.Parser.Internal.Module.moduleParser', with the errors in source
+-- order. The module has the imports and the declarations that the parser could
+-- read. An error in the module header stops the parser.
 --
 -- The megaparsec parser puts the pragmas before the first token aside.
 -- It takes each LANGUAGE pragma of them. With a module header, the
@@ -40,7 +43,7 @@ import Data.Text qualified as T
 -- The first token can be a @;@, as in @{-# INLINE f #-}; f = 1@. The module
 -- then has no header, and its block opens at the @;@. A @;@ keeps the
 -- pragmas.
-moduleParser :: P Module
+moduleParser :: P ([ParseFailure], Module)
 moduleParser = do
   start <- tokIndex
   prelude <- leadingPragmas
@@ -62,10 +65,10 @@ moduleParser = do
       startSpan
         | isJust mHeader || first == start = lexTokenSpan firstTok
         | otherwise = lexTokenSpan (tokenAt env (first - 1))
-  ((imports, decls), explicitClose) <- moduleBlock $ do
-    imports <- declLikeItems importDeclParser
-    decls <- declLikeItems declParser
-    pure (imports, decls)
+  (errs, (imports, decls), explicitClose) <- moduleBlock $ do
+    (importErrs, imports) <- recoverLeadingItems [] importDeclParser
+    (allErrs, decls) <- recoverItems importErrs declParser
+    pure (allErrs, (imports, decls))
   endSpan <-
     case explicitClose of
       Just closeSpan -> pure closeSpan
@@ -80,13 +83,15 @@ moduleParser = do
   let !moduleSpan = mergeSourceSpans startSpan endSpan
       !allDecls = prefixDecls <> decls
   pure
-    Module
-      { moduleSourceSpan = moduleSpan,
-        moduleHead = mHeader,
-        moduleLanguagePragmas = concat languagePragmas,
-        moduleImports = imports,
-        moduleDecls = allDecls
-      }
+    ( errs,
+      Module
+        { moduleSourceSpan = moduleSpan,
+          moduleHead = mHeader,
+          moduleLanguagePragmas = concat languagePragmas,
+          moduleImports = imports,
+          moduleDecls = allDecls
+        }
+    )
   where
     isLanguagePragma p =
       case pragmaType p of

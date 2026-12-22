@@ -24,12 +24,14 @@ module Aihc.Parser.Internal.Flat.Parser
     get,
     put,
     getIndex,
+    setIndex,
     advance,
     failAt,
     (<|>),
     try,
     failFrom,
     lookAhead,
+    recover,
   )
 where
 
@@ -155,6 +157,11 @@ getIndex :: Parser r Int
 getIndex = Parser $ \ !_ i s -> OK# (I# i) i s
 {-# INLINE getIndex #-}
 
+-- | Set the index. The new index must not be after the end of the tokens.
+setIndex :: Int -> Parser r ()
+setIndex (I# i) = Parser $ \ !_ _ s -> OK# () i s
+{-# INLINE setIndex #-}
+
 -- | Move the index forward. The function does not know the count of tokens,
 -- thus the caller must make sure that the new index is not after the end.
 advance :: Int -> Parser r ()
@@ -206,3 +213,13 @@ lookAhead (Parser p) = Parser $ \ !env i s ->
     OK# a _ _ -> OK# a i s
     Failed# j -> Failed# j
 {-# INLINE lookAhead #-}
+
+-- | Run a parser. If it fails, run the handler with the index of the
+-- failure. The handler starts with the index and the state of the parser. In
+-- contrast to '<|>', the handler also runs after a consumed token.
+recover :: Parser r a -> (Int -> Parser r a) -> Parser r a
+recover (Parser p) handler = Parser $ \ !env i s ->
+  case p env i s of
+    OK# a i' s' -> OK# a i' s'
+    Failed# j -> case handler (I# j) of Parser q -> q env i s
+{-# INLINE recover #-}
