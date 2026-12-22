@@ -755,7 +755,17 @@ test_flatSemicolonAfterPragma =
       "module M where\ninstance C T where\n  {-# INLINE f #-}; f = x\n  g = y\n",
       "module M where\ninstance C T where {-# INLINE f #-}; f = x\n",
       "module M where\nf = x\n  where\n    x = 1\n{-# INLINE g #-}; g = 2\n",
-      "module M where\nf = do\n  x\n  {-# SCC \"s\" #-}; y\n"
+      "module M where\nf = do\n  x\n  {-# SCC \"s\" #-}; y\n",
+      "{-# INLINE f #-}; f = 1\n",
+      "{-# INLINE f #-}; f = 1; {-# INLINE g #-} g = 2\n",
+      "{-# LANGUAGE CPP #-} {-# INLINE f #-} ; ; {-# INLINE g #-} ; f = 1\n",
+      "{-# LANGUAGE CPP #-}\n; f = 1\n; g = 2\n",
+      "{-# INLINE f #-}; import A\n                ; f = 1\n",
+      "{-# INLINE f #-}; {-# INLINE g #-} import A; f = 1\n",
+      "{-# INLINE f #-};\n",
+      "; import A; import B\n; f = 1\n",
+      "; f = 1\n",
+      ";\n"
     ]
   where
     check input =
@@ -767,6 +777,10 @@ test_flatSemicolonAfterPragma =
           assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
           assertEqual ("module of " <> show input) (snd expected) (snd flat)
           assertEqual ("errors of " <> show input) [] (fst flat)
+          case flatParseModuleImports defaultConfig input of
+            FlatParsed (ParseOk imports) ->
+              assertEqual ("imports of " <> show input) (moduleHead (snd expected), moduleImports (snd expected)) imports
+            _ -> assertFailure ("expected the imports of " <> show input)
 
 -- | The header scanner reads the raw source before CPP. It must give the
 -- same extension settings as the header reader for any text, also for text

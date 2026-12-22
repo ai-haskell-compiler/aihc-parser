@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Do not add parentheses around a TH splice of a qualified variable before a record dot.
   The pretty printer now prints `$A.x.field`, not `($A.x).field`.
   GHC parses the two forms as the same field access.
+- Let the flat parser read a module that starts with a `;`, such as `{-# INLINE f #-}; f = 1`.
+  Before, the flat parser gave the result `FlatUnsupported`.
 
 ### Changed
 
