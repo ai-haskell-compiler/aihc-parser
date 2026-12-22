@@ -26,9 +26,11 @@
 --   they must be the same up to the last token, which is 'TkEOF', and
 -- * the module header and the imports of 'Flat.parseModuleImports' with the
 --   module header and the imports of the megaparsec parser, if the
---   megaparsec parser gives no errors, and
+--   megaparsec parser gives no errors,
 -- * the errors and the imports of 'Flat.parseModuleImports' with those of
---   'Flat.parseModule', if the megaparsec parser gives errors.
+--   'Flat.parseModule', if the megaparsec parser gives errors, and
+-- * the warnings of 'Flat.parseModuleWithWarnings' with the warnings of the
+--   megaparsec parser, if the two parsers give no errors.
 module BothParsers
   ( module Aihc.Parser,
     parseExpr,
@@ -78,17 +80,18 @@ parseDecl = compareEntry "parseDecl" Megaparsec.parseDecl Flat.parseDecl
 
 parseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 parseModule cfg input =
-  checkModule "parseModule" cfg input (Megaparsec.parseModule cfg input)
+  let result@(errs, _, modu) = Megaparsec.parseModuleWithWarnings cfg input
+   in checkModule "parseModule" cfg input result `seq` (errs, modu)
 
 parseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module)
 parseModuleWithWarnings cfg input =
-  let result@(errs, _, modu) = Megaparsec.parseModuleWithWarnings cfg input
-   in checkModule "parseModuleWithWarnings" cfg input (errs, modu) `seq` result
+  checkModule "parseModuleWithWarnings" cfg input (Megaparsec.parseModuleWithWarnings cfg input)
 
 parseModuleWithTrace :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module, [TraceEntry])
 parseModuleWithTrace cfg input =
   let result@(errs, modu, _) = Megaparsec.parseModuleWithTrace cfg input
-   in checkModule "parseModuleWithTrace" cfg input (errs, modu) `seq` result
+      (_, warnings, _) = Megaparsec.parseModuleWithWarnings cfg input
+   in checkModule "parseModuleWithTrace" cfg input (errs, warnings, modu) `seq` result
 
 compareEntry ::
   (Eq a, Show a) =>
@@ -114,14 +117,14 @@ showResult result =
     ParseOk value -> "ParseOk " <> show value
     ParseErr errs -> "ParseErr " <> show errs
 
-checkModule :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], Module) -> ([(SourceSpan, Text)], Module)
-checkModule name cfg input expected@(errs, modu) =
+checkModule :: String -> ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module) -> ([(SourceSpan, Text)], [ParserWarning], Module)
+checkModule name cfg input expected@(errs, warnings, modu) =
   checkTokens name cfg moduleExts input $
     checkHeaderExtensions name cfg input $
-      checkImports name cfg input expected $
-        case Flat.parseModule cfg input of
-          actual@(flatErrs, flatModu)
-            | null errs && null flatErrs && modu == flatModu -> expected
+      checkImports name cfg input (errs, modu) $
+        case Flat.parseModuleWithWarnings cfg input of
+          actual@(flatErrs, flatWarnings, flatModu)
+            | null errs && null flatErrs && modu == flatModu && warnings == flatWarnings -> expected
             | not (null errs) && not (null flatErrs) -> expected
             | otherwise -> disagree name cfg input (show expected) (show actual)
   where

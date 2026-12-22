@@ -44,6 +44,9 @@ module Aihc.Parser.Internal.Testing
     prevTokenAllowsTightPrefix,
     prevTokenAllowsRecordDot,
     tokenEndsWithHash,
+
+    -- * The warning rules for the flat parser
+    tokenWarning,
   )
 where
 
@@ -53,6 +56,7 @@ import Aihc.Parser.Lex
 import Aihc.Parser.Lex.Numbers (maxFloatExponent)
 import Aihc.Parser.Lex.Pragmas (opensModuleBlock, parseControlPragma, parsePragmaType)
 import Aihc.Parser.Syntax (Extension)
+import Aihc.Parser.Types (tokenWarning)
 import Data.Text (Text)
 
 -- | The tokens of the lexer before the layout algorithm runs. The list has

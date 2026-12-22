@@ -22,6 +22,7 @@ module Aihc.Parser.Internal.Flat
     flatParseSignatureType,
     flatParseDecl,
     flatParseModule,
+    flatParseModuleWithWarnings,
     flatParseModuleImports,
     flatReadModuleHeaderExtensions,
     flatModuleTokens,
@@ -33,7 +34,7 @@ module Aihc.Parser.Internal.Flat
   )
 where
 
-import Aihc.Parser (ParseResult (..), ParserConfig (..))
+import Aihc.Parser (ParseResult (..), ParserConfig (..), ParserWarning)
 import Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Header (flatReadModuleHeaderExtensions)
@@ -43,6 +44,7 @@ import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), tokenCount, tokensToList)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
+import Aihc.Parser.Internal.Flat.Warnings (tokenWarnings)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
 
@@ -74,11 +76,35 @@ flatParseDecl = runEntry (declParser <* eofTok)
 -- gives one error and an empty module.
 flatParseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 flatParseModule cfg input =
-  case runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input) of
-    ParseOk result -> result
-    ParseErr errs -> (errs, emptyModule)
+  moduleResult (runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input))
   where
     exts = moduleExtensions cfg input
+
+-- | The flat version of 'Aihc.Parser.parseModuleWithWarnings'.
+--
+-- The parser reads each token of a module, also after an error in an import or
+-- a declaration. Thus the warnings come from the token array, and the parser
+-- does not collect them. After an error in the module header, the parser reads
+-- no more tokens, and there are no warnings.
+flatParseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [ParserWarning], Module)
+flatParseModuleWithWarnings cfg input = (errs, warnings, modu)
+  where
+    exts = moduleExtensions cfg input
+    tokens = lexFlatTokens (parserSourceName cfg) exts input
+    result = runTokens moduleParser exts tokens
+    (errs, modu) = moduleResult result
+    warnings =
+      case result of
+        ParseOk _ -> tokenWarnings (mkExtensionSet exts) tokens
+        ParseErr _ -> []
+
+-- | The errors and the module. If the parser failed, the module is empty.
+moduleResult :: ParseResult ([(SourceSpan, Text)], Module) -> ([(SourceSpan, Text)], Module)
+moduleResult result =
+  case result of
+    ParseOk value -> value
+    ParseErr errs -> (errs, emptyModule)
+  where
     emptyModule =
       Module
         { moduleSourceSpan = noSourceSpan,
