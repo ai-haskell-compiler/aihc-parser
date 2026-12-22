@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Give an error for a float literal with an exponent of more than 100000, or less than -100000.
+  Before, a literal such as `1e-9999999999` used all the time and the memory, because the value is an exact `Rational`.
+  Also, a very large exponent of a hexadecimal float gave an incorrect value.
+- Read open parentheses, brackets, and braces without a close in linear time in a pattern.
+  Before, the time was quadratic. For example, a declaration with 800 open parentheses took some seconds.
 - End the source span of an implicit layout block at the last token of the block.
   Before, a virtual `}` before a new line, a closing delimiter, or a keyword such as `in` had the span of the next token.
   Thus the span of a block, and of each construct that ends with a block, went into the next token.
@@ -30,6 +35,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The span of a layout block that ends after a pragma on the same line, as in `f = do x {-# FOO #-}`, now ends at the pragma.
 - Make the flat parser give an error for a TH quote or a different bracket that comes directly after an empty block, as in `x = a where [| i |]`.
   The current parser and GHC also give an error.
+- Prevent a crash of the flat parser when AIHC 1.0.2 compiles it.
+  The program stopped at a character literal with an escape, such as `'\n'`, because of a defect in AIHC.
 
 ### Changed
 
@@ -45,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   After an error in an import or a declaration, the flat parser continues at the next top-level item.
   The result has each error, and a module with the items that the parser could read. Before, the result had only the first error and an empty module.
   The message of an error now names the token, for example `unexpected ')'`.
+- Let an error of the flat parser tell what the parser expected, and in which context.
+  For example, the error in `f = \x -> )` has the lines `unexpected ')'`, `expecting expression`, `context: while parsing lambda body`, and `context: while parsing equation right-hand side`.
+- Give an error of the flat parser the position of the farthest token that the parser read.
+  Before, the error in `(a, b) = foo (1 + ]` was at the start of the declaration. Now it is at the `]`.
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
   The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.

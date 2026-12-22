@@ -83,18 +83,23 @@ module Aihc.Parser.Internal.Flat.Monad
     BlockKind (..),
     runP,
     ParseFailure,
-    unexpectedToken,
     tokIndex,
     tokenAt,
     failHere,
+    failExpecting,
+    label,
+    region,
     (<|>),
+    (<||>),
     try,
+    tryUnless,
     optional,
     many,
     some,
     lookAhead,
     guardP,
     peekToken,
+    peekTokenOf,
     peekTokenKind,
     nextTokenIs,
     anySingle,
@@ -138,7 +143,7 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
-import Aihc.Parser.Internal.Flat.Parser (lookAhead, try, (<|>))
+import Aihc.Parser.Internal.Flat.Parser (Expected (..), label, lookAhead, region, try, tryUnless, (<|>), (<||>))
 import Aihc.Parser.Internal.Flat.Parser qualified as P
 import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
@@ -152,8 +157,10 @@ import Aihc.Parser.Syntax
   )
 import Control.Monad (unless, when)
 import Data.Bits (unsafeShiftR)
+import Data.List qualified as List
 import Data.Maybe (isJust, listToMaybe, maybeToList)
 import Data.Text (Text)
+import Data.Text qualified as T
 
 -- | The environment of the parser.
 data Env = Env
@@ -195,14 +202,11 @@ data BlockKind
 type P = P.Parser Env
 
 -- | Run a parser over an array of tokens. The last token must be 'TkEOF'.
---
--- A failure gives the index of the token where the parser failed. See
--- 'unexpectedToken'.
-runP :: P a -> ExtensionSet -> Tokens -> Either Int a
+runP :: P a -> ExtensionSet -> Tokens -> Either ParseFailure a
 runP parser extensions tokens =
   case P.runParser parser env noGrant of
     P.Parsed value -> Right value
-    P.Failed i -> Left i
+    P.Failed i expected -> Left (unexpectedToken tokens i expected)
   where
     count = tokenCount tokens
     env =
@@ -220,14 +224,14 @@ type ParseFailure = (SourceSpan, Text)
 -- | The error for a failure at the index. An index after the last token is
 -- the end of the input. A pragma token before the token is not the cause of
 -- the failure, thus this function steps over it.
-unexpectedToken :: Tokens -> Int -> ParseFailure
-unexpectedToken toks failIndex
-  | i >= eof = unexpectedEnd toks eof
+unexpectedToken :: Tokens -> Int -> Expected -> ParseFailure
+unexpectedToken toks failIndex expected
+  | i >= eof = unexpectedEnd toks eof expected
   | otherwise =
       ( spanAt toks i,
         case kindAt toks i of
           TkError message -> message
-          _ -> "unexpected '" <> textAt toks i <> "'"
+          _ -> withExpected ("unexpected '" <> textAt toks i <> "'") expected
       )
   where
     eof = tokenCount toks - 1
@@ -235,8 +239,38 @@ unexpectedToken toks failIndex
 
 -- | The error for an item that ends too early, before the token at the index.
 -- The span is that of the last token of the item.
-unexpectedEnd :: Tokens -> Int -> ParseFailure
-unexpectedEnd toks i = (spanAt toks (max 0 (i - 1)), "unexpected end of input")
+unexpectedEnd :: Tokens -> Int -> Expected -> ParseFailure
+unexpectedEnd toks i expected =
+  (spanAt toks (max 0 (i - 1)), withExpected "unexpected end of input" expected)
+
+-- | Add the expected syntax and the contexts to a message. The innermost
+-- context is first. If the alternatives of the parser were in different
+-- contexts, the message has only the outer contexts that are the same.
+withExpected :: Text -> Expected -> Text
+withExpected message expected =
+  T.intercalate "\n" $
+    [message]
+      <> ["expecting " <> alternatives names | not (null names)]
+      <> ["context: " <> context | context <- reverse (sharedPrefix (map fst found))]
+  where
+    -- The contexts of a name, the outermost context first.
+    found = go [] expected
+    names = List.nub (map snd found)
+    go contexts e =
+      case e of
+        ExpectedUnknown -> []
+        Expected name -> [(reverse contexts, name)]
+        ExpectedEither e1 e2 -> go contexts e1 <> go contexts e2
+        ExpectedIn context e1 -> go (context : contexts) e1
+    sharedPrefix lists =
+      case lists of
+        [] -> []
+        first : rest -> foldl (\xs ys -> map fst (takeWhile (uncurry (==)) (zip xs ys))) first rest
+    alternatives xs =
+      case reverse xs of
+        [x, y] -> y <> " or " <> x
+        x : rest@(_ : _) -> T.intercalate ", " (reverse rest) <> ", or " <> x
+        _ -> T.concat xs
 
 -- | The first index from the given index that has no pragma token.
 skipPragmaTokens :: Tokens -> Int -> Int
@@ -298,8 +332,17 @@ isPragmaAt env j = layoutClassAt (envTokens env) j == classPragma
 
 -- | Fail at the next token.
 failHere :: P a
-failHere = tokIndex >>= P.failAt
+failHere = tokIndex >>= \i -> P.failAt i ExpectedUnknown
 {-# INLINE failHere #-}
+
+-- | Fail at the next token. The argument is the name of the expected syntax.
+--
+-- In a parser that runs frequently, use this at the place of the failure and
+-- not 'label' around the parser. A 'label' around a parser has a cost in
+-- correct input, because the call of the parser is then not a tail call.
+failExpecting :: Text -> P a
+failExpecting name = tokIndex >>= \i -> P.failAt i (Expected name)
+{-# INLINE failExpecting #-}
 
 optional :: P a -> P (Maybe a)
 optional p = (Just <$> p) <|> pure Nothing
@@ -511,7 +554,7 @@ peekTwoTokenKinds = do
             else
               if hiddenAt env grant first
                 then failHere
-                else P.failAt (first + 1)
+                else P.failAt (first + 1) ExpectedUnknown
 
 -- | The index of the next token from index @i@ as the megaparsec parser
 -- sees it, or -1 at the end of the input. The search steps over the pragma
@@ -642,6 +685,11 @@ peekToken :: P Token
 peekToken = withVisibleToken (\env _ j -> pure (tokenAt env j)) failHere
 {-# INLINE peekToken #-}
 
+-- | 'peekToken' at the start of the given syntax. See 'failExpecting'.
+peekTokenOf :: Text -> P Token
+peekTokenOf name = withVisibleToken (\env _ j -> pure (tokenAt env j)) (failExpecting name)
+{-# INLINE peekTokenOf #-}
+
 -- | The kind of the next token, or 'Nothing' at the end of the input.
 peekTokenKind :: P (Maybe LexTokenKind)
 peekTokenKind = withVisibleToken (\env _ j -> pure (Just $! kindAtIndex env j)) (pure Nothing)
@@ -714,10 +762,78 @@ expectedTok expected =
   withVisibleToken
     ( \env n j ->
         let kind = kindAtIndex env j
-         in if kind == expected then skipTo n j kind else failHere
+         in if kind == expected then skipTo n j kind else missing
     )
-    failHere
+    missing
+  where
+    -- If the kind is a constant, GHC makes a constant of this value.
+    missing = tokIndex >>= \i -> P.failAt i (Expected (tokenKindName expected))
 {-# INLINE expectedTok #-}
+
+-- | The name of a token kind in an error message.
+tokenKindName :: LexTokenKind -> Text
+tokenKindName kind =
+  case kind of
+    TkEOF -> "end of input"
+    TkVarId name -> quoted name
+    TkVarSym op -> quoted op
+    TkConSym op -> quoted op
+    TkReservedDotDot -> quoted ".."
+    TkReservedColon -> quoted ":"
+    TkReservedDoubleColon -> quoted "::"
+    TkReservedEquals -> quoted "="
+    TkReservedBackslash -> quoted "\\"
+    TkReservedPipe -> quoted "|"
+    TkReservedLeftArrow -> quoted "<-"
+    TkReservedRightArrow -> quoted "->"
+    TkReservedAt -> quoted "@"
+    TkReservedDoubleArrow -> quoted "=>"
+    TkPrefixPercent -> quoted "%"
+    TkLinearArrow -> quoted "%1 ->"
+    TkArrowTail -> quoted "-<"
+    TkArrowTailReverse -> quoted ">-"
+    TkDoubleArrowTail -> quoted "-<<"
+    TkDoubleArrowTailReverse -> quoted ">>-"
+    TkBananaOpen -> quoted "(|"
+    TkBananaClose -> quoted "|)"
+    TkSpecialLParen -> quoted "("
+    TkSpecialRParen -> quoted ")"
+    TkSpecialUnboxedLParen -> quoted "(#"
+    TkSpecialUnboxedRParen -> quoted "#)"
+    TkSpecialComma -> quoted ","
+    TkSpecialSemicolon -> quoted ";"
+    TkSpecialLBracket -> quoted "["
+    TkSpecialRBracket -> quoted "]"
+    TkSpecialBacktick -> quoted "`"
+    TkSpecialLBrace -> quoted "{"
+    TkSpecialRBrace -> quoted "}"
+    TkMinusOperator -> quoted "-"
+    TkPrefixMinus -> quoted "-"
+    TkPrefixBang -> quoted "!"
+    TkPrefixTilde -> quoted "~"
+    TkRecordDot -> quoted "."
+    TkTypeApp -> quoted "@"
+    TkPragmaClose -> quoted "#-}"
+    TkTHExpQuoteOpen -> quoted "[|"
+    TkTHExpQuoteClose -> quoted "|]"
+    TkTHTypedQuoteOpen -> quoted "[||"
+    TkTHTypedQuoteClose -> quoted "||]"
+    TkTHDeclQuoteOpen -> quoted "[d|"
+    TkTHTypeQuoteOpen -> quoted "[t|"
+    TkTHPatQuoteOpen -> quoted "[p|"
+    TkTHQuoteTick -> quoted "'"
+    TkTHTypeQuoteTick -> quoted "''"
+    TkTHSplice -> quoted "$"
+    TkTHTypedSplice -> quoted "$$"
+    TkKeywordUnderscore -> quoted "_"
+    _
+      -- The name of a keyword is in the name of its constructor.
+      | Just keyword <- T.stripPrefix "TkKeyword" shown -> quoted (T.toLower keyword)
+      | otherwise -> shown
+  where
+    quoted name = "'" <> name <> "'"
+    shown = T.pack (show kind)
+{-# NOINLINE tokenKindName #-}
 
 -- | Take the next token if it has the given kind, and tell if it did.
 optionalTok :: LexTokenKind -> P Bool
@@ -886,7 +1002,7 @@ bracedSemiSep :: BlockKind -> P a -> P [a]
 bracedSemiSep kind item = do
   start <- openBlock kind
   case start of
-    BlockBraces -> P.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
+    BlockBraces -> P.local (pushCtx CtxOpaque) (semiSep item <* label "';' or '}'" (expectedTok TkSpecialRBrace))
     BlockEmpty -> pure []
     BlockImplicit col depth quoteBlock ->
       let enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
@@ -932,7 +1048,7 @@ openBlock kind = do
       | flushesPendingLayout tkKind -> pure BlockEmpty
     TkEOF -> case kind of
       BlockCaseAlts -> pure BlockEmpty
-      _ -> failHere
+      _ -> label (blockItemName kind) failHere
     _ -> do
       nondecreasing <- isExtensionEnabled NondecreasingIndentation
       let col = colAtIndex env i
@@ -961,12 +1077,22 @@ openBlock kind = do
                   _ -> False
           pure (BlockImplicit col depth quoteBlock)
 
+-- | The name of an item of the block in an error message.
+blockItemName :: BlockKind -> Text
+blockItemName kind =
+  case kind of
+    BlockOrdinary -> "statement"
+    BlockThenElseDo -> "statement"
+    BlockStrict -> "declaration"
+    BlockCaseAlts -> "case alternative"
+    BlockDeclQuote -> "declaration"
+
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep1'.
 bracedSemiSep1 :: BlockKind -> P a -> P [a]
 bracedSemiSep1 kind item = do
   items <- bracedSemiSep kind item
   case items of
-    [] -> failHere
+    [] -> label (blockItemName kind) failHere
     _ -> pure items
 {-# INLINE bracedSemiSep1 #-}
 
@@ -1059,7 +1185,7 @@ moduleBlock body = do
       end <- spanEnd
       atEnd <- nextTokenIs TkEOF
       let blockErrs
-            | null errs && not (isJust closeSpan && atEnd) = [unexpectedToken (envTokens env) end]
+            | null errs && not (isJust closeSpan && atEnd) = [unexpectedToken (envTokens env) end (Expected (if isJust closeSpan then "end of input" else tokenKindName TkSpecialRBrace))]
             | otherwise = inOrder errs
       pure (blockErrs, out, closeSpan)
     _ -> do
@@ -1103,32 +1229,33 @@ recoverLeadingItems = recoverItemsWith True
 -- | The result of one item of 'recoverItemsWith'.
 data ItemResult a
   = ItemParsed !a
-  | -- | The item failed at this index.
-    ItemFailed !Int
+  | -- | The item failed. The fields are those of the handler of 'P.recover'.
+    ItemFailed !Int !Int Expected
 
 recoverItemsWith :: Bool -> ItemErrors -> P a -> P (ItemErrors, [a])
 recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
   where
     go errs acc = do
       skipSemicolons
-      result <- P.recover (ItemParsed <$> item) (pure . ItemFailed)
+      result <- P.recover (ItemParsed <$> item) (\j far expected -> pure (ItemFailed j far expected))
       case result of
         ItemParsed parsed -> go errs (parsed : acc)
-        ItemFailed j -> do
+        ItemFailed j far expected -> do
           start <- tokIndex
           next <-
             if stopAtOtherItem && j == start
               then pure Nothing
-              else skipToNextItem j errs
+              else skipToNextItem far expected errs
           case next of
             Nothing -> pure (errs, reverse acc)
             Just errs' -> go errs' acc
 {-# INLINE recoverItemsWith #-}
 
 -- | Go from the start of an item that failed to the next item of the block of
--- the module. The arguments are the index of the failure and the errors
--- before it. The result is the errors with the new error, or 'Nothing' at the
--- end of the block. At the end of the block, the parser does not move.
+-- the module. The arguments are the index of the farthest token that the
+-- item reached, what the parser expected there, and the errors before it. The
+-- result is the errors with the new error, or 'Nothing' at the end of the
+-- block. At the end of the block, the parser does not move.
 --
 -- * In an implicit layout block, the next item starts at the next token that
 --   gets a virtual @;@ in this block. The search ignores a @;@ token, because
@@ -1143,8 +1270,8 @@ recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
 -- * In explicit braces, the next item starts at the next @;@ outside the
 --   braces that the failed item opened. The search ignores the other
 --   brackets, because an error is frequently a missing bracket.
-skipToNextItem :: Int -> ItemErrors -> P (Maybe ItemErrors)
-skipToNextItem failIndex0 errs = do
+skipToNextItem :: Int -> Expected -> ItemErrors -> P (Maybe ItemErrors)
+skipToNextItem failIndex0 itemExpected errs = do
   i <- tokIndex
   env <- P.ask
   grant <- P.get
@@ -1154,6 +1281,21 @@ skipToNextItem failIndex0 errs = do
       -- The next index can be before pending pragmas and a @;@ that the
       -- parser took.
       failIndex = max start failIndex0
+      expected
+        | failIndex /= start = itemExpected
+        | atItemStart = Expected "declaration"
+        -- The item before this one ended at a token that is not a separator.
+        | otherwise = Expected "end of declaration"
+      atItemStart =
+        grant == afterVirtualSemi start
+          || case previousKind (start - 1) of
+            Just TkSpecialSemicolon -> True
+            Just TkSpecialLBrace -> True
+            _ -> False
+      previousKind j
+        | j < 0 = Nothing
+        | isPragmaAt env j = previousKind (j - 1)
+        | otherwise = Just (kindAtIndex env j)
       nextLayoutItem indent semis depth = go (start + 1)
         where
           go j
@@ -1194,11 +1336,11 @@ skipToNextItem failIndex0 errs = do
             then
               -- The parser needed more tokens, but the layout rule ended the
               -- item. The error is at the last token of the item.
-              continueAt next (next - 1) (unexpectedEnd toks next)
-            else continueAt next failIndex (unexpectedToken toks failIndex)
+              continueAt next (next - 1) (unexpectedEnd toks next expected)
+            else continueAt next failIndex (unexpectedToken toks failIndex expected)
     _
       | kindAtIndex env start == TkSpecialRBrace -> pure Nothing
-      | otherwise -> continueAt nextBracedItem failIndex (unexpectedToken toks failIndex)
+      | otherwise -> continueAt nextBracedItem failIndex (unexpectedToken toks failIndex expected)
 {-# NOINLINE skipToNextItem #-}
 
 -- | The start of the body of a module: 'moduleBlock' without the end of

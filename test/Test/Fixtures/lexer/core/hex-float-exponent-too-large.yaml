@@ -1,0 +1,7 @@
+extensions:
+  - HexFloatLiterals
+input: "0x1p18446744073709551617"
+tokens:
+  - 'TkError "the exponent of the literal is too large"'
+  - 'TkEOF'
+status: pass

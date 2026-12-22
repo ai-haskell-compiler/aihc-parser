@@ -9,14 +9,19 @@ module Aihc.Parser.Bench.Prepare
     normalizeSourceForParser,
     prepareSourceAndExtensions,
     parsePrepared,
+    parsePreparedFlat,
     parseWithAihc,
+    parseWithFlat,
   )
 where
 
 import Aihc.Parser qualified as Aihc
+import Aihc.Parser.Internal.Flat (flatParseModule)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
+    Module,
+    SourceSpan,
     applyExtensionSetting,
     editionFromExtensionSettings,
     languageEditionExtensions,
@@ -107,15 +112,32 @@ prepareSourceAndExtensions preprocessor filePath cabalExts langName rawSource =
 
 -- | Parse a source with a known extension list.
 parsePrepared :: [Extension] -> Text -> ParseResult
-parsePrepared extensions source =
+parsePrepared = parsePreparedWith Aihc.parseModule
+
+-- | Parse a source with a known extension list, with the flat parser.
+--
+-- The error check runs all of the parser. Thus this function does not use
+-- 'rnf' on the module, and it does the same work as 'parsePrepared'.
+parsePreparedFlat :: [Extension] -> Text -> ParseResult
+parsePreparedFlat = parsePreparedWith flatParseModule
+
+parsePreparedWith :: (Aihc.ParserConfig -> Text -> ([(SourceSpan, Text)], Module)) -> [Extension] -> Text -> ParseResult
+parsePreparedWith parseModule extensions source =
   let config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
-      (errs, m) = Aihc.parseModule config source
+      (errs, m) = parseModule config source
    in if null errs
         then m `seq` ParseSuccess
         else ParseFailure (Aihc.formatParseErrors "<bench>" (Just source) errs)
 
 -- | Prepare a source without CPP, and parse it.
 parseWithAihc :: FilePath -> [String] -> Maybe String -> Text -> ParseResult
-parseWithAihc filePath cabalExts langName source =
+parseWithAihc = parseWithoutCpp parsePrepared
+
+-- | Prepare a source without CPP, and parse it with the flat parser.
+parseWithFlat :: FilePath -> [String] -> Maybe String -> Text -> ParseResult
+parseWithFlat = parseWithoutCpp parsePreparedFlat
+
+parseWithoutCpp :: ([Extension] -> Text -> ParseResult) -> FilePath -> [String] -> Maybe String -> Text -> ParseResult
+parseWithoutCpp parse filePath cabalExts langName source =
   let (prepared, extensions) = prepareSourceAndExtensions Nothing filePath cabalExts langName source
-   in parsePrepared extensions prepared
+   in parse extensions prepared

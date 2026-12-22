@@ -148,7 +148,7 @@ declLikeItems item = go []
 
 -- | 'Aihc.Parser.Internal.Import.moduleHeaderParser'.
 moduleHeaderParser :: P ModuleHead
-moduleHeaderParser = withSpan $ do
+moduleHeaderParser = label "module header" $ withSpan $ do
   expectedTok TkKeywordModule
   name <- moduleNameParser
   mWarning <- optional warningPragmaParser
@@ -165,7 +165,7 @@ moduleHeaderParser = withSpan $ do
 -- | 'Aihc.Parser.Internal.Common.moduleNameParser'.
 moduleNameParser :: P Text
 moduleNameParser =
-  tokenSatisfy $ \tok ->
+  label "module name" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkConId ident | isModuleName ident -> Just ident
       TkQConId modName name ->
@@ -183,14 +183,16 @@ isModuleName name =
     _ -> False
 
 identifierNameParser :: P Name
-identifierNameParser = tokenSatisfy identifierName
+identifierNameParser = label "name" $ tokenSatisfy identifierName
 
 exportSpecListParser :: P [ExportSpec]
 exportSpecListParser = parens (exportSpecParser `sepEndBy` expectedTok TkSpecialComma)
 
 exportSpecParser :: P ExportSpec
-exportSpecParser = withSpanAnn ExportSourceSpan $ withPragma warningPragma $ \mWarning ->
-  exportModuleParser mWarning <|> exportNameParser mWarning
+exportSpecParser = label "export item" $
+  withSpanAnn ExportSourceSpan $
+    withPragma warningPragma $ \mWarning ->
+      exportModuleParser mWarning <||> exportNameParser mWarning
 
 exportModuleParser :: Maybe Pragma -> P ExportSpec
 exportModuleParser mWarning = do
@@ -276,9 +278,10 @@ importDeclParser = withSpan $ do
   importedLevel <- optional importLevelParser
   importedPackage <- optional stringTextParser
   importedModule <- moduleNameParser
-  postQualified <- optionalTok (TkVarId "qualified")
-  -- The megaparsec parser fails after it took the second @qualified@.
-  when (preQualified && postQualified) failHere
+  postQualified <- nextTokenIs (TkVarId "qualified")
+  when (preQualified && postQualified) $
+    label "import declaration without duplicate 'qualified'" failHere
+  _ <- optionalTok (TkVarId "qualified")
   importAlias <- optionalTokThen (TkVarId "as") moduleNameParser
   importSpec <- optional importSpecParser
   pure $ \span' ->
@@ -312,22 +315,23 @@ importSpecParser = withSpan $ do
       }
 
 importItemParser :: P ImportItem
-importItemParser = withSpanAnn ImportSourceSpan $ do
-  namespace <- optional exportImportNamespaceParser
-  itemName <- identifierUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
-  let shouldTryMembers =
-        case namespace of
-          Just _ -> True
-          Nothing -> isTypeName (qualifyName Nothing itemName)
-  members <- if shouldTryMembers then optional membersParser else pure Nothing
-  pure $
-    case members of
-      Just MembersAll -> ImportItemAll namespace itemName
-      Just (MembersList names) -> ImportItemWith namespace itemName names
-      Just (MembersListAll wildcardIndex names) -> ImportItemAllWith namespace itemName wildcardIndex names
-      Nothing
-        | namespace == Just IEEntityNamespaceType || isTypeName (qualifyName Nothing itemName) -> ImportItemAbs namespace itemName
-        | otherwise -> ImportItemVar namespace itemName
+importItemParser = label "import item" $
+  withSpanAnn ImportSourceSpan $ do
+    namespace <- optional exportImportNamespaceParser
+    itemName <- identifierUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
+    let shouldTryMembers =
+          case namespace of
+            Just _ -> True
+            Nothing -> isTypeName (qualifyName Nothing itemName)
+    members <- if shouldTryMembers then optional membersParser else pure Nothing
+    pure $
+      case members of
+        Just MembersAll -> ImportItemAll namespace itemName
+        Just (MembersList names) -> ImportItemWith namespace itemName names
+        Just (MembersListAll wildcardIndex names) -> ImportItemAllWith namespace itemName wildcardIndex names
+        Nothing
+          | namespace == Just IEEntityNamespaceType || isTypeName (qualifyName Nothing itemName) -> ImportItemAbs namespace itemName
+          | otherwise -> ImportItemVar namespace itemName
 
 exportImportNamespaceParser :: P IEEntityNamespace
 exportImportNamespaceParser =

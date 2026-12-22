@@ -36,7 +36,7 @@ import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Header (flatReadModuleHeaderExtensions)
 import Aihc.Parser.Internal.Flat.Lexer (lexFlatImportTokens, lexFlatTokens)
 import Aihc.Parser.Internal.Flat.Module (moduleImportsParser, moduleParser)
-import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP, unexpectedToken)
+import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), tokenCount, tokensToList)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
@@ -125,4 +125,4 @@ runTokens :: P a -> [Extension] -> Tokens -> ParseResult a
 runTokens parser exts tokens =
   case runP parser (mkExtensionSet exts) tokens of
     Right value -> ParseOk value
-    Left i -> ParseErr [unexpectedToken tokens i]
+    Left failure -> ParseErr [failure]

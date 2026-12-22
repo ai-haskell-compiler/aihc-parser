@@ -40,11 +40,13 @@ import Data.Text qualified as T
 
 -- | 'Aihc.Parser.Internal.Type.typeParser'.
 typeParser :: P Type
-typeParser = forallTypeParser <|> contextOrKindSigTypeParser
+typeParser =
+  forallTypeParser <||> contextOrKindSigTypeParser
 
 -- | 'Aihc.Parser.Internal.Type.typeSignatureParser'.
 typeSignatureParser :: P Type
-typeSignatureParser = forallSignatureTypeParser <|> contextOrFunSignatureTypeParser
+typeSignatureParser =
+  forallSignatureTypeParser <||> contextOrFunSignatureTypeParser
 
 -- | 'Aihc.Parser.Internal.Type.kindSigTypeParser'.
 kindSigTypeParser :: P Type
@@ -104,8 +106,9 @@ forallTelescopeParser = do
 -- | 'Aihc.Parser.Internal.Type.forallBinderParser'.
 forallBinderParser :: P TyVarBinder
 forallBinderParser =
-  withSpan $
-    inferredBinder <|> specifiedKindedBinder <|> plainBinder
+  label "type variable" $
+    withSpan $
+      inferredBinder <||> specifiedKindedBinder <||> plainBinder
   where
     inferredBinder = do
       expectedTok TkSpecialLBrace
@@ -129,7 +132,7 @@ forallBinderParser =
 -- | 'Aihc.Parser.Internal.Common.tyVarNameParser'.
 tyVarNameParser :: P Text
 tyVarNameParser =
-  tokenSatisfy $ \tok ->
+  label "type variable" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkVarId ident -> Just ident
       TkQVarId modName ident -> Just (modName <> "." <> ident)
@@ -244,7 +247,7 @@ typeAppParser = do
 -- after a failed type application.
 typeAppArgParser :: P (Either Type Type)
 typeAppArgParser = do
-  tok <- peekToken
+  tok <- peekTokenOf "type"
   case lexTokenKind tok of
     TkTypeApp -> Left <$> try invisibleTypeAppParser
     _ -> Right <$> (typeAtomParserWithToken tok >>= rejectBareTypeImplicitParam)
@@ -271,7 +274,7 @@ rejectBareTypeImplicitParam ty =
 -- implicit parameter token. Thus this parser fails for such a token if the
 -- extension is off.
 typeAtomParser :: P Type
-typeAtomParser = peekToken >>= typeAtomParserWithToken
+typeAtomParser = peekTokenOf "type" >>= typeAtomParserWithToken
 
 -- | 'typeAtomParser' for a token that the caller peeked at.
 typeAtomParserWithToken :: Token -> P Type
@@ -283,10 +286,10 @@ typeAtomParserWithToken tok =
     TkQuasiQuote quoter body -> spanned (TQuasiQuote quoter body)
     TkTHSplice -> do
       thAny <- thAnyEnabled
-      if thAny then thSpliceTypeParser else failHere
+      if thAny then thSpliceTypeParser else failExpecting "type"
     TkImplicitParam {} -> do
       ipEnabled <- isExtensionEnabled ImplicitParams
-      if ipEnabled then typeImplicitParamParser else failHere
+      if ipEnabled then typeImplicitParamParser else failExpecting "type"
     TkSpecialLBracket -> typeListParser
     TkSpecialLParen -> try typeParenOperatorParser <|> typeParenOrTupleParser
     TkSpecialUnboxedLParen -> typeParenOrTupleParser
@@ -295,7 +298,7 @@ typeAtomParserWithToken tok =
     TkConId {} -> typeIdentifierWithToken tok
     TkQVarId {} -> typeIdentifierWithToken tok
     TkQConId {} -> typeIdentifierWithToken tok
-    _ -> try promotedTypeParser <|> typeStarParser <|> typeIdentifierWithToken tok
+    _ -> try promotedTypeParser <||> typeStarParser <||> typeIdentifierWithToken tok
   where
     spanned ty = let !r = TSourceSpan (lexTokenSpan tok) ty in r <$ takePeeked tok
     typeLit lit = spanned (TTypeLit lit)
@@ -366,7 +369,7 @@ typeIdentifierWithToken tok =
         isLower c || c == '_' ->
           let !name = mkUnqualifiedNameAt tok NameVarId ident
            in spanned (unqualifiedNameSourceSpan name) (TVar name)
-    _ -> withIdentifierName tok failHere $ \name -> spanned (nameSourceSpan name) (TCon name Unpromoted)
+    _ -> withIdentifierName tok (failExpecting "type") $ \name -> spanned (nameSourceSpan name) (TCon name Unpromoted)
   where
     spanned nameSpan ty = let !r = TSourceSpan nameSpan ty in r <$ takePeeked tok
 

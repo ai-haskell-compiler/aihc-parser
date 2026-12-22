@@ -11,6 +11,7 @@ module Aihc.Parser.Internal.Common
     nextTokenIs,
     tokenKindDispatch,
     optionalTok,
+    optionalInDelimiters,
     optionalTokThen,
     discardTok,
     discardLastToken,
@@ -223,6 +224,25 @@ nextTokenKind s =
     Just (tok, _) -> Just (lexTokenKind tok)
     Nothing -> Nothing
 {-# INLINE nextTokenKind #-}
+
+-- | Like @MP.optional . MP.try@ for an expression in the open delimiters of a
+-- pattern, but a failure at the end of the enclosing layout block is final.
+--
+-- The delimiters are not closed before that end. Thus no pattern can match
+-- there. Without this rule, each level of @((((@ reads the rest of the block
+-- again, and the time is quadratic.
+optionalInDelimiters :: TokParser a -> TokParser (Maybe a)
+optionalInDelimiters parser =
+  MPI.ParsecT $ \s cok cerr eok _ ->
+    let recover err errState
+          | atBlockEnd errState = cerr err errState
+          | otherwise = eok Nothing s mempty
+     in MPI.unParser parser s (cok . Just) recover (eok . Just) recover
+  where
+    atBlockEnd errState =
+      case tokStreamNext (MP.stateInput errState) of
+        Just (tok, _) -> lexTokenKind tok == TkEOF || lexTokenOrigin tok == InsertedLayout
+        Nothing -> True
 
 -- | Consume the next token if it has the given kind, reporting whether it
 -- did.

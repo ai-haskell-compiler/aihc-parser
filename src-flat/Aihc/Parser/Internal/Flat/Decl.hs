@@ -58,28 +58,28 @@ ordinaryDeclParser = do
           <|> (if exprFallback then exprDeclParser else failHere)
   case tokKind of
     TkKeywordData
-      | nextTokKind == TkVarId "family" -> dataFamilyDeclParser
-      | nextTokKind == TkKeywordInstance -> dataFamilyInstParser
-      | otherwise -> dataDeclParser
-    TkKeywordClass -> classDeclParser
+      | nextTokKind == TkVarId "family" -> region "while parsing data family declaration" dataFamilyDeclParser
+      | nextTokKind == TkKeywordInstance -> region "while parsing data family instance" dataFamilyInstParser
+      | otherwise -> region "while parsing data declaration" dataDeclParser
+    TkKeywordClass -> region "while parsing class declaration" classDeclParser
     TkKeywordDefault -> defaultDeclParser
-    TkKeywordDeriving -> standaloneDerivingDeclParser
-    TkKeywordForeign -> foreignDeclParser
-    TkKeywordInfix -> fixityDeclParser
-    TkKeywordInfixl -> fixityDeclParser
-    TkKeywordInfixr -> fixityDeclParser
-    TkKeywordInstance -> instanceDeclParser
+    TkKeywordDeriving -> region "while parsing deriving declaration" standaloneDerivingDeclParser
+    TkKeywordForeign -> region "while parsing foreign declaration" foreignDeclParser
+    TkKeywordInfix -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInfixl -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInfixr -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInstance -> region "while parsing instance declaration" instanceDeclParser
     TkKeywordNewtype
-      | nextTokKind == TkKeywordInstance -> newtypeFamilyInstParser
-      | otherwise -> newtypeDeclParser
+      | nextTokKind == TkKeywordInstance -> region "while parsing newtype family instance" newtypeFamilyInstParser
+      | otherwise -> region "while parsing newtype declaration" newtypeDeclParser
     TkKeywordType ->
       case nextTokKind of
         TkVarId "role" -> roleAnnotationDeclParser
-        TkVarId "family" -> typeFamilyDeclParser
-        TkKeywordData -> typeDataDeclParser
-        TkKeywordInstance -> typeFamilyInstParser
-        _ -> typeDeclarationParser
-    TkKeywordPattern -> patternSynonymParser
+        TkVarId "family" -> region "while parsing type family declaration" typeFamilyDeclParser
+        TkKeywordData -> region "while parsing type data declaration" typeDataDeclParser
+        TkKeywordInstance -> region "while parsing type family instance" typeFamilyInstParser
+        _ -> region "while parsing type declaration" typeDeclarationParser
+    TkKeywordPattern -> region "while parsing pattern synonym declaration" patternSynonymParser
     TkPragmaOpen "RULES" -> rulesDeclParser
     TkVarId {} ->
       case nextTokKind of
@@ -134,8 +134,17 @@ exprDeclEnabled = do
   pure (th || thq || qq)
 
 -- | 'Aihc.Parser.Internal.Decl.exprDeclParser'.
+--
+-- Before @=@ or @|@, the expression is the start of a binding that has an
+-- error. This parser then fails, thus the error stays in the binding.
 exprDeclParser :: P Decl
-exprDeclParser = withSpanAnn DeclSourceSpan $ DeclSplice <$> exprParser
+exprDeclParser = withSpanAnn DeclSourceSpan $ do
+  expr <- exprParser
+  next <- peekTokenKind
+  case next of
+    Just TkReservedEquals -> failHere
+    Just TkReservedPipe -> failHere
+    _ -> pure (DeclSplice expr)
 
 -- | 'Aihc.Parser.Internal.Decl.patternBindDeclParser'.
 patternBindDeclParser :: P Decl
@@ -269,7 +278,7 @@ startsWithDeclContext = tokenAhead test >>= guardP
 
 -- | 'Aihc.Parser.Internal.Decl.dataConDeclParser'.
 dataConDeclParser :: P DataConDecl
-dataConDeclParser = withSpanAnn DataConSourceSpan $ do
+dataConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   (forallVars, context) <- dataConQualifiersParser
   tok <- peekToken
   case lexTokenKind tok of
@@ -359,7 +368,11 @@ unboxedConDeclParser forallVars context = do
 dataConRecordOrPrefixParser :: [TyVarBinder] -> [Type] -> P DataConDecl
 dataConRecordOrPrefixParser forallVars context = do
   name <- constructorUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
-  mRecordFields <- optional (try recordFieldsParserAfterLayoutSemicolon)
+  hasFields <- nextTokenIs TkSpecialLBrace
+  mRecordFields <-
+    if hasFields
+      then Just <$> recordFieldsParser
+      else optional (try recordFieldsParserAfterLayoutSemicolon)
   case mRecordFields of
     Just fields -> pure (RecordCon forallVars context name fields)
     Nothing -> do
@@ -371,8 +384,7 @@ dataConRecordOrPrefixParser forallVars context = do
     -- The layout algorithm can put a virtual @;@ before a record block
     -- that starts a line.
     recordFieldsParserAfterLayoutSemicolon =
-      recordFieldsParser
-        <|> (layoutSemicolon >>= guardP >> recordFieldsParser)
+      layoutSemicolon >>= guardP >> recordFieldsParser
 
 -- | 'Aihc.Parser.Internal.Decl.dataConInfixParser'.
 dataConInfixParser :: [TyVarBinder] -> [Type] -> P DataConDecl
@@ -484,7 +496,7 @@ gadtWhereClauseParser = whereClauseItemsParser gadtConDeclParser
 
 -- | 'Aihc.Parser.Internal.Decl.gadtConDeclParser'.
 gadtConDeclParser :: P DataConDecl
-gadtConDeclParser = withSpanAnn DataConSourceSpan $ do
+gadtConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   names <- gadtConNameParser `sepBy1` expectedTok TkSpecialComma
   expectedTok TkReservedDoubleColon
   forallBinders <- many forallTelescopeParser
@@ -1062,7 +1074,7 @@ typeDataDeclParser = withSpanAnn DeclSourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Decl.typeDataConDeclParser'.
 typeDataConDeclParser :: P DataConDecl
-typeDataConDeclParser = withSpanAnn DataConSourceSpan $ do
+typeDataConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   (forallVars, context) <- dataConQualifiersParser
   try (prefixParser forallVars context) <|> infixParser forallVars context
   where
@@ -1239,7 +1251,7 @@ typeFamilyLhsParser = do
   hasInfixTail <- optional (lookAhead typeInfixOperatorParser)
   case hasInfixTail of
     Just _ -> do
-      rest <- many (try ((,) <$> typeInfixOperatorParser <*> typeAppParser))
+      rest <- many ((,) <$> typeInfixOperatorParser <*> typeAppParser)
       pure (TypeHeadInfix, foldInfixR buildInfixType lhs rest)
     Nothing -> pure (TypeHeadPrefix, lhs)
   where
@@ -1418,7 +1430,7 @@ patternSynonymDeclParser = withSpanAnn DeclSourceSpan $ do
       pure (nameToUnqualified op, PatSynInfixArgs lhs rhs)
     recordOrPrefixLhs = do
       name <- patSynNameParser
-      mFields <- optional (try recordFields)
+      mFields <- optional recordFields
       case mFields of
         Just fields -> pure (name, PatSynRecordArgs fields)
         Nothing -> do

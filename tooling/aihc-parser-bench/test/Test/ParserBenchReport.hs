@@ -6,7 +6,7 @@ module Test.ParserBenchReport
 where
 
 import Aihc.Parser.Bench.CorpusFile (CorpusEntry (..), decodeCorpus, encodeCorpus)
-import Aihc.Parser.Bench.Report (ParserResult (..), renderParserRatioRow)
+import Aihc.Parser.Bench.Report (ParserResult (..), parseAihcMeasurement, renderParserRatioRow)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text qualified as T
 import Test.Tasty (TestTree, testGroup)
@@ -37,6 +37,9 @@ parserBenchReportTests =
           "report row"
           "| AIHC | `0.020x` | `0.0050x` | `0.0004x` | n/a |"
           (renderParserRatioRow ghc aihc),
+      testCase "reads the time and the file count of the AIHC-compiled program" $ do
+        assertEqual "measurement" (Just (1234, 56)) (parseAihcMeasurement "1234 56\n")
+        assertEqual "no file count" Nothing (parseAihcMeasurement "1234\n"),
       testCase "reads back the corpus file that it writes" $ do
         let entries =
               [ CorpusEntry "src/A.hs" (Just "GHC2021") ["CPP", "LambdaCase"] "module A where\nx = 1\n",
