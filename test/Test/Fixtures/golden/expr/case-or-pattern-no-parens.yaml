@@ -1,0 +1,6 @@
+extensions: [OrPatterns]
+input: |
+  case x of { A; (B; C); D 1 -> 1; (E) -> 2 }
+ast: |-
+  ECase (EVar "x") [CaseAlt (POr [PCon "A" [], PParen (POr [PCon "B" [], PCon "C" []]), PCon "D" [PLit (LitInt 1 TInteger)]]) (EInt 1 TInteger), CaseAlt (PParen (PCon "E" [])) (EInt 2 TInteger)]
+status: pass

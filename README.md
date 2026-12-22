@@ -8,8 +8,9 @@
 expressions, patterns, and types into an AST, and can pretty-print that AST
 back to source code.
 
-Its goal is to accept exactly the same Haskell as GHC. There are currently no
-known compatibility bugs; if you find one, please report it.
+Its goal is to accept exactly the same Haskell as GHC. One known difference is
+that it rejects a float literal with an exponent of more than 100000, or less
+than -100000. If you find a different one, please report it.
 
 ## Status
 
@@ -79,6 +80,33 @@ Then import the module to bring the instances into scope:
 ```haskell
 import Aihc.Parser.Instances.NFData ()
 ```
+
+## Flat Parser
+
+The public sublibrary `aihc-parser:flat` has a second, faster parser for the
+full grammar. It makes the same AST as the main parser. The test suite runs the
+two parsers on the same input and makes sure that they agree.
+[BENCHMARKS.md](BENCHMARKS.md) compares their speed.
+
+To use it, add the sublibrary to `build-depends`:
+
+```cabal
+build-depends:
+  aihc-parser:{aihc-parser, flat}
+```
+
+The functions are in `Aihc.Parser.Internal.Flat`. They have the same arguments
+and result types as the functions of `Aihc.Parser`:
+
+```haskell
+import Aihc.Parser (defaultConfig)
+import Aihc.Parser.Internal.Flat (flatParseModule)
+
+parsed = flatParseModule defaultConfig "main = pure ()"
+```
+
+The flat parser gives no warnings and no token trace. It is an internal module,
+thus its API can change in each release.
 
 ## Caveats
 

@@ -27,7 +27,7 @@ where
 import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Decl (declParser)
 import Aihc.Parser.Internal.Flat.Monad
-import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, isConLikeName, patParser, patternParser)
+import Aihc.Parser.Internal.Flat.Pattern (apatParser, binderNameParser, caseAltPatternParser, checkPattern, isConLikeName, nPlusKOrPatParser, patParser, patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Internal.Flat.Type (typeAtomParser, typeParser, typeSignatureParser)
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
@@ -1184,7 +1184,7 @@ simpleAtomExprParserWithToken atomContext tok =
     TkTHTypedQuoteOpen -> thAtom (thQuoteParser TkTHTypedQuoteOpen TkTHTypedQuoteClose exprParser ETHTypedQuote)
     TkTHDeclQuoteOpen -> thAtom (thQuoteParser TkTHDeclQuoteOpen TkTHExpQuoteClose (bracedSemiSep BlockStrict declParser) ETHDeclQuote)
     TkTHTypeQuoteOpen -> thAtom (thQuoteParser TkTHTypeQuoteOpen TkTHExpQuoteClose typeParser ETHTypeQuote)
-    TkTHPatQuoteOpen -> thAtom (thQuoteParser TkTHPatQuoteOpen TkTHExpQuoteClose caseAltPatternParser ETHPatQuote)
+    TkTHPatQuoteOpen -> thAtom (thQuoteParser TkTHPatQuoteOpen TkTHExpQuoteClose nPlusKOrPatParser ETHPatQuote)
     TkTHQuoteTick -> thAtom thValueNameQuoteParser
     TkTHTypeQuoteTick -> thAtom thTypeNameQuoteParser
     TkTHTypedSplice -> thAtom (thSpliceParser TkTHTypedSplice ETHTypedSplice)

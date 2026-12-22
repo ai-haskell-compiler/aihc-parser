@@ -93,10 +93,9 @@ library data
   default-language: GHC2021
 
 -- The flat parser. It is a second, faster parser for the full grammar and the
--- same AST. The test suite runs it next to the main parser. It has these
--- limits:
+-- same AST. The test suite runs it next to the main parser. It has this
+-- limit:
 --
--- * It stops at the first parse error, and gives only the position.
 -- * It gives no warnings and no token trace.
 --
 -- It is a sublibrary, thus the main library does not include it.

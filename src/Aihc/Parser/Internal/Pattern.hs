@@ -46,8 +46,19 @@ patternParserWithTypeSigParser typeSigParser =
 -- case RHS parser, which then rejects it.
 -- | Case alternatives intentionally use the report @pat@ level rather than
 -- the outer typed-pattern wrapper.
+--
+-- With @OrPatterns@, the pattern can be an or-pattern without parentheses, as
+-- in @case x of { A; B -> rhs }@. An alternative without a right-hand side is
+-- not valid, thus a semicolon after the pattern always continues the pattern.
 caseAltPatternParser :: TokParser Pattern
-caseAltPatternParser = nPlusKOrPatParser
+caseAltPatternParser = do
+  orPatterns <- isExtensionEnabled OrPatterns
+  if orPatterns
+    then withSpanAnn orPattern $ (,) <$> nPlusKOrPatParser <*> MP.many (expectedTok TkSpecialSemicolon *> nPlusKOrPatParser)
+    else nPlusKOrPatParser
+  where
+    orPattern _ (pat, []) = pat
+    orPattern sp (first, alts) = PSourceSpan sp (POr (first : alts))
 
 -- | Parse an n+k pattern or a @pat@.
 --
@@ -589,7 +600,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
               orAlts <- if tupleFlavor == Boxed then orPatternAltsParser else pure []
               expectedTok closeTok
               case orAlts of
-                _ : _ -> pure (POr (first : orAlts))
+                _ : _ -> pure (PParen (POr (first : orAlts)))
                 []
                   | tupleFlavor == Boxed -> parenOrSymConParser isBareOp first
                   | otherwise -> pure (PTuple Unboxed [first])

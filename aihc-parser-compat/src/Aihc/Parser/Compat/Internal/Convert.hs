@@ -969,13 +969,12 @@ toPat pat =
     A.PTypeSig inner ty -> SigPat noAnn (toLPat inner) (HsPS noAnn (toLHsType ty))
     A.PSplice expr -> SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr))
 
--- | Convert an or-pattern.  GHC keeps the parentheses of @(p1; p2)@ as a
--- 'ParPat' around the 'OrPat'.
+-- | Convert an or-pattern.
 orPat :: [A.Pattern] -> Pat GhcPs
 orPat alts =
   case map toLPat alts of
     [] -> WildPat noExtField
-    first : rest -> ParPat parAnn (lA (OrPat noExtField (first :| rest)))
+    first : rest -> OrPat noExtField (first :| rest)
 
 litPat :: A.Literal -> Pat GhcPs
 litPat lit =

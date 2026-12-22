@@ -10,6 +10,7 @@
 module Aihc.Parser.Internal.Flat.Pattern
   ( patternParser,
     caseAltPatternParser,
+    nPlusKOrPatParser,
     patParser,
     apatParser,
     checkPattern,
@@ -45,7 +46,19 @@ patternParser = do
 
 -- | 'Aihc.Parser.Internal.Pattern.caseAltPatternParser'.
 caseAltPatternParser :: P Pattern
-caseAltPatternParser = nPlusKOrPatParser
+caseAltPatternParser = do
+  orPatterns <- isExtensionEnabled OrPatterns
+  if orPatterns
+    then withSpanAnn orPattern $ (,) <$> nPlusKOrPatParser <*> many (orPatternSemicolon *> nPlusKOrPatParser)
+    else nPlusKOrPatParser
+  where
+    orPattern _ (pat, []) = pat
+    orPattern sp (first, alts) = PSourceSpan sp (POr (first : alts))
+
+-- | The @;@ between two alternatives of an or-pattern. It can be a virtual
+-- token: see 'CtxBracket'.
+orPatternSemicolon :: P ()
+orPatternSemicolon = layoutSemicolon >>= guardP
 
 -- | 'Aihc.Parser.Internal.Pattern.nPlusKOrPatParser'.
 nPlusKOrPatParser :: P Pattern
@@ -359,17 +372,23 @@ subpatternWithBareViewParser :: P Pattern
 subpatternWithBareViewParser = do
   mResult <- optional . try $ do
     expr <- exprParser
-    tok <- peekToken
-    case lexTokenKind tok of
-      TkReservedRightArrow -> pure (Left expr)
-      TkSpecialComma -> Right <$> checkPattern expr
-      TkSpecialRBracket -> Right <$> checkPattern expr
-      TkSpecialRBrace -> Right <$> checkPattern expr
-      TkSpecialRParen -> Right <$> checkPattern expr
-      TkSpecialUnboxedRParen -> Right <$> checkPattern expr
-      TkReservedPipe -> Right <$> checkPattern expr
-      TkSpecialSemicolon -> Right <$> checkPattern expr
-      _ -> failHere
+    next <- peekTokenKind
+    case next of
+      Just TkReservedRightArrow -> pure (Left expr)
+      Just TkSpecialComma -> Right <$> checkPattern expr
+      Just TkSpecialRBracket -> Right <$> checkPattern expr
+      Just TkSpecialRBrace -> Right <$> checkPattern expr
+      Just TkSpecialRParen -> Right <$> checkPattern expr
+      Just TkSpecialUnboxedRParen -> Right <$> checkPattern expr
+      Just TkReservedPipe -> Right <$> checkPattern expr
+      Just TkSpecialSemicolon -> Right <$> checkPattern expr
+      Just _ -> failHere
+      Nothing -> do
+        -- A virtual @;@ can also end an alternative of an or-pattern.
+        orPatterns <- isExtensionEnabled OrPatterns
+        guardP orPatterns
+        lookAhead orPatternSemicolon
+        Right <$> checkPattern expr
   case mResult of
     Just (Left expr) -> do
       expectedTok TkReservedRightArrow
@@ -446,7 +465,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
           orAlts <- orPatternAltsParser
           expectedTok TkSpecialRParen
           case orAlts of
-            _ : _ -> pure (Right (POr (first : orAlts)))
+            _ : _ -> pure (Right (PParen (POr (first : orAlts))))
             [] -> pure (parenOrSymConParser isBareOp first)
 
     orPatternAltsParser = do
@@ -454,9 +473,6 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
       if orPatterns
         then many (orPatternSemicolon *> (snd <$> parenPatElementParser))
         else pure []
-
-    -- The @;@ can be a virtual token: see 'CtxBracket'.
-    orPatternSemicolon = layoutSemicolon >>= guardP
 
 -- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser' for @(#@: an
 -- unboxed tuple or an unboxed sum.
