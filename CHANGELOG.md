@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Now this is an error. Explicit braces, such as those of a record, still stop the layout rule.
   The new rule also applies to a block that opens in a bracket: it must be to the right of the block around the bracket.
   After a missing closing bracket, the parsers now find the error at the end of the item. Before, they read into the next items.
+- Open the block of a module without a header at a declaration pragma, as GHC does.
+  Before, the block opened at the token after the pragma. Thus the parsers gave an error for `{-# INLINE f #-}; f = 1` with `g = 2` in column 1 of the next line.
+  File-header pragmas, such as `LANGUAGE` and `OPTIONS_GHC`, and pragmas that GHC does not know do not open the block.
+  A declaration pragma before the `module` keyword is now an error, as in GHC. Before, the parsers ignored the pragma.
+- Start the span of a module in explicit braces at the `{` in the flat parser, also if a pragma comes before the brace.
 - Accept an or-pattern whose alternatives have a new line at the indentation of the enclosing block between them, and no `;`.
 - Do not apply the layout rule to the token directly after `if`, or to the `{` directly after a layout keyword such as `do`.
   Before, the parsers gave an error for `x = if` followed by `a then b else c` in column 1 of the next line. GHC accepts this form.

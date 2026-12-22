@@ -6,6 +6,7 @@ module Aihc.Parser.Lex.Pragmas
     tryParsePragmaClose,
     parsePragmaType,
     parseControlPragma,
+    opensModuleBlock,
   )
 where
 
@@ -18,7 +19,7 @@ import Aihc.Parser.Lex.Types
     mkToken,
   )
 import Aihc.Parser.Syntax.Core
-import Data.Char (isDigit, isSpace)
+import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text, pattern Empty, pattern (:<))
 import Data.Text qualified as T
@@ -80,6 +81,49 @@ extractPragmaBody input = do
     else
       let consumedLen = T.length input - T.length (T.drop 3 marker)
        in Just (body, consumedLen)
+
+-- | 'True' if the GHC lexer gives a token for the pragma after the file header.
+-- Before the first token of a module without a header, such a pragma opens the
+-- block of the module.
+--
+-- To GHC, the other pragmas are comments there: the file-header pragmas, such
+-- as @LANGUAGE@ and @OPTIONS_GHC@, and the pragmas that GHC does not know. The
+-- type 'PragmaUnknown' is not sufficient to find them, because it also has
+-- pragmas that GHC knows, such as @SPECIALIZE@ and @ANN@.
+opensModuleBlock :: Pragma -> Bool
+opensModuleBlock pragma = T.toUpper keyword `elem` ghcTokenPragmaKeywords
+  where
+    keyword = T.takeWhile isKeywordChar (T.dropWhile isSpace (T.drop 3 (pragmaRawText pragma)))
+    isKeywordChar c = isAlphaNum c || c == '_'
+
+-- | The keywords of @oneWordPrags@ in the GHC lexer, with their spelling
+-- variants. The list does not have @RULES@ and @COLUMN@, because these pragmas
+-- do not become a 'TkPragma' token.
+ghcTokenPragmaKeywords :: [Text]
+ghcTokenPragmaKeywords =
+  [ "ANN",
+    "COMPLETE",
+    "CTYPE",
+    "DEPRECATED",
+    "INCOHERENT",
+    "INLINABLE",
+    "INLINE",
+    "INLINEABLE",
+    "MINIMAL",
+    "NOINLINE",
+    "NOTINLINE",
+    "NOUNPACK",
+    "OPAQUE",
+    "OVERLAPPABLE",
+    "OVERLAPPING",
+    "OVERLAPS",
+    "SCC",
+    "SOURCE",
+    "SPECIALISE",
+    "SPECIALIZE",
+    "UNPACK",
+    "WARNING"
+  ]
 
 -- | Parse pragma body text into a structured PragmaType.
 -- The body is the text between "{-#" and "#-}" (not including the delimiters).

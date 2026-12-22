@@ -23,6 +23,9 @@ module Aihc.Parser.Internal.Testing
     parsePragmaType,
     parseControlPragma,
 
+    -- * Parts of the layout algorithm for the flat parser
+    opensModuleBlock,
+
     -- * Parts of the lexer for the flat lexer
     LexerEnv (..),
     LexerState (..),
@@ -48,7 +51,7 @@ import Aihc.Parser.Internal.CheckPattern (checkPatternWith)
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
 import Aihc.Parser.Lex.Numbers (maxFloatExponent)
-import Aihc.Parser.Lex.Pragmas (parseControlPragma, parsePragmaType)
+import Aihc.Parser.Lex.Pragmas (opensModuleBlock, parseControlPragma, parsePragmaType)
 import Aihc.Parser.Syntax (Extension)
 import Data.Text (Text)
 
