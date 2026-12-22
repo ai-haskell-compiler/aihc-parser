@@ -1356,6 +1356,14 @@ addCaseAltParens (CaseAlt sp pat rhs) =
 
 addCaseAltPatternParens :: Pattern -> Pattern
 addCaseAltPatternParens pat@(PTypeSig {}) = wrapPat True (addPatternParens pat)
+-- The alternatives of an or-pattern need no parentheses around them, but an
+-- or-pattern in an or-pattern needs them.
+addCaseAltPatternParens (POr alts) = POr (map addAlternativeParens alts)
+  where
+    addAlternativeParens alt =
+      case peelPatternSourceSpan alt of
+        POr {} -> addPatternParens alt
+        _ -> addCaseAltPatternParens alt
 addCaseAltPatternParens (PSourceSpan ann sub) = PSourceSpan ann (addCaseAltPatternParens sub)
 addCaseAltPatternParens pat = addPatternParens pat
 
@@ -1774,13 +1782,15 @@ addPatternParens pat =
     PInfix lhs op rhs -> PInfix (addPatternInfixOperandParens lhs) op (addPatternInfixRhsOperandParens rhs)
     PView viewExpr inner ->
       wrapPat True (PView (addViewExprParens viewExpr) (addPatternViewInnerParens inner))
-    POr alts -> POr (map addPatternInDelimited alts)
+    POr alts -> PParen (POr (map addPatternInDelimited alts))
     PAs name inner -> PAs name (addApatParens inner)
     PStrict inner -> PStrict (addApatParens inner)
     PIrrefutable inner -> PIrrefutable (addApatParens inner)
     PNegLit lit -> PNegLit lit
     PNPlusK name lit -> PNPlusK name lit
-    PParen inner -> PParen (addPatternInDelimited inner)
+    PParen inner
+      | POr alts <- peelPatternSourceSpan inner -> PParen (POr (map addPatternInDelimited alts))
+      | otherwise -> PParen (addPatternInDelimited inner)
     PRecord con fields hasWildcard ->
       PRecord con [field {recordFieldValue = addPatternInRecordField (recordFieldValue field)} | field <- fields] hasWildcard
     PTypeSig inner ty -> PTypeSig (addPatternInfixOperandParens inner) (addSignatureTypeParens ty)

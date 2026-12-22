@@ -319,6 +319,7 @@ buildTests = do
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "the flat parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
+            testCase "an or-pattern needs no parentheses in a case alternative" test_orPatternsWithoutParens,
             testCase "the flat parser continues after an error in a top-level item" test_flatRecovery,
             testCase "flat parser errors tell what the parser expected" test_flatExpected,
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
@@ -1002,6 +1003,48 @@ checkLayoutWithGhc valid extensions input = do
   assertEqual ("GHC accepts " <> show input) valid (either (const False) (const True) ghc)
   -- This function also makes sure that the two parsers agree.
   assertEqual ("the parsers accept " <> show input) valid (null (fst (parseModule config input)))
+
+-- | An or-pattern needs no parentheses in a case alternative. Each case runs
+-- GHC, the megaparsec parser, and the flat parser.
+test_orPatternsWithoutParens :: Assertion
+test_orPatternsWithoutParens = do
+  mapM_
+    (check True)
+    [ "f x = case x of { A; B -> 1 }\n",
+      "f x = case x of { ; A; B -> 1; ; C; D -> 2; }\n",
+      "f x = case x of\n  A\n  B -> 1\n  C -> 2\n",
+      "f x = case x of\n  A; B\n  C -> 1\n  D -> case x of\n    E\n    F -> 1\n  G -> 2\n",
+      "f x = case x of\n  A {-# FOO #-}\n  B -> 1\n",
+      "f x = case x of { (A; B); C -> 1 }\n",
+      "f x = case x of { a : b; [] -> 1 }\n",
+      "f x = case x of { -1; 2 -> 1 }\n",
+      "f x = case x of { !A; ~B -> 1 }\n",
+      "f x = case x of { (+); (:+) -> 1 }\n",
+      "f x = case x of { (A :: T); B -> 1 }\n",
+      "f = \\case { A; B -> 1 }\n",
+      "f = \\case\n  A 1\n  B -> 1\n",
+      "f = \\cases { (A; B) C -> 1 }\n",
+      "f = proc x -> case x of { A; B -> f -< x }\n",
+      "f = (case x of A; B -> 1)\n",
+      "f = [p| (A; B) |]\n",
+      -- In parentheses, with a virtual @;@.
+      "f x = case x of\n  (1\n  2) -> 1\n",
+      "f x = case x of\n  (A 1 b\n  B (C 2)\n  C) -> 1\n"
+    ]
+  mapM_
+    (check False)
+    [ "f x = case x of { A; ; B -> 1 }\n",
+      "f x = case x of { A; -> 1 }\n",
+      "f x = case x of { A; B }\n",
+      "f x = case x of { A; B :: T -> 1 }\n",
+      "f = \\cases { A; B -> 1 }\n",
+      "f = \\ A; B -> 1\n",
+      "f = [p| A; B |]\n",
+      "f [A; B] = 1\n",
+      "f (A; B, C) = 1\n"
+    ]
+  where
+    check valid = checkLayoutWithGhc valid (applyImpliedExtensions [Arrows, BangPatterns, KindSignatures, LambdaCase, OrPatterns, ScopedTypeVariables, TemplateHaskell])
 
 -- | After an error in an import or a declaration, the flat parser continues at
 -- the next top-level item. Each case has the input, the errors, the count of

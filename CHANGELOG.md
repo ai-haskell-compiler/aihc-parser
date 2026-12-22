@@ -18,8 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Before, the block opened at the token after the pragma. Thus the parsers gave an error for `{-# INLINE f #-}; f = 1` with `g = 2` in column 1 of the next line.
   File-header pragmas, such as `LANGUAGE` and `OPTIONS_GHC`, and pragmas that GHC does not know do not open the block.
   A declaration pragma before the `module` keyword is now an error, as in GHC. Before, the parsers ignored the pragma.
-- Start the span of a module in explicit braces at the `{` in the flat parser, also if a pragma comes before the brace.
 - Accept an or-pattern whose alternatives have a new line at the indentation of the enclosing block between them, and no `;`.
+- Accept an or-pattern without parentheses in a case alternative, as GHC does.
+  For example, the parsers now accept `case x of { A; B -> 1 }`. This also applies to `\case` and to a `case` command.
 - Do not apply the layout rule to the token directly after `if`, or to the `{` directly after a layout keyword such as `do`.
   Before, the parsers gave an error for `x = if` followed by `a then b else c` in column 1 of the next line. GHC accepts this form.
 - Give an error for a `case` block in a TH declaration quote that is not to the right of the declarations of the quote.
@@ -40,37 +41,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Do not add parentheses around a TH splice of a qualified variable before a record dot.
   The pretty printer now prints `$A.x.field`, not `($A.x).field`.
   GHC parses the two forms as the same field access.
-- Let the flat parser read a module that starts with a `;`, such as `{-# INLINE f #-}; f = 1`.
-  Before, the flat parser did not support this form.
-- Let the flat parser read the last forms that it did not support: a pragma directly after `if`, a pragma after a different pragma, a `;` after a pragma in any position, and a multi-way `if` in braces in a `do` block after `then` or `else`.
-- Make the flat parser agree with the current parser on pragmas in more positions.
-  It now sees a new item on the line after a pragma and a `;`.
-  It now parses an SCC pragma without an expression, as in `({-# SCC "s" #-} , 2)`.
-  It now gives an error for `\ {-# FOO #-} case A -> b`, because the layout rule opens no block after a pragma.
-  The span of a layout block that ends after a pragma on the same line, as in `f = do x {-# FOO #-}`, now ends at the pragma.
-- Make the flat parser give an error for a TH quote or a different bracket that comes directly after an empty block, as in `x = a where [| i |]`.
-  The current parser and GHC also give an error.
-- Prevent a crash of the flat parser when AIHC 1.0.2 compiles it.
-  The program stopped at a character literal with an escape, such as `'\n'`, because of a defect in AIHC.
 
 ### Changed
 
+- **Breaking:** Put a `PParen` around the `POr` of an or-pattern in parentheses.
+  `(A; B)` is now `PParen (POr [A, B])`, and a `POr` without a `PParen` has no parentheses. Before, `(A; B)` was `POr [A, B]`.
 - Add the public sublibrary `aihc-parser:flat`.
-  It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser supports the full grammar. Its functions have the same result types as the functions of `Aihc.Parser`.
-  It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
-  For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
-  The public parse functions do not use the new parser, and the main library does not include it.
-  The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
-  On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
-- Let `flatParseModule` find more than one error.
-  After an error in an import or a declaration, the flat parser continues at the next top-level item.
-  The result has each error, and a module with the items that the parser could read. Before, the result had only the first error and an empty module.
-  The message of an error now names the token, for example `unexpected ')'`.
-- Let an error of the flat parser tell what the parser expected, and in which context.
-  For example, the error in `f = \x -> )` has the lines `unexpected ')'`, `expecting expression`, `context: while parsing lambda body`, and `context: while parsing equation right-hand side`.
-- Give an error of the flat parser the position of the farthest token that the parser read.
-  Before, the error in `(a, b) = foo (1 + ]` was at the start of the declaration. Now it is at the `]`.
+  It has a second parser for the full grammar, in the internal module `Aihc.Parser.Internal.Flat`. It makes the same AST as the main parser, with the same source spans.
+  On the Stackage benchmark, it uses approximately a quarter of the time of the main parser, and approximately an eighth of the allocations.
+  The functions of `Aihc.Parser` do not use the flat parser, and the main library does not include it.
+  - `flatParseModule`, `flatParseDecl`, `flatParseExpr`, `flatParsePattern`, `flatParseType`, and `flatParseSignatureType` have the same arguments and result types as the functions of `Aihc.Parser`.
+  - `flatParseModuleImports` parses only the module header and the imports.
+  - `flatReadModuleHeaderExtensions` reads only the LANGUAGE and OPTIONS pragmas at the top of a module.
+  - After an error in an import or a declaration, `flatParseModule` continues at the next top-level item. An error tells what the parser expected, and in which context.
+  - It gives no warnings and no token trace.
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
   The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
@@ -79,50 +63,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The task `imports` measures how fast a parser parses the module header and the imports.
   The default task `module` parses all of the module, as before.
   The JSON and CSV output now have the task.
-- Add two functions to `Aihc.Parser.Internal.Flat`:
-  - `flatReadModuleHeaderExtensions` reads the LANGUAGE and OPTIONS pragmas at the top of a module. It reads the UTF-8 bytes and does not make tokens. It gives the same result as `readModuleHeaderExtensions`, also for text that is not valid Haskell. On the Stackage benchmark, it uses less than half the time of `readModuleHeaderExtensions`.
-  - `flatParseModuleImports` parses the module header and the imports. It stops before the declarations. Its lexer also stops after the imports, thus it does not lex the declarations. On the Stackage benchmark, it uses approximately 70% of the time of the lazy `parseModule` for the same task.
-  The `bench` command of `aihc-parser-bench` measures the two functions with `--parser flat --task extensions` and `--parser flat --task imports`.
-- Make the flat parser faster. The lookahead scans of the type parser now read the token arrays directly and make no list of tokens. A check for a pending pragma now allocates no memory if no pragma comes next. On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 5% less time.
-- Make the lexer of the flat parser allocate less memory.
-  The lexer does not keep a boxed span for each token now. `spanAt` makes the span from the words of the token.
-  Thus the `Tokens` type of `Aihc.Parser.Internal.Flat` has no `tokensSpans` field now.
-  The token arrays now start with space for one token for each 6 bytes of input, not for each 3 bytes. The average is approximately one token for each 10 bytes.
-  The lexer also makes the kind of a token and the text of a string literal strictly, thus it makes no thunk for them.
-  On the Stackage benchmark, the lexer allocates approximately 30% less memory and uses approximately 20% less time. The full flat parse allocates approximately 13% less memory and uses approximately 8% less time.
-- Make the flat parser make fewer partial applications.
-  A call of a parser that GHC does not know is a generic apply. For the arguments of a flat parser, this apply makes partial applications.
-  The combinators that take a parser argument, such as `sepBy1`, `sepEndBy`, `semiSep` and `bracedSemiSep`, are now INLINE. Thus their calls of the parser argument are known calls.
-  The context parsers now take a mode, not parser arguments.
-  On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 4% less time.
 - Make the fields of the AST types in `Aihc.Parser.Syntax` strict, except the source span and the declarations of `Module`.
   A parser now calculates each strict field before it makes the constructor, thus it makes no thunk for the field.
   `parseModule` still parses the declarations only when you use them. Thus you can read the header and the imports quickly.
   If you make an AST value with a strict field that has no value, such as `undefined`, the program now stops when it makes the value.
-- Make the flat parser make fewer thunks.
-  The parser now calculates names, token kinds, and string literal pieces before it returns them.
-  On the Stackage benchmark, the flat parser allocates approximately 10% less memory, and the garbage collector copies approximately 19% less data.
-- Make the lexer of the flat parser use the current lexer for fewer tokens.
-  The flat lexer now reads these tokens itself: pragmas other than `LINE`, `COLUMN` and `RULES`, hexadecimal, octal and binary integers, decimal floats, primitive string and character literals such as `"abc"#` and `'c'#`, and operators that start with `-`, such as `->`, when `NegativeLiterals`, `LexicalNegation` or `MagicHash` is on.
-  The flat lexer also gives a number with a `#` suffix to the current lexer when `ExtendedLiterals` is on without `MagicHash`. Before, it read `1#Int8` as the wrong tokens.
-  On the Stackage benchmark, the flat lexer allocates approximately 22% less memory and uses approximately 18% less time. The full flat parse allocates approximately 11% less memory.
-- Make the flat parser allocate less memory for string escapes and names.
-  The lexer now writes the decoded form of a string literal directly into one array. The parser does not make a temporary value for each identifier.
-  On the Stackage benchmark, the full flat parse allocates approximately 4% less memory, and the garbage collector copies approximately 26% less data.
-- Make the flat parser parse less input twice.
-  The parser now looks ahead for a token such as `=>`, `->` or `@` before it tries a context, a view pattern, an infix constructor or an as-pattern.
-  On the Stackage benchmark, the full flat parse allocates approximately 5% less memory.
-- Make the lexer of the flat parser use smaller token arrays.
-  The arrays now start with space for one token for each 8 bytes of input. If an array becomes full, the new size comes from the count of tokens that the lexer found until then, not from a factor of 2.
-  The flat parser also reads the extensions of the module header one time, not two times, and it makes no list of the enabled extensions.
-  On the Stackage benchmark, the full flat parse allocates approximately 9% less memory and uses approximately 12% less time.
-- Make the flat parser use its own parser type, not the type of the `flatparse` library.
-  A failure of the parser now allocates no memory. The parser makes approximately 2.5 failures for each token, for example when an optional part is not in the input.
-  `aihc-parser:flat` does not depend on `flatparse` and `bytestring` now.
-  On the Stackage benchmark, the full flat parse allocates approximately 19% less memory and uses approximately 21% less time.
-- Make the flat parser make fewer partial applications and thunks.
-  Each parser function is now marked as one-shot. Thus GHC compiles a parser with arguments to one function that takes all the arguments.
-  On the Stackage benchmark, the full flat parse allocates approximately 8% less memory.
 
 ## [9.0.0.3] - 2026-12-20
 
