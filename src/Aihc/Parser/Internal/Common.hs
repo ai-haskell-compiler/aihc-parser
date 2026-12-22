@@ -100,7 +100,7 @@ where
 
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
 import Aihc.Parser.Syntax.Core
-import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, setTokStreamPendingPragmas, sourcePosSpan, tokStreamExtensionSet)
+import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, sourcePosSpan, takeTokStreamPragma, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
 import Data.Functor (($>))
@@ -425,7 +425,7 @@ optionalHiddenPragmaWithSpan f = do
     (ignored, (pragmaSpan, pragma) : rest)
       | Just result <- f pragma -> do
           MP.updateParserState $ \st ->
-            st {MP.stateInput = setTokStreamPendingPragmas (ignored <> rest) (MP.stateInput st)}
+            st {MP.stateInput = takeTokStreamPragma pragmaSpan pragma (ignored <> rest) (MP.stateInput st)}
           pure (Just (pragmaSpan, result))
     _ -> pure Nothing
   where

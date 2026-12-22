@@ -801,6 +801,8 @@ test_flatRarePragmas = do
       -- A pragma at the end of a block.
       "f = do x {-# FOO #-}\ng = 1\n",
       "f = [case x of A -> do y {-# FOO #-} {-# BAR #-}, z]\n",
+      "class C a where\n  {-# INLINE f #-} f = g\n",
+      "f = a\n  where\n    x = 1\n    {-# INLINE y #-} y = 2\n",
       -- A pragma after a backslash.
       "f = \\ {-# FOO #-} case { A -> b }\n",
       "f = \\ {-# FOO #-} cases { A -> b }\n"
@@ -809,11 +811,14 @@ test_flatRarePragmas = do
     checkFlatFails
     [ "f = if {-# FOO #-} | a -> b\n",
       "f = \\ {-# FOO #-} case A -> b\n",
-      "f = \\ {-# FOO #-} cases A -> b\n"
+      "f = \\ {-# FOO #-} cases A -> b\n",
+      -- The parse-error rule does not close a block before a bracket.
+      "f = a where [| b |]\n",
+      "f = a\n  where\n   [| b |]\n"
     ]
   where
     checkFlatFails input = do
-      let config = defaultConfig {parserExtensions = [LambdaCase, MultiWayIf]}
+      let config = defaultConfig {parserExtensions = [LambdaCase, MultiWayIf, TemplateHaskell]}
       assertBool ("expected an error for " <> show input) (not (null (fst (parseModule config input))))
       assertBool ("expected an error of the flat parser for " <> show input) (not (null (fst (flatParseModule config input))))
 

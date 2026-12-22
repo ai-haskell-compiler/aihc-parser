@@ -66,7 +66,7 @@
 -- the state gets no virtual @;@ if the state comes from a virtual @;@. After
 -- a @;@ token, it can get one. See 'afterVirtualSemi' and 'afterSemiToken'.
 -- The end of an implicit block after pending pragmas changes the state in the
--- same way as a @;@ token. See 'passBlockPragmas'.
+-- same way as a @;@ token. See 'closeImplicitBlock'.
 module Aihc.Parser.Internal.Flat.Monad
   ( P,
     Env (..),
@@ -845,25 +845,31 @@ bracedSemiSep kind item = do
     BlockEmpty -> pure []
     BlockImplicit col depth quoteBlock ->
       let enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
-       in P.local enter (semiSep item <* passBlockPragmas)
+       in P.local enter (semiSep item <* closeImplicitBlock)
 {-# INLINE bracedSemiSep #-}
 
--- | The end of an implicit block. If the layout rule closes the block after
--- pending pragmas, the virtual @}@ comes after the pragmas. The pragmas stay
--- pending, but the span of the block ends at the last of them.
-passBlockPragmas :: P ()
-passBlockPragmas = do
+-- | The end of an implicit block.
+--
+-- If the layout rule closes the block after pending pragmas, the virtual @}@
+-- comes after the pragmas. The pragmas stay pending, but the span of the
+-- block ends at the last of them.
+--
+-- If the layout rule does not close the block, the parse-error rule must
+-- close it. The megaparsec parser cannot do this before an opening bracket:
+-- the layout algorithm already has the context of the bracket on its stack.
+-- GHC also gives an error for such input, as in @x = a where [| i |]@.
+closeImplicitBlock :: P ()
+closeImplicitBlock = do
   i <- tokIndex
   env <- P.ask
   grant <- P.get
   let first = max i (grantIndex grant)
-      passPragmas j
+      close j
         | j >= envCount env = pure ()
-        | hiddenFromGrant env grant j = P.put (afterSemiToken j)
-        | isPragmaAt env j = passPragmas (j + 1)
-        | otherwise = pure ()
-  when (first < envCount env && isPragmaAt env first && not (hiddenFromGrant env grant first)) $
-    passPragmas (first + 1)
+        | hiddenFromGrant env grant j = when (j > first) (P.put (afterSemiToken j))
+        | isPragmaAt env j = close (j + 1)
+        | otherwise = guardP (bracketChange (kindAtIndex env j) /= 1)
+  close first
 
 -- | The start of a block for 'bracedSemiSep'. This part does not use the
 -- item parser, thus it is not INLINE.
@@ -1051,4 +1057,4 @@ multiWayIfBlock body = do
           CtxImplicit indent _ _ : _ -> indent
           _ -> 0
   guardP (col > parentIndent)
-  P.local (pushCtx (CtxImplicit col False Nothing)) body
+  P.local (pushCtx (CtxImplicit col False Nothing)) (body <* closeImplicitBlock)
