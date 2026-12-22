@@ -27,31 +27,27 @@ module Aihc.Parser.Internal.Flat.Parser
     setIndex,
     advance,
     failAt,
-    unsupported,
     (<|>),
     try,
+    failFrom,
     lookAhead,
     recover,
   )
 where
 
-import Data.Text (Text)
 import GHC.Exts (Int (I#), Int#, isTrue#, oneShot, (+#), (==#))
 
 -- | The result of a parser. It is a value with the next index and the next
--- state, or the index of a failure, or the name of an unsupported form.
-type Result# a = (# (# a, Int#, Int# #) | Int# | Text #)
+-- state, or the index of a failure.
+type Result# a = (# (# a, Int#, Int# #) | Int# #)
 
 pattern OK# :: a -> Int# -> Int# -> Result# a
-pattern OK# value i s = (# (# value, i, s #) | | #)
+pattern OK# value i s = (# (# value, i, s #) | #)
 
 pattern Failed# :: Int# -> Result# a
-pattern Failed# i = (# | i | #)
+pattern Failed# i = (# | i #)
 
-pattern Unsupported# :: Text -> Result# a
-pattern Unsupported# reason = (# | | reason #)
-
-{-# COMPLETE OK#, Failed#, Unsupported# #-}
+{-# COMPLETE OK#, Failed# #-}
 
 -- | A parser with the environment @r@. The arguments of the function are the
 -- environment, the index of the next token, and the state.
@@ -78,22 +74,18 @@ data Outcome a
   = Parsed !a
   | -- | The parser failed at this index.
     Failed !Int
-  | -- | The input has a form that the parser does not support.
-    Unsupported !Text
 
 instance Functor (Parser r) where
   fmap f (Parser p) = Parser $ \ !env i s ->
     case p env i s of
       OK# a i' s' -> case f a of !b -> OK# b i' s'
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE fmap #-}
 
   b <$ Parser p = Parser $ \ !env i s ->
     case p env i s of
       OK# _ i' s' -> OK# b i' s'
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE (<$) #-}
 
 instance Applicative (Parser r) where
@@ -106,9 +98,7 @@ instance Applicative (Parser r) where
         case pa env i' s' of
           OK# a i'' s'' -> case f a of !b -> OK# b i'' s''
           Failed# j -> Failed# j
-          Unsupported# reason -> Unsupported# reason
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE (<*>) #-}
 
   Parser pa <* Parser pb = Parser $ \ !env i s ->
@@ -117,16 +107,13 @@ instance Applicative (Parser r) where
         case pb env i' s' of
           OK# _ i'' s'' -> OK# a i'' s''
           Failed# j -> Failed# j
-          Unsupported# reason -> Unsupported# reason
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE (<*) #-}
 
   Parser pa *> Parser pb = Parser $ \ !env i s ->
     case pa env i s of
       OK# _ i' s' -> pb env i' s'
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE (*>) #-}
 
 instance Monad (Parser r) where
@@ -134,7 +121,6 @@ instance Monad (Parser r) where
     case p env i s of
       OK# a i' s' -> case f a of Parser q -> q env i' s'
       Failed# j -> Failed# j
-      Unsupported# reason -> Unsupported# reason
   {-# INLINE (>>=) #-}
 
   (>>) = (*>)
@@ -146,7 +132,6 @@ runParser (Parser p) !env (I# s) =
   case p env 0# s of
     OK# a _ _ -> Parsed a
     Failed# j -> Failed (I# j)
-    Unsupported# reason -> Unsupported reason
 
 -- | The environment.
 ask :: Parser r r
@@ -188,10 +173,6 @@ failAt :: Int -> Parser r a
 failAt (I# j) = Parser $ \ !_ _ _ -> Failed# j
 {-# INLINE failAt #-}
 
--- | Stop the parse: the input has a form that the parser does not support.
-unsupported :: Text -> Parser r a
-unsupported reason = Parser $ \ !_ _ _ -> Unsupported# reason
-
 infixl 3 <|>
 
 -- | Run the second parser if the first parser fails without consuming a
@@ -203,7 +184,6 @@ Parser p <|> Parser q = Parser $ \ !env i s ->
     Failed# j
       | isTrue# (j ==# i) -> q env i s
       | otherwise -> Failed# j
-    Unsupported# reason -> Unsupported# reason
 {-# INLINE (<|>) #-}
 
 -- | Run a parser. If it fails, it fails without consuming a token.
@@ -212,8 +192,18 @@ try (Parser p) = Parser $ \ !env i s ->
   case p env i s of
     OK# a i' s' -> OK# a i' s'
     Failed# _ -> Failed# i
-    Unsupported# reason -> Unsupported# reason
 {-# INLINE try #-}
+
+-- | Run a parser. If it fails without consuming a token, the failure gets
+-- the index. Other failures go through.
+failFrom :: Int -> Parser r a -> Parser r a
+failFrom (I# start) (Parser p) = Parser $ \ !env i s ->
+  case p env i s of
+    OK# a i' s' -> OK# a i' s'
+    Failed# j
+      | isTrue# (j ==# i) -> Failed# start
+      | otherwise -> Failed# j
+{-# INLINE failFrom #-}
 
 -- | Run a parser and go back to the start index and state. A failure goes
 -- through, as in megaparsec.
@@ -222,7 +212,6 @@ lookAhead (Parser p) = Parser $ \ !env i s ->
   case p env i s of
     OK# a _ _ -> OK# a i s
     Failed# j -> Failed# j
-    Unsupported# reason -> Unsupported# reason
 {-# INLINE lookAhead #-}
 
 -- | Run a parser. If it fails, run the handler with the index of the
@@ -233,5 +222,4 @@ recover (Parser p) handler = Parser $ \ !env i s ->
   case p env i s of
     OK# a i' s' -> OK# a i' s'
     Failed# j -> case handler (I# j) of Parser q -> q env i s
-    Unsupported# reason -> Unsupported# reason
 {-# INLINE recover #-}

@@ -14,19 +14,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   For example, in `f = do x` followed by `g = 1` on the next line, the span of `f` ended in `g`.
   The fix also applies to a block that the parse-error rule closes. For example, in `[do x, do y]`, the span of the first `do` block ended at the comma.
   An empty block that the parse-error rule closes now also ends at the token before it. For example, in `[case x of, 1]`, the span of the `case` expression ended at the comma.
+  If the last item of such a block is a pragma, the block now ends at the pragma. For example, in a class with the line `{-# INLINE f #-} f = g`, the span of the class ended before the pragma.
 - Give a pragma declaration, a class pragma item, and an instance pragma item the span of the pragma.
   Before, the span was empty, at the start of the token after the pragma or at the start of the pragma.
 - Do not add parentheses around a TH splice of a qualified variable before a record dot.
   The pretty printer now prints `$A.x.field`, not `($A.x).field`.
   GHC parses the two forms as the same field access.
 - Let the flat parser read a module that starts with a `;`, such as `{-# INLINE f #-}; f = 1`.
-  Before, the flat parser gave the result `FlatUnsupported`.
+  Before, the flat parser did not support this form.
+- Let the flat parser read the last forms that it did not support: a pragma directly after `if`, a pragma after a different pragma, a `;` after a pragma in any position, and a multi-way `if` in braces in a `do` block after `then` or `else`.
+- Make the flat parser agree with the current parser on pragmas in more positions.
+  It now sees a new item on the line after a pragma and a `;`.
+  It now parses an SCC pragma without an expression, as in `({-# SCC "s" #-} , 2)`.
+  It now gives an error for `\ {-# FOO #-} case A -> b`, because the layout rule opens no block after a pragma.
+  The span of a layout block that ends after a pragma on the same line, as in `f = do x {-# FOO #-}`, now ends at the pragma.
+- Make the flat parser give an error for a TH quote or a different bracket that comes directly after an empty block, as in `x = a where [| i |]`.
+  The current parser and GHC also give an error.
 
 ### Changed
 
 - Add the public sublibrary `aihc-parser:flat`.
   It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser supports the full grammar, except for a few rare forms, such as a pragma directly after `if`.
+  This parser supports the full grammar. Its functions have the same result types as the functions of `Aihc.Parser`.
   It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
   For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
   The public parse functions do not use the new parser, and the main library does not include it.

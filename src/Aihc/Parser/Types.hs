@@ -12,7 +12,7 @@ module Aihc.Parser.Types
     mkTokStreamModule,
     mkTokStreamFromTokens,
     setTokStreamLayout,
-    setTokStreamPendingPragmas,
+    takeTokStreamPragma,
     enableTokStreamTrace,
     discardLastTraceEntry,
     discardTraceEntriesFrom,
@@ -34,7 +34,6 @@ import Aihc.Parser.Lex
   ( LayoutState (..),
     LexToken (..),
     LexTokenKind (..),
-    Pragma,
     TokenOrigin (..),
     layoutTransition,
     mkInitialLayoutState,
@@ -42,7 +41,7 @@ import Aihc.Parser.Lex
     readModuleHeaderExtensions,
     scanAllTokens,
   )
-import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
+import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, Pragma (..), SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
 import Data.Char (isAlphaNum)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -231,19 +230,36 @@ setTokStreamLayout layoutState buffer ts =
     (tokStreamTrace ts)
     (tokStreamWarnings ts)
 
--- | Replace the pending hidden pragmas of a stream.
-setTokStreamPendingPragmas :: [(SourceSpan, Pragma)] -> TokStream -> TokStream
-setTokStreamPendingPragmas pendingPragmas ts =
+-- | Set the pending hidden pragmas of a stream after the parser took a
+-- pragma with the given span. The pragma is then the previous token of the
+-- stream, unless the parser already took a later token. Thus a block that the
+-- parse-error rule closes after the pragma ends at the pragma.
+takeTokStreamPragma :: SourceSpan -> Pragma -> [(SourceSpan, Pragma)] -> TokStream -> TokStream
+takeTokStreamPragma pragmaSpan pragma pendingPragmas ts =
   buildTokStream
     (tokStreamRawTokens ts)
     (tokStreamLayoutState ts)
     (tokStreamBuffer ts)
     pendingPragmas
-    (tokStreamPrevToken ts)
+    prevToken
     (tokStreamExtensionSet ts)
     (tokStreamEOFEmitted ts)
     (tokStreamTrace ts)
     (tokStreamWarnings ts)
+  where
+    prevToken =
+      case tokStreamPrevToken ts of
+        Just prev
+          | sourceSpanEndOffset (lexTokenSpan prev) >= sourceSpanEndOffset pragmaSpan -> Just prev
+        _ ->
+          Just
+            LexToken
+              { lexTokenKind = TkPragma pragma,
+                lexTokenText = pragmaRawText pragma,
+                lexTokenSpan = pragmaSpan,
+                lexTokenOrigin = FromSource,
+                lexTokenAtLineStart = False
+              }
 
 -- | Start the trace of a stream. The trace then records each token that the
 -- parser takes. Use 'discardLastTraceEntry' to mark a token that the AST does

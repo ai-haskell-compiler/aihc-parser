@@ -112,6 +112,7 @@
           ./CHANGELOG.md
           ./aihc-parser.cabal
           ./src
+          ./src-flat
           ./src-instances
           ./test
           ./common
@@ -187,7 +188,7 @@
               withoutProfiling (final.callHackageDirect {
                 pkg = "aihc-cpp";
                 ver = "2.0.0.2";
-                sha256 = "1mas4ry04rzrrj85730ib2z8p7j3gz36n2fmimyaa8spffxm4nd7";
+                sha256 = "sha256-Wn3Gxxf9JvzLlLWKEtuztz6N4sH4E3R6MKepM/pgyXw=";
               } {})
             ));
             aihc-hackage =

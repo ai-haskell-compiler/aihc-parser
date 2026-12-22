@@ -7,7 +7,7 @@ module Main (main) where
 import Aihc.Parser.Instances.Data ()
 import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
-import Aihc.Parser.Internal.Flat (FlatResult (..), flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
+import Aihc.Parser.Internal.Flat (flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
 import Aihc.Parser.Internal.Testing (readModuleHeaderExtensions)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions)
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)
@@ -320,6 +320,8 @@ buildTests = do
             testCase "the flat parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
             testCase "the flat parser continues after an error in a top-level item" test_flatRecovery,
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
+            testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
+            testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
             testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
@@ -750,7 +752,7 @@ test_emptyParseErrorClosedBlocksEndAtLastToken =
 test_flatSemicolonAfterPragma :: Assertion
 test_flatSemicolonAfterPragma =
   mapM_
-    check
+    (checkFlatModule [])
     [ "module M where\nf :: Int\n{-# INLINE f #-}; f = 1\n",
       "module M where\ng = 2 {-# INLINE g #-} ; {-# RULES \"r\" g = g #-} ; h = 3\n",
       "module M where\n{-# INLINE f #-} ; ; f = 1\n",
@@ -767,22 +769,88 @@ test_flatSemicolonAfterPragma =
       "{-# INLINE f #-};\n",
       "; import A; import B\n; f = 1\n",
       "; f = 1\n",
-      ";\n"
+      ";\n",
+      -- The next line gets a virtual semicolon after the semicolon.
+      "f = do\n  case x of\n    A -> y {-# FOO #-} ;\n  z\n",
+      "class C a where\n  f :: a {-# FOO #-} ;\n  g :: a\nh = 1\n"
+    ]
+
+-- | The flat parser must give the same result as the megaparsec parser for a
+-- pragma in a position where only few programs have one.
+test_flatRarePragmas :: Assertion
+test_flatRarePragmas = do
+  mapM_
+    (checkFlatModule [LambdaCase, MultiWayIf, OrPatterns, TupleSections])
+    [ -- A pragma after @if@.
+      "f = if {-# SCC \"s\" #-} a then b else c\n",
+      "f = if {-# FOO #-} a then b else c\n",
+      "f = if {-# FOO #-} { | a -> b | c -> d }\n",
+      "f = do\n  if a then do\n    if {-# FOO #-} b\n    then c\n    else d\n  else e\n",
+      -- A pragma after a different pending pragma.
+      "f = {-# INLINE f #-} {-# SCC \"s\" #-} a\n",
+      "f = {-# SCC \"s\" #-} {-# FOO #-} {-# SCC \"t\" #-} a\n",
+      "data T = T {-# FOO #-} {-# UNPACK #-} !Int\n",
+      "instance {-# WARNING \"w\" #-} {-# OVERLAPPING #-} C T\n",
+      "instance {-# OVERLAPPING #-} {-# WARNING \"w\" #-} C T\n",
+      "deriving instance {-# WARNING \"w\" #-} {-# OVERLAPPING #-} C T\n",
+      "import {-# FOO #-} {-# SOURCE #-} A\n",
+      "module M ({-# FOO #-} {-# WARNING \"w\" #-} f) where\n",
+      -- A semicolon after a pragma that does not separate items.
+      "f (A {-# FOO #-} ; B) = 1\n",
+      "f = if a {-# FOO #-} ; then b {-# FOO #-} ; else c\n",
+      -- A pragma without the form that comes after it.
+      "f = ({-# SCC \"s\" #-} , 2)\n",
+      -- A pragma at the end of a block.
+      "f = do x {-# FOO #-}\ng = 1\n",
+      "f = [case x of A -> do y {-# FOO #-} {-# BAR #-}, z]\n",
+      "class C a where\n  {-# INLINE f #-} f = g\n",
+      "f = a\n  where\n    x = 1\n    {-# INLINE y #-} y = 2\n",
+      -- A pragma after a backslash.
+      "f = \\ {-# FOO #-} case { A -> b }\n",
+      "f = \\ {-# FOO #-} cases { A -> b }\n"
+    ]
+  mapM_
+    checkFlatFails
+    [ "f = if {-# FOO #-} | a -> b\n",
+      "f = \\ {-# FOO #-} case A -> b\n",
+      "f = \\ {-# FOO #-} cases A -> b\n",
+      -- The parse-error rule does not close a block before a bracket.
+      "f = a where [| b |]\n",
+      "f = a\n  where\n   [| b |]\n"
     ]
   where
-    check input =
-      case flatParseModule defaultConfig input of
-        FlatUnsupported reason ->
-          assertFailure ("the flat parser does not support " <> show input <> ": " <> show reason)
-        FlatParsed flat -> do
-          let expected = parseModule defaultConfig input
-          assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
-          assertEqual ("module of " <> show input) (snd expected) (snd flat)
-          assertEqual ("errors of " <> show input) [] (fst flat)
-          case flatParseModuleImports defaultConfig input of
-            FlatParsed (ParseOk imports) ->
-              assertEqual ("imports of " <> show input) (moduleHead (snd expected), moduleImports (snd expected)) imports
-            _ -> assertFailure ("expected the imports of " <> show input)
+    checkFlatFails input = do
+      let config = defaultConfig {parserExtensions = [LambdaCase, MultiWayIf, TemplateHaskell]}
+      assertBool ("expected an error for " <> show input) (not (null (fst (parseModule config input))))
+      assertBool ("expected an error of the flat parser for " <> show input) (not (null (fst (flatParseModule config input))))
+
+-- | A multi-way @if@ in braces can be in the block of a @do@ after @then@ or
+-- @else@. It must not change the end of the block.
+test_flatBracedMultiWayIf :: Assertion
+test_flatBracedMultiWayIf =
+  mapM_
+    (checkFlatModule [MultiWayIf])
+    [ "f = if a then do if { | p -> q | r -> s } else e\n",
+      "f = do\n  if a then do\n    if { | p -> q }\n    x\n  else do\n    y\n  z\n",
+      "f = do\n  if a then do\n    if { | p -> q }\n    else do\n    y\n",
+      "f = do\n  if a then do\n    y <- if { | p -> q }\n    if b\n    then c\n    else d\n  else e\n",
+      "f = if a then b else do\n  if { | p -> if c then d else e }\n  if g\n  then h\n  else i\n"
+    ]
+
+-- | The two parsers must parse the module without an error, and must give
+-- the same module.
+checkFlatModule :: [Extension] -> Text -> Assertion
+checkFlatModule extensions input = do
+  let config = defaultConfig {parserExtensions = extensions}
+      flat = flatParseModule config input
+      expected = parseModule config input
+  assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
+  assertEqual ("module of " <> show input) (snd expected) (snd flat)
+  assertEqual ("errors of " <> show input) [] (fst flat)
+  case flatParseModuleImports config input of
+    ParseOk imports ->
+      assertEqual ("imports of " <> show input) (moduleHead (snd expected), moduleImports (snd expected)) imports
+    ParseErr errs -> assertFailure ("expected the imports of " <> show input <> ", got: " <> show errs)
 
 -- | After an error in an import or a declaration, the flat parser continues at
 -- the next top-level item. Each case has the input, the errors, the count of
@@ -826,14 +894,11 @@ test_flatRecovery =
   where
     end = "unexpected end of input"
     check :: (T.Text, [(Int, Int, T.Text)], Int, Int) -> Assertion
-    check (input, expectedErrs, importCount, declCount) =
-      case flatParseModule defaultConfig input of
-        FlatUnsupported reason ->
-          assertFailure ("the flat parser does not support " <> show input <> ": " <> show reason)
-        FlatParsed (errs, modu) -> do
-          assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, message) | (sp, message) <- errs]
-          assertEqual ("count of the imports of " <> show input) importCount (length (moduleImports modu))
-          assertEqual ("count of the declarations of " <> show input) declCount (length (moduleDecls modu))
+    check (input, expectedErrs, importCount, declCount) = do
+      let (errs, modu) = flatParseModule defaultConfig input
+      assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, message) | (sp, message) <- errs]
+      assertEqual ("count of the imports of " <> show input) importCount (length (moduleImports modu))
+      assertEqual ("count of the declarations of " <> show input) declCount (length (moduleDecls modu))
 
 -- | A module of correct and broken items, in a layout block or in explicit
 -- braces. The flat parser gives one error for each broken item, and it gives
@@ -842,14 +907,13 @@ prop_flatRecovery :: Property
 prop_flatRecovery =
   QC.forAll QC.arbitrary $ \braces ->
     QC.forAll (QC.listOf (QC.elements ([(True, item) | item <- good] <> [(False, item) | item <- bad <> (if braces then openBracket else [])]))) $ \items ->
-      case (parseItems braces (map snd items), parseItems braces [item | (True, item) <- items]) of
-        (FlatParsed (errs, modu), FlatParsed (goodErrs, goodModu)) ->
-          QC.conjoin
+      let (errs, modu) = parseItems braces (map snd items)
+          (goodErrs, goodModu) = parseItems braces [item | (True, item) <- items]
+       in QC.conjoin
             [ length errs QC.=== length (filter (not . fst) items),
               length goodErrs QC.=== 0,
               show (map shorthand (moduleDecls modu)) QC.=== show (map shorthand (moduleDecls goodModu))
             ]
-        _ -> QC.counterexample "unsupported" False
   where
     parseItems braces items = flatParseModule defaultConfig ((if braces then bracedBlock else layoutBlock) items)
     layoutBlock items = T.unlines ("module M where" : items)
@@ -944,9 +1008,8 @@ test_flatImportsSkipDeclarations =
           (errs, expected) = parseModule defaultConfig valid
       assertEqual ("errors of " <> show valid) [] errs
       case flatParseModuleImports defaultConfig (prefix <> badDecls) of
-        FlatUnsupported reason -> assertFailure ("unsupported: " <> show reason)
-        FlatParsed (ParseErr flatErrs) -> assertFailure ("expected a parse of " <> show prefix <> ", got: " <> show flatErrs)
-        FlatParsed (ParseOk actual) ->
+        ParseErr flatErrs -> assertFailure ("expected a parse of " <> show prefix <> ", got: " <> show flatErrs)
+        ParseOk actual ->
           assertEqual ("imports of " <> show prefix) (moduleHead expected, moduleImports expected) actual
 
 test_pragmaItemsHavePragmaSpan :: Assertion

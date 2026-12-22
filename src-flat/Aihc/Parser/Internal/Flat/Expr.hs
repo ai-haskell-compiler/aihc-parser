@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- |
@@ -9,7 +10,7 @@
 -- with the same spans.
 --
 -- It also has a port of "Aihc.Parser.Internal.Cmd", the commands of the
--- arrow notation. A few rare forms stop the parse with 'unsupported'.
+-- arrow notation.
 module Aihc.Parser.Internal.Flat.Expr
   ( exprParser,
     atomExprParser,
@@ -47,9 +48,8 @@ exprParserWithTypeSigParser typeSigParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.exprCoreParserWithoutTypeSig'.
 exprCoreParserWithoutTypeSig :: P Expr
-exprCoreParserWithoutTypeSig = do
-  mSCC <- takePragma sccPragma
-  case mSCC of
+exprCoreParserWithoutTypeSig =
+  withPragma sccPragma $ \case
     Just pragma -> EPragma pragma <$> exprCoreParserWithoutTypeSig
     Nothing -> exprInfixChainParser lexpParser
 
@@ -125,9 +125,8 @@ lexpParser = lexpParserWith NormalExprAtom
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParserWith'.
 lexpParserWith :: AtomContext -> P Expr
-lexpParserWith atomContext = do
-  mSCC <- takePragma sccPragma
-  case mSCC of
+lexpParserWith atomContext =
+  withPragma sccPragma $ \case
     Just pragma -> EPragma pragma <$> lexpParserWith atomContext
     Nothing -> lexpBaseParser atomContext
 
@@ -168,14 +167,16 @@ lexpBlockParserForToken atomContext kind =
 ifExprParser :: P Expr
 ifExprParser = do
   expectedTok TkKeywordIf
-  -- The layout algorithm opens a multi-way if block when @|@ comes
-  -- directly after @if@. The layout rule also applies to a pragma there.
+  -- The layout algorithm opens a multi-way if block only when @|@ comes
+  -- directly after @if@. A pragma between them stops this.
   next <- peekRawTokenKind
   case next of
     Just TkReservedPipe -> multiWayIfExprParser
-    Just TkSpecialLBrace -> bracedMultiWayIfExprParser
-    Just (TkPragma _) -> unsupported "a pragma after if"
-    _ -> classicIfExprParser
+    _ -> do
+      visible <- peekTokenKind
+      case visible of
+        Just TkSpecialLBrace -> bracedMultiWayIfExprParser
+        _ -> classicIfExprParser
 
 -- | 'Aihc.Parser.Internal.Expr.multiWayIfExprParser' with explicit braces.
 -- The span starts at the @{@ token.
@@ -183,16 +184,14 @@ ifExprParser = do
 -- The layout algorithm sees no @|@ after @if@, thus it counts the @if@ as a
 -- classic @if@ in the nearest block that a @do@ after @then@ or @else@
 -- opened. No @else@ comes to stop the count. This parser does not follow
--- that count, thus it does not support a block with a count.
+-- that count. The count has an effect only on a @then@ or @else@ at the
+-- indentation of the block: with the count, the layout algorithm puts a
+-- virtual @;@ before the token, not a virtual @}@. The block ends at that
+-- token in the two cases, because no statement starts with it. A classic
+-- @if@ in the block takes the token after a virtual @;@, but this parser
+-- counts such an @if@.
 bracedMultiWayIfExprParser :: P Expr
-bracedMultiWayIfExprParser = do
-  env <- askEnv
-  let countsClassicIf ctx =
-        case ctx of
-          CtxImplicit _ _ (Just _) -> True
-          _ -> False
-  when (any countsClassicIf (envLayout env)) $
-    unsupported "a multi-way if in braces in a block after then or else"
+bracedMultiWayIfExprParser =
   withSpanAnn ESourceSpan $ do
     expectedTok TkSpecialLBrace
     alts <- delimited (some multiWayIfAlternative <* expectedTok TkSpecialRBrace)
@@ -255,17 +254,28 @@ caseExprParser = withSpanAnn ESourceSpan $ do
 lambdaExprParser :: P Expr
 lambdaExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkReservedBackslash
+  -- The layout algorithm opens a block of alternatives only when @case@ or
+  -- @cases@ comes directly after the backslash. After a pragma, the
+  -- alternatives must be in braces.
+  rawNext <- peekRawTokenKind
+  let afterPragma = case rawNext of
+        Just (TkPragma _) -> True
+        _ -> False
+      alternatives :: P a -> P [a]
+      alternatives item = do
+        when afterPragma $ nextTokenIs TkSpecialLBrace >>= guardP
+        bracedSemiSep BlockCaseAlts item
   next <- peekTokenKind
   case next of
     Just TkKeywordCase -> do
       expectedTok TkKeywordCase
-      ELambdaCase <$> bracedSemiSep BlockCaseAlts caseAltParser
+      ELambdaCase <$> alternatives caseAltParser
     Just (TkVarId "cases") -> do
       lambdaCaseEnabled <- isExtensionEnabled LambdaCase
       if lambdaCaseEnabled
         then do
           expectedTok (TkVarId "cases")
-          ELambdaCases <$> bracedSemiSep BlockCaseAlts lambdaCaseAltParser
+          ELambdaCases <$> alternatives lambdaCaseAltParser
         else lambdaPatsParser
     _ -> lambdaPatsParser
   where

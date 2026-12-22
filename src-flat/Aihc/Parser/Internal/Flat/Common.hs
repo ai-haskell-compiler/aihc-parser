@@ -23,6 +23,7 @@ module Aihc.Parser.Internal.Flat.Common
     identifierUnqualifiedNameParserC,
     hiddenPragma,
     warningPragmaParser,
+    warningPragma,
     pragmaDeclParser,
     pragmaWithSpanParser,
     fixityDeclParser,
@@ -161,8 +162,11 @@ hiddenPragma f = takePragma f >>= maybe failHere pure
 
 -- | 'Aihc.Parser.Internal.Import.warningPragmaParser'.
 warningPragmaParser :: P Pragma
-warningPragmaParser =
-  hiddenPragma $ \p -> case pragmaType p of
+warningPragmaParser = hiddenPragma warningPragma
+
+warningPragma :: Pragma -> Maybe Pragma
+warningPragma p =
+  case pragmaType p of
     PragmaWarning _ -> Just p
     PragmaDeprecated _ -> Just p
     _ -> Nothing
