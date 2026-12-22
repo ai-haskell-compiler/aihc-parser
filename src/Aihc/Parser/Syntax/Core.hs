@@ -1048,12 +1048,17 @@ data Pragma = Pragma
 
 -- | A whole Haskell module.
 -- Example: @module M (x) where import Data.List; x = 1@.
+--
+-- The span and the declarations are lazy, and all other fields are strict.
+-- 'Aihc.Parser.parseModule' parses the declarations only when a caller
+-- demands one of these two fields. Thus a caller can read the header and the
+-- imports quickly.
 data Module = Module
-  { moduleSourceSpan :: SourceSpan,
+  { moduleSourceSpan :: ~SourceSpan,
     moduleHead :: Maybe ModuleHead,
     moduleLanguagePragmas :: [ExtensionSetting],
     moduleImports :: [ImportDecl],
-    moduleDecls :: [Decl]
+    moduleDecls :: ~[Decl]
   }
   deriving (Eq, Show)
 

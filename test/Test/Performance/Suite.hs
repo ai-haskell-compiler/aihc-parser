@@ -7,12 +7,13 @@ where
 
 import Aihc.Parser
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Syntax (Extension (Arrows, PatternSynonyms, RecursiveDo, ViewPatterns), parseExtensionName)
+import Aihc.Parser.Syntax (Extension (Arrows, PatternSynonyms, RecursiveDo, ViewPatterns), Module (..), parseExtensionName)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Data.Aeson ((.!=), (.:), (.:?))
 import Data.Aeson.Types (parseEither, withObject)
 import Data.Char (chr, toLower)
+import Data.Int (Int64)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -22,9 +23,10 @@ import Data.Yaml qualified as Y
 import ParserGolden (ExpectedStatus (..))
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
+import System.Mem (getAllocationCounter)
 import System.Timeout (timeout)
 import Test.Tasty (DependencyType (AllFinish), TestTree, after, inOrderTestGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, testCaseInfo)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, testCaseInfo, (@?=))
 
 data PerfCase = PerfCase
   { perfCaseId :: !String,
@@ -75,8 +77,37 @@ parserPerformanceTests = do
             "parse-under-1s"
             [ inOrderTestGroup "fixtures" (map mkPerfCaseTest fixtureCases),
               inOrderTestGroup "generated" (map mkPerfCaseTest generatedPerfCases)
-            ]
+            ],
+          testCase "parseModule parses the declarations only on demand" test_moduleDeclsOnDemand
         ]
+
+-- | A caller of 'parseModule' can read only the header and the imports. The
+-- parser must not parse the declarations for this. The test compares counts
+-- of allocated bytes. These counts do not depend on the speed or the load of
+-- the computer.
+test_moduleDeclsOnDemand :: Assertion
+test_moduleDeclsOnDemand = do
+  input <-
+    evaluate . T.unlines $
+      ["module M where", "import A", "import B (x)"]
+        <> [T.pack ("f" <> show i <> " x = g (x + " <> show i <> ") [x, " <> show i <> "]") | i <- [1 .. 2000 :: Int]]
+  let (errs, modu) = parseModule defaultConfig input
+  importBytes <- allocatedBy (evaluate (force (moduleHead modu, moduleImports modu)))
+  declBytes <- allocatedBy (evaluate (force (errs, modu)))
+  assertBool "expected a parse without errors" (null errs)
+  length (moduleImports modu) @?= 2
+  length (moduleDecls modu) @?= 2000
+  assertBool
+    ("the imports allocated " <> show importBytes <> " bytes, and the declarations " <> show declBytes <> " bytes")
+    (importBytes * 10 < declBytes)
+
+-- | The count of bytes that the action allocates in this thread.
+allocatedBy :: IO a -> IO Int64
+allocatedBy action = do
+  before <- getAllocationCounter
+  _ <- action
+  after' <- getAllocationCounter
+  pure (before - after')
 
 -- | The name of the performance group. The group must be a direct child of
 -- the root group, because the dependency pattern uses field @$2@.

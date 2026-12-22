@@ -75,13 +75,17 @@ moduleParser = do
           if eofIndex > 0
             then lexTokenSpan (tokenAt env (eofIndex - 1))
             else lexTokenSpan (tokenAt env eofIndex)
+  -- These two fields of 'Module' are lazy. Calculate them here, so that the
+  -- module holds no thunk.
+  let !moduleSpan = mergeSourceSpans startSpan endSpan
+      !allDecls = prefixDecls <> decls
   pure
     Module
-      { moduleSourceSpan = mergeSourceSpans startSpan endSpan,
+      { moduleSourceSpan = moduleSpan,
         moduleHead = mHeader,
         moduleLanguagePragmas = concat languagePragmas,
         moduleImports = imports,
-        moduleDecls = prefixDecls <> decls
+        moduleDecls = allDecls
       }
   where
     isLanguagePragma p =
