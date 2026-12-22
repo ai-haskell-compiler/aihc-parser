@@ -31,6 +31,7 @@ module Aihc.Parser.Internal.Flat.Parser
     (<|>),
     (<||>),
     try,
+    tryUnless,
     failFrom,
     lookAhead,
     recover,
@@ -249,6 +250,19 @@ try (Parser p) = Parser $ \ !env i s ->
     OK# a i' s' -> OK# a i' s'
     Failed# _ far e -> Failed# i far e
 {-# INLINE try #-}
+
+-- | The same as 'try', but if the first parser succeeds with 'True' after a
+-- failure, the failure does not change. The first parser starts at the start
+-- index, and it runs only after a failure.
+tryUnless :: Parser r Bool -> Parser r a -> Parser r a
+tryUnless (Parser commit) (Parser p) = Parser $ \ !env i s ->
+  case p env i s of
+    OK# a i' s' -> OK# a i' s'
+    Failed# j far e ->
+      case commit env i s of
+        OK# True _ _ -> Failed# j far e
+        _ -> Failed# i far e
+{-# INLINE tryUnless #-}
 
 -- | Run a parser. If it fails without consuming a token, the failure gets
 -- the index. Other failures go through.

@@ -92,6 +92,7 @@ module Aihc.Parser.Internal.Flat.Monad
     (<|>),
     (<||>),
     try,
+    tryUnless,
     optional,
     many,
     some,
@@ -142,7 +143,7 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
-import Aihc.Parser.Internal.Flat.Parser (Expected (..), label, lookAhead, region, try, (<|>), (<||>))
+import Aihc.Parser.Internal.Flat.Parser (Expected (..), label, lookAhead, region, try, tryUnless, (<|>), (<||>))
 import Aihc.Parser.Internal.Flat.Parser qualified as P
 import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens

@@ -929,7 +929,7 @@ doBindOrExprStmtParser =
 {-# INLINE exprOrPatternBindParser #-}
 exprOrPatternBindParser :: P Expr -> P Expr -> (Pattern -> Expr -> a) -> (Expr -> a) -> P a
 exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
-  lhs <- try exprOrPattern <|> patternBind
+  lhs <- tryUnless startsBlockExpr exprOrPattern <|> patternBind
   case lhs of
     Left pat -> bindCtor pat <$> region "while parsing '<-' binding" rhsP
     Right expr -> pure (exprCtor expr)
@@ -952,6 +952,13 @@ exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
       pat <- patternParser
       expectedTok TkReservedLeftArrow
       pure (Left pat)
+
+-- | Does an expression such as @let@ or @if@ come next? No pattern starts with
+-- the token of such an expression. The parser uses this only after a failure,
+-- thus it is not INLINE.
+startsBlockExpr :: P Bool
+startsBlockExpr = maybe False (isJust . lexpBlockParserForToken NormalExprAtom) <$> peekTokenKind
+{-# NOINLINE startsBlockExpr #-}
 
 -- | 'Aihc.Parser.Internal.Expr.negateExprParser'.
 negateExprParser :: P Expr

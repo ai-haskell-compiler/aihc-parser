@@ -134,8 +134,17 @@ exprDeclEnabled = do
   pure (th || thq || qq)
 
 -- | 'Aihc.Parser.Internal.Decl.exprDeclParser'.
+--
+-- Before @=@ or @|@, the expression is the start of a binding that has an
+-- error. This parser then fails, thus the error stays in the binding.
 exprDeclParser :: P Decl
-exprDeclParser = withSpanAnn DeclSourceSpan $ DeclSplice <$> exprParser
+exprDeclParser = withSpanAnn DeclSourceSpan $ do
+  expr <- exprParser
+  next <- peekTokenKind
+  case next of
+    Just TkReservedEquals -> failHere
+    Just TkReservedPipe -> failHere
+    _ -> pure (DeclSplice expr)
 
 -- | 'Aihc.Parser.Internal.Decl.patternBindDeclParser'.
 patternBindDeclParser :: P Decl
@@ -359,7 +368,11 @@ unboxedConDeclParser forallVars context = do
 dataConRecordOrPrefixParser :: [TyVarBinder] -> [Type] -> P DataConDecl
 dataConRecordOrPrefixParser forallVars context = do
   name <- constructorUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
-  mRecordFields <- optional (try recordFieldsParserAfterLayoutSemicolon)
+  hasFields <- nextTokenIs TkSpecialLBrace
+  mRecordFields <-
+    if hasFields
+      then Just <$> recordFieldsParser
+      else optional (try recordFieldsParserAfterLayoutSemicolon)
   case mRecordFields of
     Just fields -> pure (RecordCon forallVars context name fields)
     Nothing -> do
@@ -371,8 +384,7 @@ dataConRecordOrPrefixParser forallVars context = do
     -- The layout algorithm can put a virtual @;@ before a record block
     -- that starts a line.
     recordFieldsParserAfterLayoutSemicolon =
-      recordFieldsParser
-        <|> (layoutSemicolon >>= guardP >> recordFieldsParser)
+      layoutSemicolon >>= guardP >> recordFieldsParser
 
 -- | 'Aihc.Parser.Internal.Decl.dataConInfixParser'.
 dataConInfixParser :: [TyVarBinder] -> [Type] -> P DataConDecl
@@ -1418,7 +1430,7 @@ patternSynonymDeclParser = withSpanAnn DeclSourceSpan $ do
       pure (nameToUnqualified op, PatSynInfixArgs lhs rhs)
     recordOrPrefixLhs = do
       name <- patSynNameParser
-      mFields <- optional (try recordFields)
+      mFields <- optional recordFields
       case mFields of
         Just fields -> pure (name, PatSynRecordArgs fields)
         Nothing -> do

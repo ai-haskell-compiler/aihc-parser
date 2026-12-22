@@ -932,6 +932,11 @@ test_flatExpected =
       ("f = do { a <- }", [["unexpected '}'", "expecting expression", "context: while parsing '<-' binding", equation]]),
       ("(a, b) = 1 + ]", [["unexpected ']'", "expecting expression", "context: after infix operator", equation]]),
       ("f = (a + b + (c ]))", [["unexpected ']'", "expecting ',' or ')'", "context: after infix operator", equation]]),
+      -- The first token of the statement or the field list selects the syntax.
+      ("f = do\n  a\n  if b then ] else c", [["unexpected ']'", "expecting expression", equation]]),
+      ("f = do\n  let a = 1\n      b = 2 +\n  c", [["unexpected 'c'", "expecting expression", "context: after infix operator", equation, equation]]),
+      ("data T = A {a :: Int, 1}", [["unexpected '1'", "expecting '}'", "context: while parsing data declaration"]]),
+      ("{-# LANGUAGE TemplateHaskell #-}\nf = (1 + ]", [["unexpected ']'", "expecting expression", "context: after infix operator", equation]]),
       ( "instance C T where\n  f x = if x then else 3",
         [["unexpected 'else'", "expecting expression", equation, "context: while parsing instance declaration"]]
       )
