@@ -2,9 +2,9 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Tokens
--- Description : The compact token array of the flatparse parser
+-- Description : The compact token array of the flat parser
 --
--- The lexer of the flatparse parser writes the tokens into a 'Tokens'
+-- The lexer of the flat parser writes the tokens into a 'Tokens'
 -- value. 'Tokens' keeps no 'LexToken' record and no token text:
 --
 -- * A boxed array holds the kind of each token.

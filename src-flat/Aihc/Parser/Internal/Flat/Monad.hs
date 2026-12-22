@@ -2,12 +2,12 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Monad
--- Description : The parser monad of the flatparse parser
+-- Description : The token primitives of the flat parser
 --
--- The flatparse parser reads a token array. The input of flatparse is a
--- byte string with one byte for each token, thus a flatparse position is a
--- token index. The environment holds the tokens, and the parser reads the
--- token at an index from the array.
+-- The flat parser reads a token array. The position of the parser is a token
+-- index. The environment holds the tokens, and the parser reads the token at
+-- an index from the array. "Aihc.Parser.Internal.Flat.Parser" has the parser
+-- type.
 --
 -- = Commitment
 --
@@ -15,17 +15,13 @@
 -- accept the same inputs. Thus this module gives the megaparsec rule for
 -- alternatives:
 --
--- * Each failure is an error ('FP.err') that holds the index of the token
---   where the failure occurred.
+-- * Each failure holds the index of the token where the failure occurred.
 --
 -- * @p '<|>' q@ runs @q@ only if @p@ failed at the token where it started,
 --   that is, without consuming a token. A failure after a consumed token
 --   goes through.
 --
 -- * @'try' p@ moves the index of a failure back to the start of @p@.
---
--- flatparse runs an error handler at the start position of the parser that
--- failed, thus '<|>' backtracks correctly.
 --
 -- = Layout
 --
@@ -34,7 +30,7 @@
 -- as "Aihc.Parser.Lex.Layout":
 --
 -- * The environment holds the stack of layout contexts. A block parser
---   pushes a context with 'FP.local'. Thus the context ends when the block
+--   pushes a context with 'P.local'. Thus the context ends when the block
 --   parser returns.
 --
 -- * In an implicit layout context, the token primitives do not see a token
@@ -75,7 +71,6 @@ module Aihc.Parser.Internal.Flat.Monad
     Env (..),
     LayoutCtx (..),
     BlockKind (..),
-    FlatError (..),
     runP,
     tokIndex,
     tokenAt,
@@ -128,6 +123,8 @@ module Aihc.Parser.Internal.Flat.Monad
   )
 where
 
+import Aihc.Parser.Internal.Flat.Parser (lookAhead, try, unsupported, (<|>))
+import Aihc.Parser.Internal.Flat.Parser qualified as P
 import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
@@ -139,10 +136,8 @@ import Aihc.Parser.Syntax
     memberExtension,
   )
 import Control.Monad (unless, when)
-import Data.ByteString qualified as BS
 import Data.Maybe (isJust, maybeToList)
 import Data.Text (Text)
-import FlatParse.Stateful qualified as FP
 
 -- | The environment of the parser.
 data Env = Env
@@ -181,26 +176,17 @@ data BlockKind
   | -- | The declarations of a @[d| ... |]@ quote.
     BlockDeclQuote
 
--- | A failure of the parser.
-data FlatError
-  = -- | The parser failed at the token with this index.
-    FlatFailure !Int
-  | -- | The input has a form that the flatparse parser does not support
-    -- yet.
-    FlatUnsupported !Text
-
-type P = FP.Parser Env FlatError
+type P = P.Parser Env
 
 -- | Run a parser over an array of tokens. The last token must be 'TkEOF'.
 --
 -- A failure gives the span of the token where the parser failed.
 runP :: P a -> ExtensionSet -> Tokens -> Either (Either Text SourceSpan) a
 runP parser extensions tokens =
-  case FP.runParser parser env noGrant (BS.replicate count 0) of
-    FP.OK value _ _ -> Right value
-    FP.Err (FlatUnsupported reason) -> Left (Left reason)
-    FP.Err (FlatFailure i) -> Left (Right (consumedSpan env i i))
-    FP.Fail -> Left (Right (consumedSpan env count count))
+  case P.runParser parser env noGrant of
+    P.Parsed value -> Right value
+    P.Unsupported reason -> Left (Left reason)
+    P.Failed i -> Left (Right (consumedSpan env i i))
   where
     count = tokenCount tokens
     env =
@@ -218,10 +204,7 @@ noGrant = -1
 
 -- | The index of the next token.
 tokIndex :: P Int
-tokIndex = do
-  FP.Pos remaining <- FP.getPos
-  env <- FP.ask
-  pure (envCount env - remaining)
+tokIndex = P.getIndex
 {-# INLINE tokIndex #-}
 
 -- | The token at an index. The index must be less than the token count.
@@ -251,36 +234,8 @@ isPragmaAt env j = layoutClassAt (envTokens env) j == classPragma
 
 -- | Fail at the next token.
 failHere :: P a
-failHere = do
-  i <- tokIndex
-  FP.err (FlatFailure i)
-
--- | Stop the parse: the input has a form that this parser does not support.
-unsupported :: Text -> P a
-unsupported = FP.err . FlatUnsupported
-
-infixl 3 <|>
-
--- | Run the second parser if the first parser fails without consuming a
--- token.
-(<|>) :: P a -> P a -> P a
-p <|> q = do
-  start <- tokIndex
-  FP.withError p $ \e ->
-    case e of
-      FlatFailure i | i == start -> q
-      _ -> FP.err e
-{-# INLINE (<|>) #-}
-
--- | Run a parser. If it fails, it fails without consuming a token.
-try :: P a -> P a
-try p = do
-  start <- tokIndex
-  FP.withError p $ \e ->
-    case e of
-      FlatFailure _ -> FP.err (FlatFailure start)
-      _ -> FP.err e
-{-# INLINE try #-}
+failHere = tokIndex >>= P.failAt
+{-# INLINE failHere #-}
 
 optional :: P a -> P (Maybe a)
 optional p = (Just <$> p) <|> pure Nothing
@@ -301,16 +256,6 @@ some :: P a -> P [a]
 some p = (:) <$> p <*> many p
 {-# INLINE some #-}
 
--- | Run a parser and go back to the start position and state. A failure
--- goes through, as in megaparsec.
-lookAhead :: P a -> P a
-lookAhead p = do
-  grant <- FP.get
-  out <- FP.lookahead p
-  FP.put grant
-  pure out
-{-# INLINE lookAhead #-}
-
 guardP :: Bool -> P ()
 guardP ok = unless ok failHere
 {-# INLINE guardP #-}
@@ -323,8 +268,8 @@ guardP ok = unless ok failHere
 withVisibleToken :: (Env -> Int -> Int -> P a) -> P a -> P a
 withVisibleToken found missing = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   case visibleIndexFrom env grant i of
     Just j -> found env (j - i + 1) j
     Nothing -> missing
@@ -349,8 +294,8 @@ visibleIndexFrom env grant i = go (max i grant)
 pendingPragmas :: P [Pragma]
 pendingPragmas = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let go j
         | j >= envCount env = []
         | j < grant && not (isPragmaAt env j) = go (j + 1)
@@ -365,8 +310,8 @@ pendingPragmas = do
 pendingPragmaIndices :: P [(Int, Pragma)]
 pendingPragmaIndices = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let go j
         | j >= envCount env = []
         | j < grant && not (isPragmaAt env j) = go (j + 1)
@@ -390,8 +335,8 @@ takePragma f = fmap snd <$> takePragmaWithSpan f
 takePragmaWithSpan :: (Pragma -> Maybe a) -> P (Maybe (SourceSpan, a))
 takePragmaWithSpan f = do
   i0 <- tokIndex
-  env0 <- FP.ask
-  grant0 <- FP.get
+  env0 <- P.ask
+  grant0 <- P.get
   -- Most calls find no pending pragma. Look at the first token before the
   -- parser makes the list of the pending pragmas.
   let first j
@@ -410,15 +355,15 @@ takePendingPragma f = do
     (_, []) -> pure Nothing
     ([], (j, pragma) : _) -> do
       i <- tokIndex
-      env <- FP.ask
+      env <- P.ask
       result <- maybe failHere pure (f pragma)
       -- Only @;@ tokens that the parser took can come before the pragma.
       -- Also step over such @;@ tokens after the pragma.
-      grant <- FP.get
+      grant <- P.get
       let next k
             | k < grant && not (isPragmaAt env k) = next (k + 1)
             | otherwise = k
-      FP.skip (next (j + 1) - i)
+      P.advance (next (j + 1) - i)
       pure (Just (spanAtIndex env j, result))
     _ -> unsupported "a pragma after another pending pragma"
 
@@ -448,8 +393,8 @@ hiddenAt env grant i =
 peekTwoTokenKinds :: P (LexTokenKind, LexTokenKind)
 peekTwoTokenKinds = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let first = streamIndexFrom env grant (max i grant)
       kindOf j
         | hiddenAt env grant j = TkSpecialSemicolon
@@ -466,7 +411,7 @@ peekTwoTokenKinds = do
             else
               if hiddenAt env grant first
                 then failHere
-                else FP.err (FlatFailure (first + 1))
+                else P.failAt (first + 1)
 
 -- | The index of the next token from index @i@ as the megaparsec parser
 -- sees it, or -1 at the end of the input. The search steps over the pragma
@@ -504,8 +449,8 @@ data Scan s
 scanTokens :: (s -> LexTokenKind -> Bool -> Scan s) -> s -> P Bool
 scanTokens step s0 = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let go !j s
         | j >= envCount env = False
         | otherwise =
@@ -608,8 +553,8 @@ peekTokenKind = withVisibleToken (\env _ j -> pure (Just $! kindAtIndex env j)) 
 peekRawTokenKindAt :: Int -> P (Maybe LexTokenKind)
 peekRawTokenKindAt offset = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let valid j = j >= 0 && j < envCount env
       forward j n
         | not (valid j) = Nothing
@@ -667,7 +612,7 @@ skipTo n kind
   | n > 1,
     TkSpecialSemicolon <- kind =
       unsupported "a semicolon after a pragma"
-  | otherwise = FP.skip n
+  | otherwise = P.advance n
 {-# INLINE skipTo #-}
 
 -- | Take a @;@ token, and tell if there was one. After pending pragmas, the
@@ -681,8 +626,8 @@ semicolonToken =
           then pure False
           else
             if n > 1
-              then True <$ FP.put (j + 1)
-              else True <$ FP.skip 1
+              then True <$ P.put (j + 1)
+              else True <$ P.advance 1
     )
     (pure False)
 
@@ -725,7 +670,7 @@ withSpanAnn f parser = do
   start <- tokIndex
   out <- parser
   end <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   pure (f (consumedSpan env start end) out)
 {-# INLINE withSpanAnn #-}
 
@@ -738,7 +683,7 @@ withSpan = withSpanAnn (\parserSpan out -> out parserSpan)
 spanFrom :: Int -> P SourceSpan
 spanFrom start = do
   end <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   pure (consumedSpan env start end)
 {-# INLINE spanFrom #-}
 
@@ -776,7 +721,7 @@ skipAfterPragma env j
 {-# NOINLINE skipAfterPragma #-}
 
 isExtensionEnabled :: Extension -> P Bool
-isExtensionEnabled ext = memberExtension ext . envExtensions <$> FP.ask
+isExtensionEnabled ext = memberExtension ext . envExtensions <$> P.ask
 {-# INLINE isExtensionEnabled #-}
 
 -------------------------------------------------------------------------------
@@ -790,8 +735,8 @@ isExtensionEnabled ext = memberExtension ext . envExtensions <$> FP.ask
 layoutSemicolon :: P Bool
 layoutSemicolon = do
   i <- tokIndex
-  env <- FP.ask
-  grant <- FP.get
+  env <- P.ask
+  grant <- P.get
   let firstNonVisiblePragma j
         | j < envCount env,
           isPragmaAt env j,
@@ -807,7 +752,7 @@ layoutSemicolon = do
                 not (closedByToken env indent depth k) && startsLayoutItem env indent semis k
           _ -> False
   if virtualSemi
-    then True <$ FP.put k
+    then True <$ P.put k
     else semicolonToken
 
 -- | 'Aihc.Parser.Internal.Common.skipSemicolons'.
@@ -854,11 +799,11 @@ bracedSemiSep :: BlockKind -> P a -> P [a]
 bracedSemiSep kind item = do
   start <- openBlock kind
   case start of
-    BlockBraces -> FP.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
+    BlockBraces -> P.local (pushCtx CtxOpaque) (semiSep item <* expectedTok TkSpecialRBrace)
     BlockEmpty -> pure []
     BlockImplicit col depth quoteBlock ->
       let enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
-       in FP.local enter (semiSep item)
+       in P.local enter (semiSep item)
 {-# INLINE bracedSemiSep #-}
 
 -- | The start of a block for 'bracedSemiSep'. This part does not use the
@@ -866,7 +811,7 @@ bracedSemiSep kind item = do
 openBlock :: BlockKind -> P BlockStart
 openBlock kind = do
   i <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   guardP (i < envCount env)
   case kindAtIndex env i of
     TkSpecialLBrace -> do
@@ -899,7 +844,7 @@ openBlock kind = do
         then pure BlockEmpty
         else do
           -- The first token of the block has no virtual @;@ before it.
-          FP.put i
+          P.put i
           let quoteBlock =
                 case kind of
                   BlockDeclQuote -> True
@@ -946,14 +891,14 @@ pushCtx ctx env = env {envLayout = ctx : envLayout env, envQuoteBlock = False}
 -- | Run a parser in parentheses or brackets, where the layout algorithm
 -- inserts no virtual token. Call it after the opening token.
 delimited :: P a -> P a
-delimited = FP.local (pushCtx CtxOpaque)
+delimited = P.local (pushCtx CtxOpaque)
 {-# INLINE delimited #-}
 
 -- | Run the part of a classic @if@ from the condition to the @else@ token.
 -- In this part, @then@ and @else@ do not close a block that a @do@ after
 -- @then@ or @else@ opened.
 withClassicIf :: P a -> P a
-withClassicIf = FP.local (\env -> env {envLayout = go (envLayout env)})
+withClassicIf = P.local (\env -> env {envLayout = go (envLayout env)})
   where
     go contexts =
       case contexts of
@@ -963,7 +908,7 @@ withClassicIf = FP.local (\env -> env {envLayout = go (envLayout env)})
 
 -- | The environment of the parser.
 askEnv :: P Env
-askEnv = FP.ask
+askEnv = P.ask
 {-# INLINE askEnv #-}
 
 -- | Move forward to the token index. The index must not be less than the
@@ -971,7 +916,7 @@ askEnv = FP.ask
 skipToIndex :: Int -> P ()
 skipToIndex j = do
   i <- tokIndex
-  when (j > i) (FP.skip (j - i))
+  when (j > i) (P.advance (j - i))
 
 -- | The top-level block of a module, and then the end of the input. The
 -- result has the span of the @}@ token if the block has explicit braces.
@@ -982,12 +927,12 @@ skipToIndex j = do
 moduleBlock :: P a -> P (a, Maybe SourceSpan)
 moduleBlock body = do
   i <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   case kindAtIndex env i of
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
       (out, closeSpan) <-
-        FP.local (pushCtx CtxOpaque) $ do
+        P.local (pushCtx CtxOpaque) $ do
           out <- body
           closeSpan <-
             tokenSatisfy $ \t ->
@@ -1000,8 +945,8 @@ moduleBlock body = do
     _ -> do
       let col = colAtIndex env i
       -- The first token of the block has no virtual @;@ before it.
-      FP.put i
-      out <- FP.local (pushCtx (CtxImplicit col True Nothing)) body
+      P.put i
+      out <- P.local (pushCtx (CtxImplicit col True Nothing)) body
       eofTok
       pure (out, Nothing)
 
@@ -1010,23 +955,23 @@ moduleBlock body = do
 moduleBlockStart :: P a -> P a
 moduleBlockStart body = do
   i <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   case kindAtIndex env i of
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
-      FP.local (pushCtx CtxOpaque) body
+      P.local (pushCtx CtxOpaque) body
     _ -> do
       let col = colAtIndex env i
       -- The first token of the block has no virtual @;@ before it.
-      FP.put i
-      FP.local (pushCtx (CtxImplicit col True Nothing)) body
+      P.put i
+      P.local (pushCtx (CtxImplicit col True Nothing)) body
 
 -- | The kind of the token at the next index. This does not step over a
 -- pragma token.
 peekRawTokenKind :: P (Maybe LexTokenKind)
 peekRawTokenKind = do
   i <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   pure $
     if i < envCount env
       then Just $! kindAtIndex env i
@@ -1039,7 +984,7 @@ peekRawTokenKind = do
 multiWayIfBlock :: P a -> P a
 multiWayIfBlock body = do
   i <- tokIndex
-  env <- FP.ask
+  env <- P.ask
   guardP (i < envCount env)
   let col = colAtIndex env i
       parentIndent =
@@ -1047,4 +992,4 @@ multiWayIfBlock body = do
           CtxImplicit indent _ _ : _ -> indent
           _ -> 0
   guardP (col > parentIndent)
-  FP.local (pushCtx (CtxImplicit col False Nothing)) body
+  P.local (pushCtx (CtxImplicit col False Nothing)) body

@@ -317,9 +317,9 @@ buildTests = do
             testCase "blocks closed by the parse-error rule end at their last token" test_parseErrorClosedBlocksEndAtLastToken,
             testCase "empty blocks closed by the parse-error rule end at their last token" test_emptyParseErrorClosedBlocksEndAtLastToken,
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
-            testCase "the flatparse parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
-            QC.testProperty "the flatparse header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
-            testCase "the flatparse imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
+            testCase "the flat parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
+            QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
+            testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
             testCase "shrunk infix expression left operands do not cycle" test_shrunkInfixExprLeftOperandsDoNotCycle,
@@ -743,7 +743,7 @@ test_emptyParseErrorClosedBlocksEndAtLastToken =
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
 
 -- | A CPP macro can put a @;@ token after a pragma, as in
--- @{-# INLINE f #-}; f = 1@. The flatparse parser must support this form
+-- @{-# INLINE f #-}; f = 1@. The flat parser must support this form
 -- and give the same module as the megaparsec parser.
 test_flatSemicolonAfterPragma :: Assertion
 test_flatSemicolonAfterPragma =
@@ -771,7 +771,7 @@ test_flatSemicolonAfterPragma =
     check input =
       case flatParseModule defaultConfig input of
         FlatUnsupported reason ->
-          assertFailure ("the flatparse parser does not support " <> show input <> ": " <> show reason)
+          assertFailure ("the flat parser does not support " <> show input <> ": " <> show reason)
         FlatParsed flat -> do
           let expected = parseModule defaultConfig input
           assertBool ("expected a parse of " <> show input <> ", got: " <> show (fst expected)) (null (fst expected))
@@ -832,7 +832,7 @@ prop_flatHeaderExtensionsAgree =
         "\xfeff"
       ]
 
--- | The imports parser of the flatparse parser stops after the imports. An
+-- | The imports parser of the flat parser stops after the imports. An
 -- error in the declarations must not change the result.
 test_flatImportsSkipDeclarations :: Assertion
 test_flatImportsSkipDeclarations =

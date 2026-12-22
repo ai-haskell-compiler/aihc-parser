@@ -315,7 +315,7 @@ runParserMeasurement MeasureOptions {measureSnapshot, measureOffline, measurePar
   result <- case measureParser of
     ParserGhc -> benchmarkParser "GHC (`ghc-lib-parser`)" parseGhc entries
     ParserAihc -> benchmarkParser "AIHC (compiled by GHC)" parseAihc entries
-    ParserFlat -> benchmarkParser "AIHC flatparse parser (compiled by GHC)" parseFlat entries
+    ParserFlat -> benchmarkParser "AIHC flat parser (compiled by GHC)" parseFlat entries
     ParserHse -> fail "haskell-src-exts is not part of the generated parser report"
   print result
 
@@ -400,7 +400,7 @@ renderReport ReportOptions {reportSnapshot, reportAihcCompiled} Corpus {corpusPa
         ""
       ]
         ++ concatMap aihcCompiledNote reportAihcCompiled
-        ++ [ "The flatparse parser is a second parser for the `aihc-parser` grammar. It uses the same lexer, and it makes the same AST. It does not support a few rare forms, and it gives a failure for them. The column \"Parsed Files\" gives the count of files that each parser parsed without an error.",
+        ++ [ "The flat parser is a second parser for the `aihc-parser` grammar. It uses the same lexer, and it makes the same AST. It does not support a few rare forms, and it gives a failure for them. The column \"Parsed Files\" gives the count of files that each parser parsed without an error.",
              "",
              "| Parser | Relative Time | Relative Allocations | Relative Peak Heap | Parsed Files |",
              "| --- | ---: | ---: | ---: | ---: |"

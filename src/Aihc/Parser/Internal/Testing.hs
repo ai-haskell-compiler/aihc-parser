@@ -19,11 +19,11 @@ module Aihc.Parser.Internal.Testing
     readModuleHeaderExtensions,
     scanRawTokens,
 
-    -- * Parts of the header reader for the flatparse header scanner
+    -- * Parts of the header reader for the flat header scanner
     parsePragmaType,
     parseControlPragma,
 
-    -- * Parts of the lexer for the flatparse lexer
+    -- * Parts of the lexer for the flat lexer
     LexerEnv (..),
     LexerState (..),
     mkLexerEnv,
