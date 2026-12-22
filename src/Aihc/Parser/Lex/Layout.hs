@@ -12,6 +12,7 @@ import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core (Extension, SourceSpan)
 import Control.Applicative ((<|>))
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
 
 ordinaryLayout :: ImplicitLayoutSpec
 ordinaryLayout =
@@ -259,7 +260,7 @@ bolLayout :: LayoutState -> LexToken -> ([LexToken], LayoutState)
 bolLayout st tok
   | not (isBOL st tok) = ([], st)
   | otherwise =
-      case closeOffsideLayouts semiAnchor col (layoutContexts st) of
+      case closeOffsideLayouts semiAnchor tok (layoutContexts st) of
         (inserted, contexts') ->
           let eqSemi =
                 case currentLayoutIndentMaybe contexts' of
@@ -267,7 +268,7 @@ bolLayout st tok
                     | col == indent,
                       currentLayoutAllowsSemicolon contexts',
                       lexTokenKind tok /= TkKeywordWhere ->
-                        [virtualSymbolToken ";" semiAnchor]
+                        [offsideToken ";" semiAnchor tok contexts']
                   _ -> []
            in (inserted <> eqSemi, st {layoutContexts = contexts'})
   where
@@ -289,20 +290,33 @@ currentLayoutAllowsSemicolon contexts =
     Just _ -> True
     Nothing -> False
 
+-- | A virtual token that the layout rule inserts before a token at the start
+-- of a line.
+--
+-- In a bracket, the virtual token is usually an error, and the error is at the
+-- token after it, as in GHC. Thus the virtual token then has the span and the
+-- text of that token. Outside a bracket, it has the given span: see
+-- 'closeAnchor'.
+offsideToken :: Text -> SourceSpan -> LexToken -> [LayoutContext] -> LexToken
+offsideToken sym anchor tok contexts =
+  case contexts of
+    LayoutDelimiter _ : _ -> (virtualSymbolToken sym (lexTokenSpan tok)) {lexTokenText = lexTokenText tok}
+    _ -> virtualSymbolToken sym anchor
+
 -- | Close each block whose indentation is more than the column of a token at
 -- the start of a line.
 --
 -- If the block is around an open bracket, the virtual @}@ comes in the
 -- bracket. No parser accepts it there, thus it gives a parse error, as in GHC.
 -- The brackets in the block then have no close, and they go from the stack.
-closeOffsideLayouts :: SourceSpan -> Int -> [LayoutContext] -> ([LexToken], [LayoutContext])
-closeOffsideLayouts anchor col = go []
+closeOffsideLayouts :: SourceSpan -> LexToken -> [LayoutContext] -> ([LexToken], [LayoutContext])
+closeOffsideLayouts anchor tok = go []
   where
     go acc contexts =
       case currentLayoutFrame contexts of
         Just frame
-          | col < layoutFrameIndent frame ->
-              go (virtualSymbolToken "}" anchor : acc) (popToImplicit contexts)
+          | tokenStartCol tok < layoutFrameIndent frame ->
+              go (offsideToken "}" anchor tok contexts : acc) (popToImplicit contexts)
         _ -> (reverse acc, contexts)
 
     popToImplicit contexts =

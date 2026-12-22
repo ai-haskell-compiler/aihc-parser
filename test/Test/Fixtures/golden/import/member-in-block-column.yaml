@@ -1,0 +1,7 @@
+extensions: []
+input: |
+  import Data.Maybe (Maybe(
+  Just))
+ast: |-
+status: fail
+reason: the line starts at the column of the module block

@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Apply the layout rule in parentheses, brackets, and TH quotes, as GHC does.
   Before, a bracket stopped the layout rule until its close.
-  Thus the parsers accepted a line in a bracket that is not to the right of the enclosing block, such as `x = (1` with the `)` in column 1 of the next line.
+  Thus the parsers accepted a line in a bracket that is not to the right of the enclosing block, such as `x = (1` or `import Data.List (` with the `)` in column 1 of the next line.
   Now this is an error. Explicit braces, such as those of a record, still stop the layout rule.
   The new rule also applies to a block that opens in a bracket: it must be to the right of the block around the bracket.
   After a missing closing bracket, the parsers now find the error at the end of the item. Before, they read into the next items.

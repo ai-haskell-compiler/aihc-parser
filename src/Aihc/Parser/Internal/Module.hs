@@ -19,6 +19,7 @@ import Aihc.Parser.Internal.Common
     expectedTok,
     lazy,
     optionalTok,
+    peekTokenMaybe,
     skipSemicolons,
     spanStartAt,
   )
@@ -121,3 +122,17 @@ skipUntilDeclBoundary = do
            in kind /= TkSpecialSemicolon && kind /= TkSpecialRBrace
       )
   void (optionalTok TkSpecialSemicolon)
+  -- The layout rule also applies in brackets. Thus a line with only a closing
+  -- bracket can start with a virtual @;@. No declaration starts there.
+  next <- fmap lexTokenKind <$> peekTokenMaybe
+  when (maybe False continuesItem next) $ MP.anySingle *> skipUntilDeclBoundary
+  where
+    continuesItem kind =
+      case kind of
+        TkSpecialComma -> True
+        TkSpecialRParen -> True
+        TkSpecialUnboxedRParen -> True
+        TkSpecialRBracket -> True
+        TkTHExpQuoteClose -> True
+        TkTHTypedQuoteClose -> True
+        _ -> False
