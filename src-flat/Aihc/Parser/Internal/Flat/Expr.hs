@@ -2,7 +2,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Expr
--- Description : Expressions for the flatparse parser
+-- Description : Expressions for the flat parser
 --
 -- This module is a port of "Aihc.Parser.Internal.Expr". Each parser has the
 -- name of the megaparsec parser that it copies, and it makes the same AST

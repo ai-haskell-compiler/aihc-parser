@@ -3,7 +3,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Module
--- Description : Modules, imports and exports for the flatparse parser
+-- Description : Modules, imports and exports for the flat parser
 --
 -- Ports of "Aihc.Parser.Internal.Module" and "Aihc.Parser.Internal.Import".
 --

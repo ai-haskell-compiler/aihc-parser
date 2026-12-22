@@ -1,9 +1,9 @@
 -- |
 -- Module      : BothParsers
--- Description : Run the megaparsec parser and the flatparse parser together
+-- Description : Run the megaparsec parser and the flat parser together
 --
 -- This module has the same API as "Aihc.Parser". Each parse function runs
--- the megaparsec parser and the flatparse parser on the same input, and
+-- the megaparsec parser and the flat parser on the same input, and
 -- gives the result of the megaparsec parser.
 --
 -- If the two parsers disagree, the result is an exception that shows the
@@ -12,16 +12,16 @@
 -- * both succeed and give the same AST, spans included, or
 -- * both fail. The error messages are not compared.
 --
--- If the flatparse parser does not support the input yet, only the
+-- If the flat parser does not support the input yet, only the
 -- megaparsec parser runs.
 --
--- Each parse function also compares the tokens of the flatparse lexer with
+-- Each parse function also compares the tokens of the flat lexer with
 -- the tokens of the old lexer, without the comments. The token lists must
 -- be equal.
 --
 -- Each module parse function also compares:
 --
--- * the header extensions of the flatparse header scanner with the header
+-- * the header extensions of the flat header scanner with the header
 --   extensions of the old reader, and
 -- * the tokens of 'lexFlatImportTokens' with the tokens of 'lexFlatTokens':
 --   they must be the same up to the last token, which is 'TkEOF', and
@@ -143,7 +143,7 @@ checkModule name cfg input expected@(errs, modu) =
         (applyImpliedExtensions (parserExtensions cfg))
         (readModuleHeaderExtensions input)
 
--- | Compare the header extensions of the flatparse header scanner with the
+-- | Compare the header extensions of the flat header scanner with the
 -- header extensions of the old reader, then give the value.
 checkHeaderExtensions :: String -> ParserConfig -> Text -> a -> a
 checkHeaderExtensions name cfg input value
@@ -186,7 +186,7 @@ checkImports name cfg input (errs, modu) value
                in take (length before) full == before
         _ -> False
 
--- | Compare the tokens of the flatparse lexer with the tokens of the old
+-- | Compare the tokens of the flat lexer with the tokens of the old
 -- lexer, then give the value.
 checkTokens :: String -> ParserConfig -> [Extension] -> Text -> a -> a
 checkTokens name cfg exts input value
@@ -216,10 +216,10 @@ checkTokens name cfg exts input value
 disagree :: String -> ParserConfig -> Text -> String -> String -> a
 disagree name cfg input expected actual =
   error . unlines $
-    [ "The megaparsec parser and the flatparse parser disagree in " <> name <> ".",
+    [ "The megaparsec parser and the flat parser disagree in " <> name <> ".",
       "Extensions: " <> show (parserExtensions cfg),
       "Input:",
       T.unpack input,
       "megaparsec: " <> expected,
-      "flatparse:  " <> actual
+      "flat:       " <> actual
     ]

@@ -2,13 +2,13 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Decl
--- Description : Declarations for the flatparse parser
+-- Description : Declarations for the flat parser
 --
 -- This module is a port of "Aihc.Parser.Internal.Decl". Each parser has the
 -- name of the megaparsec parser that it copies, and it makes the same AST
 -- with the same spans.
 --
--- Each declaration form is ported. A form that the flatparse parser does
+-- Each declaration form is ported. A form that the flat parser does
 -- not support stops the parse with 'unsupported'.
 module Aihc.Parser.Internal.Flat.Decl
   ( declParser,

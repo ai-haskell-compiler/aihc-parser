@@ -27,7 +27,7 @@ import Options.Applicative
 -- | Which parser to use for benchmarking or filtering.
 data ParserChoice
   = ParserAihc
-  | -- | The flatparse port of the aihc-parser grammar.
+  | -- | The flat port of the aihc-parser grammar.
     ParserFlat
   | ParserHse
   | ParserGhc

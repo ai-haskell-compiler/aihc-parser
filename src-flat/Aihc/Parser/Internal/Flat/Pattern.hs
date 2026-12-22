@@ -2,7 +2,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Pattern
--- Description : Patterns for the flatparse parser
+-- Description : Patterns for the flat parser
 --
 -- This module is a port of "Aihc.Parser.Internal.Pattern". Each parser has
 -- the name of the megaparsec parser that it copies, and it makes the same

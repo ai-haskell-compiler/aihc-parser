@@ -24,12 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Add the public sublibrary `aihc-parser:flat`, which depends on `flatparse`.
+- Add the public sublibrary `aihc-parser:flat`.
   It has a second parser, in the internal module `Aihc.Parser.Internal.Flat`.
-  This parser supports the full grammar, except for a few rare forms, such as a `;` token at the start of a module.
+  This parser supports the full grammar, except for a few rare forms, such as a pragma directly after `if`.
   It has its own lexer, which reads the UTF-8 bytes of the input and keeps the tokens in compact arrays.
   For a small number of rare tokens, such as pragmas and hexadecimal numbers, this lexer uses the current lexer for one token.
-  The public parse functions do not use the new parser, and the main library does not depend on `flatparse`.
+  The public parse functions do not use the new parser, and the main library does not include it.
   The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
   On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
 - Add the `flat` parser to `aihc-parser-bench`.
@@ -52,7 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The lexer also makes the kind of a token and the text of a string literal strictly, thus it makes no thunk for them.
   On the Stackage benchmark, the lexer allocates approximately 30% less memory and uses approximately 20% less time. The full flat parse allocates approximately 13% less memory and uses approximately 8% less time.
 - Make the flat parser make fewer partial applications.
-  A call of a parser that GHC does not know is a generic apply. For the arguments of a flatparse parser, this apply makes partial applications.
+  A call of a parser that GHC does not know is a generic apply. For the arguments of a flat parser, this apply makes partial applications.
   The combinators that take a parser argument, such as `sepBy1`, `sepEndBy`, `semiSep` and `bracedSemiSep`, are now INLINE. Thus their calls of the parser argument are known calls.
   The context parsers now take a mode, not parser arguments.
   On the Stackage benchmark, the flat parser allocates approximately 10% less memory and uses approximately 4% less time.
@@ -76,6 +76,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The arrays now start with space for one token for each 8 bytes of input. If an array becomes full, the new size comes from the count of tokens that the lexer found until then, not from a factor of 2.
   The flat parser also reads the extensions of the module header one time, not two times, and it makes no list of the enabled extensions.
   On the Stackage benchmark, the full flat parse allocates approximately 9% less memory and uses approximately 12% less time.
+- Make the flat parser use its own parser type, not the type of the `flatparse` library.
+  A failure of the parser now allocates no memory. The parser makes approximately 2.5 failures for each token, for example when an optional part is not in the input.
+  `aihc-parser:flat` does not depend on `flatparse` and `bytestring` now.
+  On the Stackage benchmark, the full flat parse allocates approximately 19% less memory and uses approximately 21% less time.
 
 ## [9.0.0.3] - 2026-12-20
 

@@ -2,7 +2,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Common
--- Description : Shared helpers of the flatparse parser
+-- Description : Shared helpers of the flat parser
 --
 -- Copies of pure helpers from "Aihc.Parser.Internal.Common". This library
 -- can import only the exposed modules of the main library.

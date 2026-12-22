@@ -2,7 +2,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Type
--- Description : Types for the flatparse parser
+-- Description : Types for the flat parser
 --
 -- This module is a port of "Aihc.Parser.Internal.Type" and of the context
 -- parsers of "Aihc.Parser.Internal.Common". Each parser has the name of

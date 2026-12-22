@@ -9,7 +9,7 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat.Lexer
--- Description : The lexer of the flatparse parser
+-- Description : The lexer of the flat parser
 --
 -- This lexer gives the same tokens as the lexer of "Aihc.Parser" before
 -- its layout algorithm, without the comments. It writes the tokens directly

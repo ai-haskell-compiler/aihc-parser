@@ -2,20 +2,20 @@
 
 -- |
 -- Module      : Aihc.Parser.Internal.Flat
--- Description : Entry points of the flatparse parser
+-- Description : Entry points of the flat parser
 --
--- The flatparse parser is a second parser for the same AST. The test suite
+-- The flat parser is a second parser for the same AST. The test suite
 -- runs it next to the megaparsec parser and makes sure that the two parsers
 -- agree.
 --
 -- Each entry point has the same arguments as the entry point of
 -- "Aihc.Parser" with the same name. The result is 'FlatUnsupported' if the
--- parse meets one of the few rare forms that the flatparse parser does not
+-- parse meets one of the few rare forms that the flat parser does not
 -- support. Then the result says nothing about the input.
 --
 -- The parser uses the tokens of "Aihc.Parser.Internal.Flat.Lexer". These
 -- are the tokens of the current lexer before its layout algorithm, without
--- the comments: the flatparse parser does the layout rule itself.
+-- the comments: the flat parser does the layout rule itself.
 module Aihc.Parser.Internal.Flat
   ( FlatResult (..),
     flatParseExpr,
@@ -48,7 +48,7 @@ import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Syntax
 import Data.Text (Text)
 
--- | The result of the flatparse parser.
+-- | The result of the flat parser.
 data FlatResult a
   = -- | The parser does not support the input yet. The text tells why.
     FlatUnsupported Text
@@ -56,27 +56,27 @@ data FlatResult a
     FlatParsed a
   deriving (Show)
 
--- | The flatparse version of 'Aihc.Parser.parseExpr'.
+-- | The flat version of 'Aihc.Parser.parseExpr'.
 flatParseExpr :: ParserConfig -> Text -> FlatResult (ParseResult Expr)
 flatParseExpr = runEntry (exprParser <* eofTok)
 
--- | The flatparse version of 'Aihc.Parser.parsePattern'.
+-- | The flat version of 'Aihc.Parser.parsePattern'.
 flatParsePattern :: ParserConfig -> Text -> FlatResult (ParseResult Pattern)
 flatParsePattern = runEntry (patternParser <* eofTok)
 
--- | The flatparse version of 'Aihc.Parser.parseType'.
+-- | The flat version of 'Aihc.Parser.parseType'.
 flatParseType :: ParserConfig -> Text -> FlatResult (ParseResult Type)
 flatParseType = runEntry (typeParser <* eofTok)
 
--- | The flatparse version of 'Aihc.Parser.parseSignatureType'.
+-- | The flat version of 'Aihc.Parser.parseSignatureType'.
 flatParseSignatureType :: ParserConfig -> Text -> FlatResult (ParseResult Type)
 flatParseSignatureType = runEntry (typeSignatureParser <* eofTok)
 
--- | The flatparse version of 'Aihc.Parser.parseDecl'.
+-- | The flat version of 'Aihc.Parser.parseDecl'.
 flatParseDecl :: ParserConfig -> Text -> FlatResult (ParseResult Decl)
 flatParseDecl = runEntry (declParser <* eofTok)
 
--- | The flatparse version of 'Aihc.Parser.parseModule'.
+-- | The flat version of 'Aihc.Parser.parseModule'.
 flatParseModule :: ParserConfig -> Text -> FlatResult ([(SourceSpan, Text)], Module)
 flatParseModule cfg input =
   case runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input) of
@@ -137,4 +137,4 @@ runTokens parser exts tokens =
     -- The parser met a form that it does not support. Thus the result
     -- says nothing about the input.
     Left (Left reason) -> FlatUnsupported reason
-    Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flatparse parser: parse error")])
+    Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flat parser: parse error")])
