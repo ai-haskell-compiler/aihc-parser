@@ -17,7 +17,7 @@
 | CApiFFI                   |   🟢    | 4/4           |
 | CPP                       |   🟢    | 8/8           |
 | ConstraintKinds           |   🟢    | 8/8           |
-| DataKinds                 |   🟢    | 68/68         |
+| DataKinds                 |   🟢    | 69/69         |
 | DefaultSignatures         |   🟢    | 4/4           |
 | DerivingStrategies        |   🟢    | 8/8           |
 | DerivingVia               |   🟢    | 7/7           |
@@ -46,12 +46,12 @@
 | InstanceSigs              |   🟢    | 5/5           |
 | InterruptibleFFI          |   🟢    | 1/1           |
 | JavaScriptFFI             |   🟢    | 1/1           |
-| KindSignatures            |   🟢    | 33/33         |
+| KindSignatures            |   🟢    | 34/34         |
 | LambdaCase                |   🟢    | 23/23         |
 | LinearTypes               |   🟢    | 15/15         |
 | MagicHash                 |   🟢    | 24/24         |
 | MultiParamTypeClasses     |   🟢    | 24/24         |
-| MultiWayIf                |   🟢    | 23/23         |
+| MultiWayIf                |   🟢    | 24/24         |
 | MultilineStrings          |   🟢    | 6/6           |
 | NPlusKPatterns            |   🟢    | 4/4           |
 | NamedFieldPuns            |   🟢    | 6/6           |
@@ -62,7 +62,7 @@
 | OrPatterns                |   🟢    | 7/7           |
 | OverlappingInstances      |   🟢    | 1/1           |
 | OverloadedLabels          |   🟢    | 6/6           |
-| OverloadedRecordDot       |   🟢    | 9/9           |
+| OverloadedRecordDot       |   🟢    | 10/10         |
 | PackageImports            |   🟢    | 6/6           |
 | ParallelListComp          |   🟢    | 3/3           |
 | PartialTypeSignatures     |   🟢    | 22/22         |
@@ -83,18 +83,18 @@
 | StandaloneKindSignatures  |   🟢    | 12/12         |
 | StarIsType                |   🟢    | 4/4           |
 | StaticPointers            |   🟢    | 2/2           |
-| TemplateHaskell           |   🟢    | 69/69         |
+| TemplateHaskell           |   🟢    | 70/70         |
 | TemplateHaskellQuotes     |   🟢    | 14/14         |
 | TransformListComp         |   🟢    | 20/20         |
 | TupleSections             |   🟢    | 4/4           |
 | TypeAbstractions          |   🟢    | 5/5           |
 | TypeApplications          |   🟢    | 15/15         |
-| TypeData                  |   🟢    | 1/1           |
+| TypeData                  |   🟢    | 2/2           |
 | TypeFamilies              |   🟢    | 63/63         |
 | TypeFamilyDependencies    |   🟢    | 4/4           |
-| TypeOperators             |   🟢    | 71/71         |
+| TypeOperators             |   🟢    | 72/72         |
 | UnboxedSums               |   🟢    | 13/13         |
 | UnboxedTuples             |   🟢    | 25/25         |
 | UnicodeSyntax             |   🟢    | 22/22         |
-| ViewPatterns              |   🟢    | 27/27         |
+| ViewPatterns              |   🟢    | 28/28         |
 
