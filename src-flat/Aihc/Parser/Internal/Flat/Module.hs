@@ -26,6 +26,7 @@ import Aihc.Parser.Internal.Testing (LexTokenKind (..), opensModuleBlock)
 import Aihc.Parser.Syntax
 import Control.Monad (when)
 import Data.Char (isUpper)
+import Data.List qualified as List
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -68,13 +69,22 @@ moduleParser = do
           then []
           else [DeclSourceSpan sp (DeclPragma p) | (sp, p) <- otherPragmas]
       startSpan
-        -- A virtual @{@ has the span of the token before it.
-        | isJust mHeader || first == start || lexTokenKind firstTok == TkSpecialLBrace = lexTokenSpan firstTok
-        | otherwise = lexTokenSpan (tokenAt env (first - 1))
+        -- A module with only pragmas starts at the last pragma. Each other
+        -- module starts at the first token after the pragmas.
+        | lexTokenKind firstTok == TkEOF && first > start = lexTokenSpan (tokenAt env (first - 1))
+        | otherwise = lexTokenSpan firstTok
   (errs, (imports, decls), explicitClose) <- moduleBlock $ do
-    (importErrs, imports) <- recoverLeadingItems [] importDeclParser
-    (allErrs, decls) <- recoverItems importErrs declParser
-    pure (allErrs, (imports, decls))
+    -- An item in the imports can be neither an import nor a declaration, as
+    -- in @imprt A@. The import section then continues after the item. The
+    -- second argument is the parts of the import section, the last part first.
+    let items errs parts = do
+          (importErrs, imports) <- recoverLeadingItems errs importDeclParser
+          (allErrs, decls) <- recoverItems importErrs declParser
+          atImport <- nextTokenIs TkKeywordImport
+          if atImport
+            then items allErrs (imports : parts)
+            else pure (allErrs, (List.foldl' (flip (<>)) imports parts, decls))
+    items [] []
   endSpan <-
     case explicitClose of
       Just closeSpan -> pure closeSpan
@@ -117,15 +127,17 @@ moduleParser = do
 -- the declarations, thus it does not find errors in them.
 --
 -- For a module that the megaparsec parser parses without errors, the result
--- is the same as 'moduleHead' and 'moduleImports' of 'moduleParser'.
-moduleImportsParser :: P (Maybe ModuleHead, [ImportDecl])
+-- is the same as 'moduleHead' and 'moduleImports' of 'moduleParser'. The
+-- errors are those of 'moduleParser' up to the first item that is not an
+-- import.
+moduleImportsParser :: P ([ParseFailure], (Maybe ModuleHead, [ImportDecl]))
 moduleImportsParser = do
   start <- tokIndex
   prelude <- leadingPragmas
   skipToIndex (start + length prelude)
   mHeader <- optionalModuleHeader
-  imports <- moduleBlockStart (declLikeItems importDeclParser)
-  pure (mHeader, imports)
+  (errs, imports) <- moduleBlockStart (recoverLeadingItems [] importDeclParser)
+  pure (reverse (map snd errs), (mHeader, imports))
 
 -- | The pragma tokens at the index that do not open the block of the module,
 -- with their spans.
@@ -140,19 +152,6 @@ leadingPragmas = do
             (lexTokenSpan (tokenAt env j), p) : go (j + 1)
         | otherwise = []
   pure (go i)
-
--- | 'Aihc.Parser.Internal.Module.recoverDeclLike' without the recovery:
--- items with zero or more semicolons before and after each item.
-{-# INLINE declLikeItems #-}
-declLikeItems :: P a -> P [a]
-declLikeItems item = go []
-  where
-    go acc = do
-      skipSemicolons
-      next <- optional item
-      case next of
-        Nothing -> pure (reverse acc)
-        Just parsed -> go (parsed : acc)
 
 -- | The module header, if the next token starts one. The parser usually steps
 -- over a pragma token. But no header can come after a pragma that opens the

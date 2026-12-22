@@ -1,0 +1,10 @@
+src: |
+  import A import B
+ghc: |
+  test.hs:1:10: error: [GHC-58481] parse error on input `import'
+aihc: |
+  test.hs:1:10:
+  1 | import A import B
+    |          ^^^^^^
+  unexpected import
+  expecting end of input

@@ -1,0 +1,18 @@
+src: |
+  import A as B C
+  import D E
+  x = 1
+ghc: |
+  test.hs:1:15: error: [GHC-58481] parse error on input `C'
+aihc: |
+  test.hs:1:15:
+  1 | import A as B C
+    |               ^
+  unexpected C
+  expecting end of input
+
+  test.hs:2:10:
+  2 | import D E
+    |          ^
+  unexpected E
+  expecting end of input

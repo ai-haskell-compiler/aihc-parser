@@ -63,6 +63,10 @@ import Data.Text (Text)
 -- the list is empty. An error in the module header gives one error and an
 -- empty module.
 --
+-- An item in the imports that is not an import and not a declaration, such as
+-- @imprt A@, does not end the imports. An import after a declaration is an
+-- error. The imports directly after such an import give no more errors.
+--
 -- This function reads the @LANGUAGE@ and @OPTIONS@ pragmas at the top of the
 -- module, and adds their extensions to those of the configuration.
 parseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
@@ -81,6 +85,11 @@ parseModuleWithWarnings = flatParseModuleWithWarnings
 --
 -- For a module that 'parseModule' parses without errors, the result is the
 -- same as 'moduleHead' and 'moduleImports' of the module.
+--
+-- If there is an error in the module header or in an import, the result is a
+-- 'ParseErr' with each of these errors, in source order. They are the same
+-- errors as those of 'parseModule'. The parser stops at the first item that
+-- is not an import. It does not find an error in this item or after it.
 parseModuleImports :: ParserConfig -> Text -> ParseResult (Maybe ModuleHead, [ImportDecl])
 parseModuleImports = flatParseModuleImports
 

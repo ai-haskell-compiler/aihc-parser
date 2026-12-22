@@ -83,7 +83,18 @@ moduleParserWithWarnings = do
     )
 
 importDeclsWithRecovery :: TokParser [ImportDecl]
-importDeclsWithRecovery = recoverDeclLike importDeclParser
+importDeclsWithRecovery = recoverDeclLike (importDeclParser <* importEnd)
+  where
+    -- An import and the next item must have a separator between them. The
+    -- layout algorithm gives a virtual separator for a new line. If there is a
+    -- different token after the import, the import stays, and the parser
+    -- continues at the next item.
+    importEnd = MP.withRecovery (\err -> MP.registerParseError err *> skipUntilDeclBoundary) $ do
+      next <- fmap lexTokenKind <$> peekTokenMaybe
+      case next of
+        Just TkSpecialSemicolon -> pure ()
+        Just TkSpecialRBrace -> pure ()
+        _ -> eofTok
 
 declsWithRecovery :: TokParser [Decl]
 declsWithRecovery = recoverDeclLike declParser
