@@ -418,7 +418,7 @@ dataConInfixParser forallVars context = do
 recordFieldsParser :: P [FieldDecl]
 recordFieldsParser = do
   expectedTok TkSpecialLBrace
-  delimited (recordFieldDeclParser `sepEndBy` expectedTok TkSpecialComma <* expectedTok TkSpecialRBrace)
+  braced (recordFieldDeclParser `sepEndBy` expectedTok TkSpecialComma <* expectedTok TkSpecialRBrace)
 
 -- | 'Aihc.Parser.Internal.Decl.recordFieldDeclParser'.
 recordFieldDeclParser :: P FieldDecl
@@ -1438,7 +1438,7 @@ patternSynonymDeclParser = withSpanAnn DeclSourceSpan $ do
           pure (name, PatSynPrefixArgs args)
     recordFields = do
       expectedTok TkSpecialLBrace
-      delimited (lowerIdentifierParser `sepEndBy` expectedTok TkSpecialComma <* expectedTok TkSpecialRBrace)
+      braced (lowerIdentifierParser `sepEndBy` expectedTok TkSpecialComma <* expectedTok TkSpecialRBrace)
     dirAndPat =
       ( do
           expectedTok TkReservedEquals

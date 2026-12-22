@@ -12,14 +12,13 @@ import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core (Extension, SourceSpan)
 import Control.Applicative ((<|>))
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
 
 ordinaryLayout :: ImplicitLayoutSpec
 ordinaryLayout =
   ImplicitLayoutSpec
     { implicitLayoutSemicolons = LayoutEmitSemicolons,
       implicitLayoutIndentPolicy = LayoutAllowNondecreasingIndent,
-      implicitLayoutBaseline = LayoutCurrentIndent,
-      implicitLayoutChildBaseline = LayoutCurrentIndent,
       implicitLayoutThenElseDepth = Nothing,
       implicitLayoutFlushEmptyAtEOF = False
     }
@@ -27,11 +26,10 @@ ordinaryLayout =
 strictLayout :: ImplicitLayoutSpec
 strictLayout = ordinaryLayout {implicitLayoutIndentPolicy = LayoutStrictIndent}
 
-caseAlternativeLayout :: LayoutState -> ImplicitLayoutSpec
-caseAlternativeLayout st =
+caseAlternativeLayout :: ImplicitLayoutSpec
+caseAlternativeLayout =
   strictLayout
-    { implicitLayoutBaseline = currentChildBaseline (layoutContexts st),
-      implicitLayoutFlushEmptyAtEOF = True
+    { implicitLayoutFlushEmptyAtEOF = True
     }
 
 multiWayIfLayout :: ImplicitLayoutSpec
@@ -44,12 +42,6 @@ thenElseDoLayout :: ImplicitLayoutSpec
 thenElseDoLayout =
   ordinaryLayout
     { implicitLayoutThenElseDepth = Just 0
-    }
-
-thDeclQuoteLayout :: ImplicitLayoutSpec
-thDeclQuoteLayout =
-  strictLayout
-    { implicitLayoutChildBaseline = LayoutColumnZero
     }
 
 applyLayoutTokens :: Bool -> [Extension] -> [LexToken] -> [LexToken]
@@ -109,6 +101,11 @@ noteModuleLayoutAfterToken st tok =
           st {layoutModuleMode = ModuleLayoutAwaitBody, layoutPendingLayout = Just (PendingImplicitLayout ordinaryLayout)}
     _ -> st
 
+-- | Open the block of the layout keyword before the token. The last result is
+-- 'True' if the layout rule must not look at the token again. GHC does not
+-- apply the layout rule to the token directly after a layout keyword or after
+-- @if@, also if the token is on a new line. But a @{@ must not be to the left
+-- of the enclosing block.
 {-# INLINE openPendingLayout #-}
 openPendingLayout :: LayoutState -> LexToken -> ([LexToken], LayoutState, Bool)
 openPendingLayout st tok =
@@ -119,20 +116,24 @@ openPendingLayout st tok =
         PendingMaybeMultiWayIf ->
           case lexTokenKind tok of
             TkReservedPipe -> openImplicitLayout multiWayIfLayout st tok
-            _ -> ([], noteClassicIfInAfterThenElse (st {layoutPendingLayout = Nothing}), False)
+            tkKind ->
+              ( [],
+                noteClassicIfInAfterThenElse (st {layoutPendingLayout = Nothing}),
+                tkKind /= TkSpecialLBrace || bracePassesBOL
+              )
         PendingMaybeLambdaCases ->
           case lexTokenKind tok of
-            TkSpecialLBrace -> ([], st {layoutPendingLayout = Nothing}, False)
+            TkSpecialLBrace -> ([], st {layoutPendingLayout = Nothing}, bracePassesBOL)
             tkKind
               | closesDelimiter tkKind ->
                   let anchor = closeAnchor st tok
                       openTok = virtualSymbolToken "{" anchor
                       closeTok = virtualSymbolToken "}" anchor
                    in ([openTok, closeTok], st {layoutPendingLayout = Nothing}, False)
-            _ -> openImplicitLayout (caseAlternativeLayout st) st tok
+            _ -> openImplicitLayout caseAlternativeLayout st tok
         PendingImplicitLayout spec ->
           case lexTokenKind tok of
-            TkSpecialLBrace -> ([], st {layoutPendingLayout = Nothing}, False)
+            TkSpecialLBrace -> ([], st {layoutPendingLayout = Nothing}, bracePassesBOL)
             tkKind
               | closesDelimiter tkKind ->
                   -- Closing delimiter immediately after layout-opener (e.g. [d| |])
@@ -142,14 +143,13 @@ openPendingLayout st tok =
                       closeTok = virtualSymbolToken "}" anchor
                    in ([openTok, closeTok], st {layoutPendingLayout = Nothing}, False)
             _ -> openImplicitLayout spec st tok
+  where
+    bracePassesBOL = tokenStartCol tok >= currentLayoutIndent (layoutContexts st)
 
 openImplicitLayout :: ImplicitLayoutSpec -> LayoutState -> LexToken -> ([LexToken], LayoutState, Bool)
 openImplicitLayout spec st tok =
   let col = tokenStartCol tok
-      parentIndent =
-        case implicitLayoutBaseline spec of
-          LayoutCurrentIndent -> currentLayoutIndent (layoutContexts st)
-          LayoutColumnZero -> 0
+      parentIndent = currentLayoutIndent (layoutContexts st)
       openTok = virtualSymbolToken "{" emptyAnchor
       emptyAnchor = closeAnchor st tok
       newContext =
@@ -157,7 +157,6 @@ openImplicitLayout spec st tok =
           LayoutFrame
             { layoutFrameIndent = col,
               layoutFrameSemicolons = implicitLayoutSemicolons spec,
-              layoutFrameChildBaseline = implicitLayoutChildBaseline spec,
               layoutFrameThenElseDepth = implicitLayoutThenElseDepth spec
             }
       opensEmpty =
@@ -180,8 +179,11 @@ openImplicitLayout spec st tok =
             True
           )
 
+-- | Close the implicit blocks that end before a closing bracket or a layout
+-- keyword, whatever its line. The last result is 'True' if the layout rule
+-- must not look at the token again: see 'startsItemOfBlock'.
 {-# INLINE closeBeforeToken #-}
-closeBeforeToken :: LayoutState -> LexToken -> ([LexToken], LayoutState)
+closeBeforeToken :: LayoutState -> LexToken -> ([LexToken], LayoutState, Bool)
 closeBeforeToken st tok =
   case lexTokenKind tok of
     kind
@@ -189,10 +191,14 @@ closeBeforeToken st tok =
           case flushPendingImplicitLayout st anchor of
             (pendingInserted, st0) ->
               case closeImplicitLayouts anchor (\_ _ -> True) (layoutContexts st0) of
-                (inserted, ctxs') -> (pendingInserted <> inserted, st0 {layoutContexts = ctxs'})
+                (inserted, ctxs') ->
+                  ( pendingInserted <> inserted,
+                    st0 {layoutContexts = ctxs'},
+                    isBOL st tok && startsItemOfBlock (tokenStartCol tok) (layoutContexts st0)
+                  )
       | closesImplicitBeforeLayoutKeyword kind ->
           closeBeforeLayoutKeyword
-    _ -> ([], st)
+    _ -> ([], st, False)
   where
     anchor = closeAnchor st tok
 
@@ -201,7 +207,7 @@ closeBeforeToken st tok =
        in case flushPendingImplicitLayout st anchor of
             (pendingInserted, st0) ->
               case closeImplicitLayouts anchor (shouldClose col) (layoutContexts st0) of
-                (inserted, ctxs') -> (pendingInserted <> inserted, st0 {layoutContexts = ctxs'})
+                (inserted, ctxs') -> (pendingInserted <> inserted, st0 {layoutContexts = ctxs'}, False)
 
     shouldClose col indent kind =
       col < indent || (col == indent && closesSameColumnLayout kind)
@@ -213,6 +219,18 @@ closeBeforeToken st tok =
         (TkKeywordThen, _) -> False
         (TkKeywordElse, _) -> False
         _ -> True
+
+-- | 'True' if a closing bracket is at the indentation of a block that it
+-- closes. The layout rule then gives a virtual @;@ in that block, and the
+-- parse-error rule closes the block. The layout rule applies one time to each
+-- line, thus it does not compare the bracket with the outer blocks. This is
+-- important only if an outer block has the same indentation, which
+-- @NondecreasingIndentation@ permits.
+startsItemOfBlock :: Int -> [LayoutContext] -> Bool
+startsItemOfBlock col contexts =
+  case contexts of
+    LayoutImplicit frame : rest -> col == layoutFrameIndent frame || startsItemOfBlock col rest
+    _ -> False
 
 flushPendingImplicitLayout :: LayoutState -> SourceSpan -> ([LexToken], LayoutState)
 flushPendingImplicitLayout st anchor =
@@ -239,48 +257,23 @@ flushPendingCaseLayoutAtEOF st anchor =
 
 {-# INLINE bolLayout #-}
 bolLayout :: LayoutState -> LexToken -> ([LexToken], LayoutState)
-bolLayout st0 tok
-  | not (isBOL st0 tok) = ([], st0)
+bolLayout st tok
+  | not (isBOL st tok) = ([], st)
   | otherwise =
-      case leaveImportList st0 tok of
-        (errors, st) ->
-          case closeImplicitLayouts semiAnchor (\indent _ -> col < indent) (layoutContexts st) of
-            (inserted, contexts') ->
-              let eqSemi =
-                    case currentLayoutIndentMaybe contexts' of
-                      Just indent
-                        | col == indent,
-                          currentLayoutAllowsSemicolon contexts',
-                          lexTokenKind tok /= TkKeywordWhere ->
-                            [virtualSymbolToken ";" semiAnchor]
-                      _ -> []
-               in (errors <> inserted <> eqSemi, st {layoutContexts = contexts', layoutInImport = layoutInImport st && null eqSemi})
+      case closeOffsideLayouts semiAnchor tok (layoutContexts st) of
+        (inserted, contexts') ->
+          let eqSemi =
+                case currentLayoutIndentMaybe contexts' of
+                  Just indent
+                    | col == indent,
+                      currentLayoutAllowsSemicolon contexts',
+                      lexTokenKind tok /= TkKeywordWhere ->
+                        [offsideToken ";" semiAnchor tok contexts']
+                  _ -> []
+           in (inserted <> eqSemi, st {layoutContexts = contexts'})
   where
     !col = tokenStartCol tok
-    semiAnchor = closeAnchor st0 tok
-
--- | Apply the layout rule in the parentheses of an import list. The token is
--- the first token of a line.
---
--- If the line is not to the right of the module block, GHC inserts a @;@ or a
--- @}@, and then gives an error at the token. This function inserts a copy of
--- the token as an error token. Thus the error is also at the token, and the
--- parser can continue after the import.
-leaveImportList :: LayoutState -> LexToken -> ([LexToken], LayoutState)
-leaveImportList st tok =
-  case layoutContexts st of
-    LayoutImportDelimiter indent : outer
-      | tokenStartCol tok <= indent ->
-          ( [errorToken],
-            -- A closing token closes the parentheses, so the context stays.
-            -- For a different token, the parentheses have no close.
-            if closesDelimiter (lexTokenKind tok)
-              then st
-              else st {layoutContexts = dropWhile isImportDelimiter outer}
-          )
-    _ -> ([], st)
-  where
-    errorToken = tok {lexTokenKind = TkError "the lines of an import list must have more indentation than the module block"}
+    semiAnchor = closeAnchor st tok
 
 -- | The span of a virtual @}@, @;@ or empty @{@ that the layout algorithm
 -- inserts before a token: the span of the previous source token. Thus the
@@ -292,10 +285,45 @@ closeAnchor st tok = fromMaybe (lexTokenSpan tok) (layoutPrevTokenEndSpan st)
 
 currentLayoutAllowsSemicolon :: [LayoutContext] -> Bool
 currentLayoutAllowsSemicolon contexts =
+  case currentLayoutFrame contexts of
+    Just LayoutFrame {layoutFrameSemicolons = LayoutSuppressSemicolons} -> False
+    Just _ -> True
+    Nothing -> False
+
+-- | A virtual token that the layout rule inserts before a token at the start
+-- of a line.
+--
+-- In a bracket, the virtual token is usually an error, and the error is at the
+-- token after it, as in GHC. Thus the virtual token then has the span and the
+-- text of that token. Outside a bracket, it has the given span: see
+-- 'closeAnchor'.
+offsideToken :: Text -> SourceSpan -> LexToken -> [LayoutContext] -> LexToken
+offsideToken sym anchor tok contexts =
   case contexts of
-    LayoutImplicit LayoutFrame {layoutFrameSemicolons = LayoutSuppressSemicolons} : _ -> False
-    LayoutImplicit _ : _ -> True
-    _ -> False
+    LayoutDelimiter _ : _ -> (virtualSymbolToken sym (lexTokenSpan tok)) {lexTokenText = lexTokenText tok}
+    _ -> virtualSymbolToken sym anchor
+
+-- | Close each block whose indentation is more than the column of a token at
+-- the start of a line.
+--
+-- If the block is around an open bracket, the virtual @}@ comes in the
+-- bracket. No parser accepts it there, thus it gives a parse error, as in GHC.
+-- The brackets in the block then have no close, and they go from the stack.
+closeOffsideLayouts :: SourceSpan -> LexToken -> [LayoutContext] -> ([LexToken], [LayoutContext])
+closeOffsideLayouts anchor tok = go []
+  where
+    go acc contexts =
+      case currentLayoutFrame contexts of
+        Just frame
+          | tokenStartCol tok < layoutFrameIndent frame ->
+              go (offsideToken "}" anchor tok contexts : acc) (popToImplicit contexts)
+        _ -> (reverse acc, contexts)
+
+    popToImplicit contexts =
+      case contexts of
+        LayoutDelimiter _ : rest -> popToImplicit rest
+        _ : rest -> rest
+        [] -> []
 
 closeImplicitLayouts :: SourceSpan -> (Int -> LayoutFrame -> Bool) -> [LayoutContext] -> ([LexToken], [LayoutContext])
 closeImplicitLayouts anchor shouldClose = go []
@@ -328,10 +356,10 @@ stepTokenContext st tok =
           st {layoutPendingLayout = Just (PendingImplicitLayout thenElseDoLayout)}
       | otherwise -> st {layoutPendingLayout = Just (PendingImplicitLayout ordinaryLayout)}
     TkQualifiedMdo {} -> st {layoutPendingLayout = Just (PendingImplicitLayout ordinaryLayout)}
-    TkKeywordOf -> st {layoutPendingLayout = Just (PendingImplicitLayout (caseAlternativeLayout st))}
+    TkKeywordOf -> st {layoutPendingLayout = Just (PendingImplicitLayout caseAlternativeLayout)}
     TkKeywordCase
       | layoutPrevTokenKind st == Just TkReservedBackslash ->
-          st {layoutPendingLayout = Just (PendingImplicitLayout (caseAlternativeLayout st))}
+          st {layoutPendingLayout = Just (PendingImplicitLayout caseAlternativeLayout)}
       | otherwise -> st
     TkVarId "cases"
       | layoutLambdaCase st && layoutPrevTokenKind st == Just TkReservedBackslash ->
@@ -344,43 +372,18 @@ stepTokenContext st tok =
     TkKeywordIf -> st {layoutPendingLayout = Just PendingMaybeMultiWayIf}
     TkTHDeclQuoteOpen ->
       st
-        { layoutContexts = LayoutDelimiter : layoutContexts st,
-          layoutPendingLayout = Just (PendingImplicitLayout thDeclQuoteLayout)
+        { layoutContexts = pushDelimiter (layoutContexts st),
+          layoutPendingLayout = Just (PendingImplicitLayout strictLayout)
         }
-    TkKeywordImport
-      | layoutPrevTokenKind st /= Just TkKeywordForeign,
-        LayoutImplicit _ : _ <- layoutContexts st ->
-          st {layoutInImport = True}
-      | otherwise -> st
-    TkSpecialSemicolon -> st {layoutInImport = False}
-    TkSpecialLParen
-      | layoutInImport st -> openImportDelimiter st
     kind
       | opensDelimiter kind ->
-          st {layoutContexts = LayoutDelimiter : layoutContexts st}
+          st {layoutContexts = pushDelimiter (layoutContexts st)}
     kind
       | closesDelimiter kind ->
           st {layoutContexts = popToDelimiter (layoutContexts st)}
     TkSpecialLBrace -> st {layoutContexts = LayoutExplicit : layoutContexts st}
     TkSpecialRBrace -> st {layoutContexts = popOneContext (layoutContexts st)}
     _ -> st
-
--- | Open parentheses in an import declaration. See 'LayoutImportDelimiter'.
-openImportDelimiter :: LayoutState -> LayoutState
-openImportDelimiter st =
-  st {layoutContexts = context : layoutContexts st}
-  where
-    context =
-      case layoutContexts st of
-        LayoutImplicit frame : _ -> LayoutImportDelimiter (layoutFrameIndent frame)
-        LayoutImportDelimiter indent : _ -> LayoutImportDelimiter indent
-        _ -> LayoutDelimiter
-
-isImportDelimiter :: LayoutContext -> Bool
-isImportDelimiter ctx =
-  case ctx of
-    LayoutImportDelimiter _ -> True
-    _ -> False
 
 mapAfterThenElse :: (Int -> Int) -> [LayoutContext] -> [LayoutContext]
 mapAfterThenElse f = go
@@ -398,11 +401,13 @@ noteClassicIfInAfterThenElse st = st {layoutContexts = mapAfterThenElse (+ 1) (l
 decrementAfterThenElseClassicIfDepth :: LayoutState -> LayoutState
 decrementAfterThenElseClassicIfDepth st = st {layoutContexts = mapAfterThenElse (max 0 . subtract 1) (layoutContexts st)}
 
+pushDelimiter :: [LayoutContext] -> [LayoutContext]
+pushDelimiter contexts = LayoutDelimiter (currentLayoutFrame contexts) : contexts
+
 popToDelimiter :: [LayoutContext] -> [LayoutContext]
 popToDelimiter contexts =
   case contexts of
-    LayoutDelimiter : rest -> rest
-    LayoutImportDelimiter _ : rest -> rest
+    LayoutDelimiter _ : rest -> rest
     _ : rest -> popToDelimiter rest
     [] -> []
 
@@ -416,28 +421,27 @@ currentLayoutIndent :: [LayoutContext] -> Int
 currentLayoutIndent contexts = fromMaybe 0 (currentLayoutIndentMaybe contexts)
 
 currentLayoutIndentMaybe :: [LayoutContext] -> Maybe Int
-currentLayoutIndentMaybe contexts =
-  case contexts of
-    LayoutImplicit LayoutFrame {layoutFrameIndent = indent} : _ -> Just indent
-    _ -> Nothing
+currentLayoutIndentMaybe contexts = layoutFrameIndent <$> currentLayoutFrame contexts
 
-currentChildBaseline :: [LayoutContext] -> LayoutBaseline
-currentChildBaseline contexts =
+-- | The block that the layout rule compares a new line with. The block can be
+-- around an open bracket.
+currentLayoutFrame :: [LayoutContext] -> Maybe LayoutFrame
+currentLayoutFrame contexts =
   case contexts of
-    LayoutImplicit LayoutFrame {layoutFrameChildBaseline = baseline} : _ -> baseline
-    _ -> LayoutCurrentIndent
+    LayoutImplicit frame : _ -> Just frame
+    LayoutDelimiter frame : _ -> frame
+    _ -> Nothing
 
 isImplicitLayoutContext :: LayoutContext -> Bool
 isImplicitLayoutContext ctx =
   case ctx of
     LayoutImplicit _ -> True
     LayoutExplicit -> False
-    LayoutDelimiter -> False
-    LayoutImportDelimiter _ -> False
+    LayoutDelimiter _ -> False
 
 -- | Tokens that open a delimiter context (parens, brackets, TH quotes,
--- unboxed parens).  These push 'LayoutDelimiter' to suppress implicit-layout
--- closures inside the delimited group.
+-- unboxed parens).  These push 'LayoutDelimiter'. The closing token then closes
+-- only the implicit blocks in the bracket.
 --
 -- Note: 'TkTHDeclQuoteOpen' is intentionally absent here because it is handled
 -- explicitly in 'stepTokenContext', where it both pushes 'LayoutDelimiter' and
@@ -521,10 +525,10 @@ layoutTransition st tok =
       -- plus a selector thunk per component, on every token of every file;
       -- matching strictly lets GHC unbox the pairs away entirely.
       case closeBeforeToken (noteModuleLayoutBeforeToken st tok) tok of
-        (preInserted, stBeforePending) ->
+        (preInserted, stBeforePending, passedBOL) ->
           case openPendingLayout stBeforePending tok of
             (pendingInserted, stAfterPending, skipBOL) ->
-              case (if skipBOL then ([], stAfterPending) else bolLayout stAfterPending tok) of
+              case (if skipBOL || passedBOL then ([], stAfterPending) else bolLayout stAfterPending tok) of
                 (bolInserted, stAfterBOL) ->
                   let !stAfterToken = noteModuleLayoutAfterToken (stepTokenContext stAfterBOL tok) tok
                       newEndSpan =

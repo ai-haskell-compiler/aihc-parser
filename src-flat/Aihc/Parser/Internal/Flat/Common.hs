@@ -76,8 +76,8 @@ foldInfixR _ lhs [] = lhs
 foldInfixR build lhs ((op, rhs) : rest) =
   build lhs (op, foldInfixR build rhs rest)
 
--- | 'Aihc.Parser.Internal.Common.parens'. The layout algorithm inserts no
--- virtual token in the parentheses.
+-- | 'Aihc.Parser.Internal.Common.parens'. See 'delimited' for the
+-- layout rule in the parentheses.
 parens :: P a -> P a
 parens parser = expectedTok TkSpecialLParen *> delimited (parser <* expectedTok TkSpecialRParen)
 {-# INLINE parens #-}

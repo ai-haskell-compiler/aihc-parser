@@ -8,9 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Reject an import list with a line that starts at or before the column of the module block, as GHC does.
-  For example, `import Data.List (` with the `)` in column 1 of a later line is now an error.
-  A module block in explicit braces can still have such a line.
+- Apply the layout rule in parentheses, brackets, and TH quotes, as GHC does.
+  Before, a bracket stopped the layout rule until its close.
+  Thus the parsers accepted a line in a bracket that is not to the right of the enclosing block, such as `x = (1` or `import Data.List (` with the `)` in column 1 of the next line.
+  Now this is an error. Explicit braces, such as those of a record, still stop the layout rule.
+  The new rule also applies to a block that opens in a bracket: it must be to the right of the block around the bracket.
+  After a missing closing bracket, the parsers now find the error at the end of the item. Before, they read into the next items.
+- Accept an or-pattern whose alternatives have a new line at the indentation of the enclosing block between them, and no `;`.
+- Do not apply the layout rule to the token directly after `if`, or to the `{` directly after a layout keyword such as `do`.
+  Before, the parsers gave an error for `x = if` followed by `a then b else c` in column 1 of the next line. GHC accepts this form.
+- Give an error for a `case` block in a TH declaration quote that is not to the right of the declarations of the quote.
 - Give an error for a float literal with an exponent of more than 100000, or less than -100000.
   Before, a literal such as `1e-9999999999` used all the time and the memory, because the value is an exact `Rational`.
   Also, a very large exponent of a hexadecimal float gave an incorrect value.

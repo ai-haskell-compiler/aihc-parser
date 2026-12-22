@@ -220,15 +220,10 @@ data MembersResult
   | MembersList [IEBundledMember]
   | MembersListAll Int [IEBundledMember]
 
--- | 'parens' in an import or export item. In an import, the layout rule stays
--- active in the parentheses.
-itemParens :: P a -> P a
-itemParens parser = expectedTok TkSpecialLParen *> importDelimited (parser <* expectedTok TkSpecialRParen)
-
 -- | 'Aihc.Parser.Internal.Import.membersParser'.
 membersParser :: P MembersResult
 membersParser =
-  itemParens (parseDotDotFirst <|> parseMemberList <|> pure (MembersList []))
+  parens (parseDotDotFirst <|> parseMemberList <|> pure (MembersList []))
   where
     parseDotDotFirst = do
       expectedTok TkReservedDotDot
@@ -258,7 +253,7 @@ membersParser =
 
     memberNameParser = do
       namespace <- optional bundledNamespaceParser
-      name <- identifierNameParser <|> itemParens operatorNameParser
+      name <- identifierNameParser <|> parens operatorNameParser
       pure (IEBundledMember namespace name)
 
 -- | 'Text.Megaparsec.sepBy'.
@@ -311,7 +306,7 @@ importLevelParser =
 importSpecParser :: P ImportSpec
 importSpecParser = withSpan $ do
   isHiding <- optionalTok (TkVarId "hiding")
-  items <- itemParens (importItemParser `sepEndBy` expectedTok TkSpecialComma)
+  items <- parens (importItemParser `sepEndBy` expectedTok TkSpecialComma)
   pure $ \span' ->
     ImportSpec
       { importSpecSourceSpan = span',
@@ -323,7 +318,7 @@ importItemParser :: P ImportItem
 importItemParser = label "import item" $
   withSpanAnn ImportSourceSpan $ do
     namespace <- optional exportImportNamespaceParser
-    itemName <- identifierUnqualifiedNameParser <|> itemParens operatorUnqualifiedNameParser
+    itemName <- identifierUnqualifiedNameParser <|> parens operatorUnqualifiedNameParser
     let shouldTryMembers =
           case namespace of
             Just _ -> True

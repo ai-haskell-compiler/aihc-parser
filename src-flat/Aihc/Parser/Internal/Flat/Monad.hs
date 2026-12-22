@@ -38,6 +38,10 @@
 --   parser, the input ends before such a token. Thus each parser stops where
 --   the megaparsec parser finds a virtual token.
 --
+-- * A bracket does not stop the layout rule, as in GHC. The tokens in the
+--   bracket must be to the right of the block around it. See 'CtxBracket'.
+--   Only explicit braces stop the layout rule.
+--
 -- * A block parser ends when its items stop. This is the parse-error rule:
 --   an implicit block ends at the first token that it cannot accept.
 --
@@ -131,8 +135,9 @@ module Aihc.Parser.Internal.Flat.Monad
     bracedSemiSep1,
     plainSemiSep1,
     delimited,
-    importDelimited,
+    braced,
     withClassicIf,
+    ifKeyword,
     askEnv,
     skipToIndex,
     moduleBlock,
@@ -169,11 +174,7 @@ data Env = Env
     envCount :: !Int,
     envExtensions :: !ExtensionSet,
     -- | The layout contexts. The innermost context is first.
-    envLayout :: ![LayoutCtx],
-    -- | 'True' if the innermost context is the block of a declaration
-    -- quote. A @case@ block directly in this block then opens relative to
-    -- column zero.
-    envQuoteBlock :: !Bool
+    envLayout :: ![LayoutCtx]
   }
 
 -- | A layout context.
@@ -183,13 +184,18 @@ data LayoutCtx
     -- and the count of open classic @if@ expressions if @then@ and @else@
     -- at the indentation close the block.
     CtxImplicit !Int !Bool !(Maybe Int)
-  | -- | Explicit braces, parentheses or brackets. The layout algorithm
-    -- inserts no virtual token in this context.
+  | -- | Parentheses, brackets or a quote in an implicit layout block. The
+    -- fields are the indentation of the block, and whether a line at the
+    -- indentation starts with a virtual @;@.
+    --
+    -- A line in the bracket must be to the right of the indentation. The
+    -- layout algorithm puts a virtual @}@ before a token to the left of it. No
+    -- parser takes this @}@, thus the token stays hidden. Only an or-pattern
+    -- and an @if@ expression can take the virtual @;@.
+    CtxBracket !Int !Bool
+  | -- | Explicit braces, or a bracket without an implicit layout block around
+    -- it. The layout algorithm inserts no virtual token in this context.
     CtxOpaque
-  | -- | The parentheses of an import list. The field is the indentation of
-    -- the block that contains the import. The layout rule stays active in
-    -- these parentheses, as in GHC.
-    CtxImportList !Int
 
 -- | The keyword that opens a block. It gives the layout rules of the block.
 data BlockKind
@@ -197,12 +203,10 @@ data BlockKind
     BlockOrdinary
   | -- | @do@ directly after @then@ or @else@.
     BlockThenElseDo
-  | -- | @let@ and @where@.
+  | -- | @let@, @where@, and the declarations of a @[d| ... |]@ quote.
     BlockStrict
   | -- | @of@ and @\\case@.
     BlockCaseAlts
-  | -- | The declarations of a @[d| ... |]@ quote.
-    BlockDeclQuote
 
 type P = P.Parser Env
 
@@ -219,8 +223,7 @@ runP parser extensions tokens =
         { envTokens = tokens,
           envCount = count,
           envExtensions = extensions,
-          envLayout = [],
-          envQuoteBlock = False
+          envLayout = []
         }
 
 -- | An error in the input: the source span and the message.
@@ -289,6 +292,11 @@ noGrant = -1
 
 -- | The state after the parser took the virtual @;@ before the token at the
 -- index. This is an odd number.
+--
+-- The layout rule looks at each line one time. Thus the token now gets no
+-- virtual @;@, and no virtual @}@ for a token to the left of a block. The
+-- state is also correct for other tokens that the layout rule passed or does
+-- not look at, such as the first token of a block. See 'skipLayoutRule'.
 afterVirtualSemi :: Int -> Int
 afterVirtualSemi i = 2 * i + 1
 {-# INLINE afterVirtualSemi #-}
@@ -525,9 +533,16 @@ hiddenFromGrant :: Env -> Int -> Int -> Bool
 hiddenFromGrant env grant i =
   case envLayout env of
     CtxImplicit indent semis depth : _ ->
-      closedByToken env indent depth i || startsLayoutItem env indent semis i && afterVirtualSemi i /= grant
-    CtxImportList indent : _ -> atLineStartAt (envTokens env) i && colAtIndex env i <= indent
+      closedByToken env indent depth passed i || startsLayoutItem env indent semis i && not passed
+    CtxBracket indent semis : _ ->
+      atLineStartAt (envTokens env) i
+        && not passed
+        && ( let col = colAtIndex env i
+              in col < indent || semis && col == indent
+           )
     _ -> False
+  where
+    passed = afterVirtualSemi i == grant
 {-# INLINE hiddenFromGrant #-}
 
 -- | The kinds of the next two tokens, as two @anySingle@ calls of the
@@ -588,9 +603,9 @@ data Scan s
 -- megaparsec parser sees a virtual @;@ or @}@ before such a token. The scan
 -- gives 'False' at the end of the input.
 --
--- A megaparsec scan sees the virtual tokens only outside the brackets that
--- the scan opened, because the layout algorithm inserts no virtual token in
--- brackets. Thus a scan must use the flag only at its bracket depth zero.
+-- The flag is correct only outside the brackets that the scan opened: the
+-- scan does not know the blocks in these brackets. Thus a scan must use the
+-- flag only at its bracket depth zero.
 --
 -- The scan steps over a pragma token if the layout rule does not hide it.
 --
@@ -665,13 +680,14 @@ bracketChange kind =
     _ -> 0
 
 -- | 'True' if the layout algorithm closes the implicit context before the
--- token at the index. The arguments are the fields of 'CtxImplicit'.
-closedByToken :: Env -> Int -> Maybe Int -> Int -> Bool
-closedByToken env indent depth i
+-- token at the index. The arguments are the fields of 'CtxImplicit', and
+-- whether the token passed the layout rule for a new line.
+closedByToken :: Env -> Int -> Maybe Int -> Bool -> Int -> Bool
+closedByToken env indent depth passed i
   | cls == classCloser = True
   | cls == classWhereIn = col <= indent
   | cls == classThenElse = col < indent || col == indent && depth == Just 0
-  | otherwise = atLineStartAt (envTokens env) i && col < indent
+  | otherwise = atLineStartAt (envTokens env) i && col < indent && not passed
   where
     cls = layoutClassAt (envTokens env) i
     col = colAtIndex env i
@@ -958,7 +974,11 @@ layoutSemicolon = do
           CtxImplicit indent semis depth : _
             | k < envCount env,
               afterVirtualSemi k /= grant ->
-                not (closedByToken env indent depth k) && startsLayoutItem env indent semis k
+                not (closedByToken env indent depth False k) && startsLayoutItem env indent semis k
+          CtxBracket indent semis : _
+            | k < envCount env,
+              afterVirtualSemi k /= grant ->
+                startsLayoutItem env indent semis k
           _ -> False
   if virtualSemi
     then True <$ P.put (afterVirtualSemi k)
@@ -997,10 +1017,9 @@ data BlockStart
     BlockBraces
   | -- | The block is empty.
     BlockEmpty
-  | -- | An implicit layout block: the indentation, the count of open
-    -- classic @if@ expressions, and whether the block is the block of a
-    -- declaration quote.
-    BlockImplicit !Int !(Maybe Int) !Bool
+  | -- | An implicit layout block: the indentation, and the count of open
+    -- classic @if@ expressions.
+    BlockImplicit !Int !(Maybe Int)
 
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep' after a block keyword:
 -- a block in explicit braces or an implicit layout block.
@@ -1008,11 +1027,10 @@ bracedSemiSep :: BlockKind -> P a -> P [a]
 bracedSemiSep kind item = do
   start <- openBlock kind
   case start of
-    BlockBraces -> P.local (pushCtx CtxOpaque) (semiSep item <* label "';' or '}'" (expectedTok TkSpecialRBrace))
+    BlockBraces -> braced (semiSep item <* label "';' or '}'" (expectedTok TkSpecialRBrace))
     BlockEmpty -> pure []
-    BlockImplicit col depth quoteBlock ->
-      let enter env' = (pushCtx (CtxImplicit col True depth) env') {envQuoteBlock = quoteBlock}
-       in P.local enter (semiSep item <* closeImplicitBlock)
+    BlockImplicit col depth ->
+      P.local (pushCtx (CtxImplicit col True depth)) (semiSep item <* closeImplicitBlock)
 {-# INLINE bracedSemiSep #-}
 
 -- | The end of an implicit block.
@@ -1025,6 +1043,12 @@ bracedSemiSep kind item = do
 -- close it. The megaparsec parser cannot do this before an opening bracket:
 -- the layout algorithm already has the context of the bracket on its stack.
 -- GHC also gives an error for such input, as in @x = a where [| i |]@.
+--
+-- A closing bracket can be at the indentation of the block. The layout rule
+-- then gives a virtual @;@ in this block, and the parse-error rule closes the
+-- block. The layout rule applies one time to each line. Thus the state shows
+-- that the bracket passed the rule, and an outer block with the same
+-- indentation gives no virtual @;@.
 closeImplicitBlock :: P ()
 closeImplicitBlock = do
   i <- tokIndex
@@ -1033,10 +1057,19 @@ closeImplicitBlock = do
   let first = max i (grantIndex grant)
       close j
         | j >= envCount env = pure ()
-        | hiddenFromGrant env grant j = when (j > first) (P.put (afterSemiToken j))
+        | hiddenFromGrant env grant j =
+            if startsItemHere env j
+              then P.put (afterVirtualSemi j)
+              else when (j > first) (P.put (afterSemiToken j))
         | isPragmaAt env j = close (j + 1)
         | otherwise = guardP (bracketChange (kindAtIndex env j) /= 1)
   close first
+  where
+    startsItemHere env j =
+      layoutClassAt (envTokens env) j == classCloser
+        && case envLayout env of
+          CtxImplicit indent _ _ : _ -> startsLayoutItem env indent True j
+          _ -> False
 
 -- | The start of a block for 'bracedSemiSep'. This part does not use the
 -- item parser, thus it is not INLINE.
@@ -1047,7 +1080,7 @@ openBlock kind = do
   guardP (i < envCount env)
   case kindAtIndex env i of
     TkSpecialLBrace -> do
-      -- The layout algorithm can put a virtual token before the brace.
+      when (colAtIndex env i >= enclosingIndent (envLayout env)) skipLayoutRule
       expectedTok TkSpecialLBrace
       pure BlockBraces
     tkKind
@@ -1058,11 +1091,7 @@ openBlock kind = do
     _ -> do
       nondecreasing <- isExtensionEnabled NondecreasingIndentation
       let col = colAtIndex env i
-          parentIndent =
-            case (kind, envLayout env) of
-              (BlockCaseAlts, _) | envQuoteBlock env -> 0
-              (_, CtxImplicit indent _ _ : _) -> indent
-              _ -> 0
+          parentIndent = enclosingIndent (envLayout env)
           opensEmpty =
             case kind of
               BlockOrdinary | nondecreasing -> col < parentIndent
@@ -1077,11 +1106,37 @@ openBlock kind = do
         else do
           -- The first token of the block has no virtual @;@ before it.
           P.put (afterVirtualSemi i)
-          let quoteBlock =
-                case kind of
-                  BlockDeclQuote -> True
-                  _ -> False
-          pure (BlockImplicit col depth quoteBlock)
+          pure (BlockImplicit col depth)
+
+-- | Do not apply the layout rule to the next token, also if it is at the start
+-- of a line. In GHC, this is the rule for the token directly after a layout
+-- keyword or after @if@. If the token is a @{@, use this function only if the
+-- brace is not to the left of the enclosing block.
+skipLayoutRule :: P ()
+skipLayoutRule = do
+  i <- tokIndex
+  P.put (afterVirtualSemi i)
+{-# INLINE skipLayoutRule #-}
+
+-- | Take the @if@ keyword. The layout rule does not look at the next token:
+-- see 'skipLayoutRule'.
+ifKeyword :: P ()
+ifKeyword = do
+  expectedTok TkKeywordIf
+  i <- tokIndex
+  env <- P.ask
+  let skips = case kindAtIndex env i of
+        TkSpecialLBrace -> colAtIndex env i >= enclosingIndent (envLayout env)
+        _ -> True
+  when (i < envCount env && skips) skipLayoutRule
+
+-- | The indentation that a new block must be to the right of.
+enclosingIndent :: [LayoutCtx] -> Int
+enclosingIndent contexts =
+  case contexts of
+    CtxImplicit indent _ _ : _ -> indent
+    CtxBracket indent _ : _ -> indent
+    _ -> 0
 
 -- | The name of an item of the block in an error message.
 blockItemName :: BlockKind -> Text
@@ -1091,7 +1146,6 @@ blockItemName kind =
     BlockThenElseDo -> "statement"
     BlockStrict -> "declaration"
     BlockCaseAlts -> "case alternative"
-    BlockDeclQuote -> "declaration"
 
 -- | 'Aihc.Parser.Internal.Common.bracedSemiSep1'.
 bracedSemiSep1 :: BlockKind -> P a -> P [a]
@@ -1128,23 +1182,29 @@ flushesPendingLayout kind =
     _ -> False
 
 pushCtx :: LayoutCtx -> Env -> Env
-pushCtx ctx env = env {envLayout = ctx : envLayout env, envQuoteBlock = False}
+pushCtx ctx env = env {envLayout = ctx : envLayout env}
 
--- | Run a parser in parentheses or brackets, where the layout algorithm
--- inserts no virtual token. Call it after the opening token.
+-- | Run a parser in parentheses, brackets or a quote. Call it after the
+-- opening token. For explicit braces, use 'braced'.
+--
+-- A bracket does not stop the layout rule. See 'CtxBracket'.
 delimited :: P a -> P a
-delimited = P.local (pushCtx CtxOpaque)
+delimited = P.local (\env -> pushCtx (bracketCtx (envLayout env)) env)
 {-# INLINE delimited #-}
 
--- | Run a parser in the parentheses of an import list. In an implicit layout
--- block, a line at the indentation of the block ends the import. Call it
--- after the opening token.
-importDelimited :: P a -> P a
-importDelimited = P.local $ \env ->
-  case envLayout env of
-    CtxImplicit indent _ _ : _ -> pushCtx (CtxImportList indent) env
-    CtxImportList _ : _ -> env
-    _ -> pushCtx CtxOpaque env
+-- | The context of a bracket in the given contexts.
+bracketCtx :: [LayoutCtx] -> LayoutCtx
+bracketCtx contexts =
+  case contexts of
+    CtxImplicit indent semis _ : _ -> CtxBracket indent semis
+    ctx@(CtxBracket _ _) : _ -> ctx
+    _ -> CtxOpaque
+
+-- | Run a parser in explicit braces, where the layout algorithm inserts no
+-- virtual token. Call it after the @{@.
+braced :: P a -> P a
+braced = P.local (pushCtx CtxOpaque)
+{-# INLINE braced #-}
 
 -- | Run the part of a classic @if@ from the condition to the @else@ token.
 -- In this part, @then@ and @else@ do not close a block that a @do@ after
@@ -1190,7 +1250,7 @@ moduleBlock body = do
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
       ((errs, out), closeSpan) <-
-        P.local (pushCtx CtxOpaque) $ do
+        braced $ do
           result <- body
           closeSpan <-
             optional . tokenSatisfy $ \t ->
@@ -1278,10 +1338,10 @@ recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
 --   it can be a part of an inner block.
 --
 --   The search starts at the failed item and not at the failure. After a
---   missing closing bracket, the parser reads into the next item, because
---   there is no layout in brackets. The next item is then before the failure.
---   For the same reason, the parser can find an error again. Thus an error is
---   new only if it comes after the last error.
+--   missing closing brace, the parser reads into the next item, because
+--   there is no layout in explicit braces. The next item is then before the
+--   failure. For the same reason, the parser can find an error again. Thus an
+--   error is new only if it comes after the last error.
 --
 -- * In explicit braces, the next item starts at the next @;@ outside the
 --   braces that the failed item opened. The search ignores the other
@@ -1317,7 +1377,7 @@ skipToNextItem failIndex0 itemExpected errs = do
           go j
             | j >= eof = eof
             | startsLayoutItem env indent semis j
-                && not (closedByToken env indent depth j)
+                && not (closedByToken env indent depth False j)
                 -- A comma cannot start an item. It is a part of a list.
                 && kindAtIndex env j /= TkSpecialComma =
                 j
@@ -1368,7 +1428,7 @@ moduleBlockStart body = do
   case kindAtIndex env i of
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
-      P.local (pushCtx CtxOpaque) body
+      braced body
     _ -> do
       let col = colAtIndex env i
       -- The first token of the block has no virtual @;@ before it.
@@ -1396,9 +1456,6 @@ multiWayIfBlock body = do
   env <- P.ask
   guardP (i < envCount env)
   let col = colAtIndex env i
-      parentIndent =
-        case envLayout env of
-          CtxImplicit indent _ _ : _ -> indent
-          _ -> 0
+      parentIndent = enclosingIndent (envLayout env)
   guardP (col > parentIndent)
   P.local (pushCtx (CtxImplicit col False Nothing)) (body <* closeImplicitBlock)

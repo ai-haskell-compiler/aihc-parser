@@ -19,7 +19,6 @@ module Aihc.Parser.Lex.Types
     LayoutFrame (..),
     LayoutSemicolons (..),
     LayoutIndentPolicy (..),
-    LayoutBaseline (..),
     ImplicitLayoutSpec (..),
     PendingLayout (..),
     ModuleLayoutMode (..),
@@ -240,19 +239,23 @@ data LexerState = LexerState
   deriving (Eq, Show)
 
 data LayoutContext
-  = LayoutExplicit
-  | LayoutImplicit !LayoutFrame
-  | LayoutDelimiter
-  | -- | Parentheses in an import declaration. The field is the indentation of
-    -- the block that contains the declaration. The layout rule stays active
-    -- in these parentheses, as in GHC.
-    LayoutImportDelimiter !Int
+  = -- | Explicit braces. The layout algorithm inserts no virtual token
+    -- directly in them.
+    LayoutExplicit
+  | -- | An implicit layout block.
+    LayoutImplicit !LayoutFrame
+  | -- | Parentheses, brackets, or a TH quote. A bracket does not stop the
+    -- layout rule: a new line in it is compared with the block around the
+    -- bracket. The field is that block, or 'Nothing' if there is no block or
+    -- if explicit braces come first. The field is a copy, thus the layout
+    -- algorithm does not search the stack at each line. The copy does not get
+    -- the later changes to 'layoutFrameThenElseDepth'.
+    LayoutDelimiter !(Maybe LayoutFrame)
   deriving (Eq, Show)
 
 data LayoutFrame = LayoutFrame
   { layoutFrameIndent :: !Int,
     layoutFrameSemicolons :: !LayoutSemicolons,
-    layoutFrameChildBaseline :: !LayoutBaseline,
     -- do-block opened directly by a preceding 'then'/'else'; tracks nested
     -- classic ifs inside the block while the lexer still approximates this
     -- parse-error close.
@@ -270,16 +273,9 @@ data LayoutIndentPolicy
   | LayoutAllowNondecreasingIndent
   deriving (Eq, Show)
 
-data LayoutBaseline
-  = LayoutCurrentIndent
-  | LayoutColumnZero
-  deriving (Eq, Show)
-
 data ImplicitLayoutSpec = ImplicitLayoutSpec
   { implicitLayoutSemicolons :: !LayoutSemicolons,
     implicitLayoutIndentPolicy :: !LayoutIndentPolicy,
-    implicitLayoutBaseline :: !LayoutBaseline,
-    implicitLayoutChildBaseline :: !LayoutBaseline,
     implicitLayoutThenElseDepth :: !(Maybe Int),
     implicitLayoutFlushEmptyAtEOF :: !Bool
   }
@@ -307,9 +303,7 @@ data LayoutState = LayoutState
     layoutPrevTokenEndSpan :: !(Maybe SourceSpan),
     layoutBuffer :: [LexToken],
     layoutNondecreasingIndent :: !Bool,
-    layoutLambdaCase :: !Bool,
-    -- | 'True' in an import declaration of an implicit layout block.
-    layoutInImport :: !Bool
+    layoutLambdaCase :: !Bool
   }
   deriving (Eq, Show)
 
@@ -358,8 +352,7 @@ mkInitialLayoutState enableModuleLayout exts =
       layoutPrevTokenEndSpan = Nothing,
       layoutBuffer = [],
       layoutNondecreasingIndent = Syntax.NondecreasingIndentation `elem` exts,
-      layoutLambdaCase = Syntax.LambdaCase `elem` exts,
-      layoutInImport = False
+      layoutLambdaCase = Syntax.LambdaCase `elem` exts
     }
 
 mkToken :: LexerState -> LexerState -> Text -> LexTokenKind -> LexToken
