@@ -44,6 +44,13 @@
 -- * 'layoutSemicolon' takes a virtual @;@. It writes the index of the token
 --   after the @;@ to the state. Then the token primitives see the token.
 --
+-- = Errors
+--
+-- A failure is frequent and has no message. 'recoverItems' makes an error from
+-- the failure of a top-level item and continues at the next item. The other
+-- blocks have no recovery, because an outer parser can go back and accept the
+-- tokens where an inner block failed.
+--
 -- = Pragmas
 --
 -- The lexer gives a pragma as a 'TkPragma' token. The layout algorithm of
@@ -72,6 +79,8 @@ module Aihc.Parser.Internal.Flat.Monad
     LayoutCtx (..),
     BlockKind (..),
     runP,
+    ParseFailure,
+    unexpectedToken,
     tokIndex,
     tokenAt,
     failHere,
@@ -118,6 +127,8 @@ module Aihc.Parser.Internal.Flat.Monad
     skipToIndex,
     moduleBlock,
     moduleBlockStart,
+    recoverItems,
+    recoverLeadingItems,
     multiWayIfBlock,
     peekRawTokenKind,
   )
@@ -125,7 +136,7 @@ where
 
 import Aihc.Parser.Internal.Flat.Parser (lookAhead, try, unsupported, (<|>))
 import Aihc.Parser.Internal.Flat.Parser qualified as P
-import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, tokenCount, tokenIndex)
+import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
@@ -180,13 +191,14 @@ type P = P.Parser Env
 
 -- | Run a parser over an array of tokens. The last token must be 'TkEOF'.
 --
--- A failure gives the span of the token where the parser failed.
-runP :: P a -> ExtensionSet -> Tokens -> Either (Either Text SourceSpan) a
+-- A failure gives the index of the token where the parser failed. See
+-- 'unexpectedToken'.
+runP :: P a -> ExtensionSet -> Tokens -> Either (Either Text Int) a
 runP parser extensions tokens =
   case P.runParser parser env noGrant of
     P.Parsed value -> Right value
     P.Unsupported reason -> Left (Left reason)
-    P.Failed i -> Left (Right (consumedSpan env i i))
+    P.Failed i -> Left (Right i)
   where
     count = tokenCount tokens
     env =
@@ -197,6 +209,36 @@ runP parser extensions tokens =
           envLayout = [],
           envQuoteBlock = False
         }
+
+-- | An error in the input: the source span and the message.
+type ParseFailure = (SourceSpan, Text)
+
+-- | The error for a failure at the index. An index after the last token is
+-- the end of the input. A pragma token before the token is not the cause of
+-- the failure, thus this function steps over it.
+unexpectedToken :: Tokens -> Int -> ParseFailure
+unexpectedToken toks failIndex
+  | i >= eof = unexpectedEnd toks eof
+  | otherwise =
+      ( spanAt toks i,
+        case kindAt toks i of
+          TkError message -> message
+          _ -> "unexpected '" <> textAt toks i <> "'"
+      )
+  where
+    eof = tokenCount toks - 1
+    i = skipPragmaTokens toks failIndex
+
+-- | The error for an item that ends too early, before the token at the index.
+-- The span is that of the last token of the item.
+unexpectedEnd :: Tokens -> Int -> ParseFailure
+unexpectedEnd toks i = (spanAt toks (max 0 (i - 1)), "unexpected end of input")
+
+-- | The first index from the given index that has no pragma token.
+skipPragmaTokens :: Tokens -> Int -> Int
+skipPragmaTokens toks i
+  | i < tokenCount toks && layoutClassAt toks i == classPragma = skipPragmaTokens toks (i + 1)
+  | otherwise = i
 
 -- | The state when no token comes after a virtual @;@.
 noGrant :: Int
@@ -919,36 +961,174 @@ skipToIndex j = do
   when (j > i) (P.advance (j - i))
 
 -- | The top-level block of a module, and then the end of the input. The
--- result has the span of the @}@ token if the block has explicit braces.
+-- result has the errors, and the span of the @}@ token if the block has
+-- explicit braces.
 --
 -- The block opens at the next token, also if the token is a pragma. This is
 -- the same as in the layout algorithm of the lexer, which applies the
 -- layout rule to pragma tokens.
-moduleBlock :: P a -> P (a, Maybe SourceSpan)
+--
+-- The body gives its errors. It must end with 'recoverItems', thus it stops
+-- only at the end of the block. A missing @}@ and a token after the @}@ are
+-- errors only if the body has no error: after an error, the braces that the
+-- parser found are possibly not the correct pairs.
+moduleBlock :: P (ItemErrors, a) -> P ([ParseFailure], a, Maybe SourceSpan)
 moduleBlock body = do
   i <- tokIndex
   env <- P.ask
   case kindAtIndex env i of
     TkSpecialLBrace -> do
       expectedTok TkSpecialLBrace
-      (out, closeSpan) <-
+      ((errs, out), closeSpan) <-
         P.local (pushCtx CtxOpaque) $ do
-          out <- body
+          result <- body
           closeSpan <-
-            tokenSatisfy $ \t ->
+            optional . tokenSatisfy $ \t ->
               case lexTokenKind t of
                 TkSpecialRBrace -> Just (lexTokenSpan t)
                 _ -> Nothing
-          pure (out, closeSpan)
-      eofTok
-      pure (out, Just closeSpan)
+          pure (result, closeSpan)
+      end <- tokIndex
+      atEnd <- nextTokenIs TkEOF
+      let blockErrs
+            | null errs && not (isJust closeSpan && atEnd) = [unexpectedToken (envTokens env) end]
+            | otherwise = inOrder errs
+      pure (blockErrs, out, closeSpan)
     _ -> do
       let col = colAtIndex env i
       -- The first token of the block has no virtual @;@ before it.
       P.put i
-      out <- P.local (pushCtx (CtxImplicit col True Nothing)) body
-      eofTok
-      pure (out, Nothing)
+      (errs, out) <- P.local (pushCtx (CtxImplicit col True Nothing)) body
+      pure (inOrder errs, out, Nothing)
+  where
+    inOrder = reverse . map snd
+
+-- | The errors in the items of a block, the last error first. Each error has
+-- the index of its token.
+type ItemErrors = [(Int, ParseFailure)]
+
+-- | Items with zero or more semicolons before and after each item, up to the
+-- end of the block of the module. If an item fails, the parser records the
+-- error and continues at the next item of the block ('skipToNextItem'). The
+-- first argument is the errors before the items.
+--
+-- An item can end before a token that cannot come next, as in @f = 1 )@. Then
+-- the item stays, and the error is at the token.
+--
+-- Use this function only for a block that is not in a 'try' or a
+-- 'lookAhead': there, a failure is possibly not an error of the input. The
+-- caller must also make sure that nothing after the block can accept the
+-- token where an item fails.
+--
+-- The check for the end of the block comes after an item fails. Thus an item
+-- that does not fail has no additional work.
+recoverItems :: ItemErrors -> P a -> P (ItemErrors, [a])
+recoverItems = recoverItemsWith False
+{-# INLINE recoverItems #-}
+
+-- | The same as 'recoverItems', but the items also end at a token that cannot
+-- start an item.
+recoverLeadingItems :: ItemErrors -> P a -> P (ItemErrors, [a])
+recoverLeadingItems = recoverItemsWith True
+{-# INLINE recoverLeadingItems #-}
+
+-- | The result of one item of 'recoverItemsWith'.
+data ItemResult a
+  = ItemParsed !a
+  | -- | The item failed at this index.
+    ItemFailed !Int
+
+recoverItemsWith :: Bool -> ItemErrors -> P a -> P (ItemErrors, [a])
+recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
+  where
+    go errs acc = do
+      skipSemicolons
+      result <- P.recover (ItemParsed <$> item) (pure . ItemFailed)
+      case result of
+        ItemParsed parsed -> go errs (parsed : acc)
+        ItemFailed j -> do
+          start <- tokIndex
+          next <-
+            if stopAtOtherItem && j == start
+              then pure Nothing
+              else skipToNextItem j errs
+          case next of
+            Nothing -> pure (errs, reverse acc)
+            Just errs' -> go errs' acc
+{-# INLINE recoverItemsWith #-}
+
+-- | Go from the start of an item that failed to the next item of the block of
+-- the module. The arguments are the index of the failure and the errors
+-- before it. The result is the errors with the new error, or 'Nothing' at the
+-- end of the block. At the end of the block, the parser does not move.
+--
+-- * In an implicit layout block, the next item starts at the next token that
+--   gets a virtual @;@ in this block. The search ignores a @;@ token, because
+--   it can be a part of an inner block.
+--
+--   The search starts at the failed item and not at the failure. After a
+--   missing closing bracket, the parser reads into the next item, because
+--   there is no layout in brackets. The next item is then before the failure.
+--   For the same reason, the parser can find an error again. Thus an error is
+--   new only if it comes after the last error.
+--
+-- * In explicit braces, the next item starts at the next @;@ outside the
+--   braces that the failed item opened. The search ignores the other
+--   brackets, because an error is frequently a missing bracket.
+skipToNextItem :: Int -> ItemErrors -> P (Maybe ItemErrors)
+skipToNextItem failIndex errs = do
+  i <- tokIndex
+  env <- P.ask
+  grant <- P.get
+  let toks = envTokens env
+      eof = envCount env - 1
+      start = skipPragmaTokens toks (max i grant)
+      nextLayoutItem indent semis depth = go (start + 1)
+        where
+          go j
+            | j >= eof = eof
+            | startsLayoutItem env indent semis j
+                && not (closedByToken env indent depth j)
+                -- A comma cannot start an item. It is a part of a list.
+                && kindAtIndex env j /= TkSpecialComma =
+                j
+            | otherwise = go (j + 1)
+      nextBracedItem = go (0 :: Int) start
+        where
+          go !open j
+            | j >= eof = eof
+            | otherwise =
+                case kindAtIndex env j of
+                  TkSpecialLBrace -> go (open + 1) (j + 1)
+                  TkSpecialRBrace
+                    | open == 0 -> j
+                    | otherwise -> go (open - 1) (j + 1)
+                  TkSpecialSemicolon
+                    | open == 0 && j >= failIndex -> j
+                  _ -> go open (j + 1)
+      -- The parser is at the next item. The state shows that the parser took
+      -- the virtual @;@ before the item.
+      continueAt next errIndex err = do
+        P.setIndex next
+        P.put next
+        pure . Just $
+          case errs of
+            (lastIndex, _) : _ | errIndex <= lastIndex -> errs
+            _ -> (errIndex, err) : errs
+  case envLayout env of
+    _ | start >= eof -> pure Nothing
+    CtxImplicit indent semis depth : _ ->
+      let next = nextLayoutItem indent semis depth
+       in if failIndex == next
+            then
+              -- The parser needed more tokens, but the layout rule ended the
+              -- item. The error is at the last token of the item.
+              continueAt next (next - 1) (unexpectedEnd toks next)
+            else continueAt next failIndex (unexpectedToken toks failIndex)
+    _
+      | kindAtIndex env start == TkSpecialRBrace -> pure Nothing
+      | otherwise -> continueAt nextBracedItem failIndex (unexpectedToken toks failIndex)
+{-# NOINLINE skipToNextItem #-}
 
 -- | The start of the body of a module: 'moduleBlock' without the end of
 -- the block. The parser can stop before the end of the module.

@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- |
 -- Module      : Aihc.Parser.Internal.Flat
 -- Description : Entry points of the flat parser
@@ -41,7 +39,7 @@ import Aihc.Parser.Internal.Flat.Expr (exprParser)
 import Aihc.Parser.Internal.Flat.Header (flatReadModuleHeaderExtensions)
 import Aihc.Parser.Internal.Flat.Lexer (lexFlatImportTokens, lexFlatTokens)
 import Aihc.Parser.Internal.Flat.Module (moduleImportsParser, moduleParser)
-import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP)
+import Aihc.Parser.Internal.Flat.Monad (P, eofTok, runP, unexpectedToken)
 import Aihc.Parser.Internal.Flat.Pattern (patternParser)
 import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), tokenCount, tokensToList)
 import Aihc.Parser.Internal.Flat.Type (typeParser, typeSignatureParser)
@@ -77,11 +75,16 @@ flatParseDecl :: ParserConfig -> Text -> FlatResult (ParseResult Decl)
 flatParseDecl = runEntry (declParser <* eofTok)
 
 -- | The flat version of 'Aihc.Parser.parseModule'.
+--
+-- After an error in an import or a declaration, the parser continues at the
+-- next top-level item. The result has each error, in source order, and a
+-- module with the items that the parser could read. An error in the module header
+-- gives one error and an empty module.
 flatParseModule :: ParserConfig -> Text -> FlatResult ([(SourceSpan, Text)], Module)
 flatParseModule cfg input =
   case runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input) of
     FlatUnsupported reason -> FlatUnsupported reason
-    FlatParsed (ParseOk modu) -> FlatParsed ([], modu)
+    FlatParsed (ParseOk result) -> FlatParsed result
     FlatParsed (ParseErr errs) -> FlatParsed (errs, emptyModule)
   where
     exts = moduleExtensions cfg input
@@ -137,4 +140,4 @@ runTokens parser exts tokens =
     -- The parser met a form that it does not support. Thus the result
     -- says nothing about the input.
     Left (Left reason) -> FlatUnsupported reason
-    Left (Right failSpan) -> FlatParsed (ParseErr [(failSpan, "flat parser: parse error")])
+    Left (Right i) -> FlatParsed (ParseErr [unexpectedToken tokens i])

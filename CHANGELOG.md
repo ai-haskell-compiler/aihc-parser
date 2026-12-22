@@ -32,6 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The public parse functions do not use the new parser, and the main library does not include it.
   The test suite runs the new parser and lexer next to the current ones and makes sure that they give the same results.
   On the Stackage benchmark, the new parser uses approximately half the time of the current parser.
+- Let `flatParseModule` find more than one error.
+  After an error in an import or a declaration, the flat parser continues at the next top-level item.
+  The result has each error, and a module with the items that the parser could read. Before, the result had only the first error and an empty module.
+  The message of an error now names the token, for example `unexpected ')'`.
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
   The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
