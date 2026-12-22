@@ -85,7 +85,7 @@ firstDifference place expected actual =
       | old == new -> firstDifference (if isName old then old else place) olds news
     _ -> "after " <> place <> ": megaparsec " <> describe expected <> ", flat " <> describe actual
   where
-    isName word = all isAlphaNum name && any isAlpha name
+    isName word = all isAlphaNum name && any isAlpha name && name /= "SourceSpan"
       where
         name = dropWhile (`elem` "([{") word
     -- A word with quotes comes from the input, so the result does not show it.
