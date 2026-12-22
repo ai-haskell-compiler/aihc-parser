@@ -319,6 +319,7 @@ buildTests = do
             testCase "pragma items have the span of the pragma" test_pragmaItemsHavePragmaSpan,
             testCase "the flat parser supports a semicolon after a pragma" test_flatSemicolonAfterPragma,
             testCase "the flat parser continues after an error in a top-level item" test_flatRecovery,
+            testCase "flat parser errors tell what the parser expected" test_flatExpected,
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
@@ -871,6 +872,8 @@ test_flatRecovery =
       ("f = 1 )\ng = 1", [(1, 7, "unexpected ')'")], 0, 2),
       -- A missing bracket does not hide the next item.
       ("f = (1 +\ng = 1\nh = 2", [(2, 3, "unexpected '='")], 0, 2),
+      -- The parser goes back from the token of the error.
+      ("(a, b) = foo (1 + ]\ng = 1", [(1, 19, "unexpected ']'")], 0, 1),
       -- The parser reads @g@ two times, but it gives each error one time.
       ("f = [1,\ng ] )\nh = 1", [(2, 5, "unexpected ')'")], 0, 2),
       (")\ng = 1", [(1, 1, "unexpected ')'")], 0, 1),
@@ -896,9 +899,53 @@ test_flatRecovery =
     check :: (T.Text, [(Int, Int, T.Text)], Int, Int) -> Assertion
     check (input, expectedErrs, importCount, declCount) = do
       let (errs, modu) = flatParseModule defaultConfig input
-      assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, message) | (sp, message) <- errs]
+      assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, T.takeWhile (/= '\n') message) | (sp, message) <- errs]
       assertEqual ("count of the imports of " <> show input) importCount (length (moduleImports modu))
       assertEqual ("count of the declarations of " <> show input) declCount (length (moduleDecls modu))
+
+-- | The expected syntax and the contexts in the errors of the flat parser.
+test_flatExpected :: Assertion
+test_flatExpected =
+  mapM_
+    check
+    [ -- The name of the syntax.
+      ("x =", [["unexpected end of input", "expecting expression", equation]]),
+      ("f 1 let = 2", [["unexpected 'let'", "expecting '=' or '|'"]]),
+      ("f (let) = 2", [["unexpected 'let'", "expecting pattern"]]),
+      ("f :: Int ->\ng :: )", [["unexpected end of input", "expecting type"], ["unexpected ')'", "expecting type"]]),
+      ("import where", [["unexpected 'where'", "expecting module name"]]),
+      ("module M (f, 1) where", [["unexpected '1'", "expecting ')'"]]),
+      ("data T = A | | B", [["unexpected '|'", "expecting constructor", "context: while parsing data declaration"]]),
+      ("infixl x +", [["unexpected 'x'", "expecting operator", "context: while parsing fixity declaration"]]),
+      ("f = do", [["unexpected end of input", "expecting statement", equation]]),
+      -- An item that does not start or does not end.
+      (")\nf = 1", [["unexpected ')'", "expecting declaration"]]),
+      ("f = 1 )", [["unexpected ')'", "expecting end of declaration"]]),
+      ("{ f = 1", [["unexpected end of input", "expecting '}'"]]),
+      ("{ f = 1 } g", [["unexpected 'g'", "expecting end of input"]]),
+      -- More than one alternative.
+      ("f x | = 2", [["unexpected '='", "expecting expression or pattern"]]),
+      ("f = [1, 2", [["unexpected end of input", "expecting '..' or ',' or ']'", equation]]),
+      -- The contexts, the innermost context first.
+      ("f = case", [["unexpected end of input", "expecting expression", "context: while parsing case expression", equation]]),
+      ("f = \\x ->", [["unexpected end of input", "expecting expression", "context: while parsing lambda body", equation]]),
+      ("f = do { a <- }", [["unexpected '}'", "expecting expression", "context: while parsing '<-' binding", equation]]),
+      ("(a, b) = 1 + ]", [["unexpected ']'", "expecting expression", "context: after infix operator", equation]]),
+      ("f = (a + b + (c ]))", [["unexpected ']'", "expecting ',' or ')'", "context: after infix operator", equation]]),
+      -- The first token of the statement or the field list selects the syntax.
+      ("f = do\n  a\n  if b then ] else c", [["unexpected ']'", "expecting expression", equation]]),
+      ("f = do\n  let a = 1\n      b = 2 +\n  c", [["unexpected 'c'", "expecting expression", "context: after infix operator", equation, equation]]),
+      ("data T = A {a :: Int, 1}", [["unexpected '1'", "expecting '}'", "context: while parsing data declaration"]]),
+      ("{-# LANGUAGE TemplateHaskell #-}\nf = (1 + ]", [["unexpected ']'", "expecting expression", "context: after infix operator", equation]]),
+      ( "instance C T where\n  f x = if x then else 3",
+        [["unexpected 'else'", "expecting expression", equation, "context: while parsing instance declaration"]]
+      )
+    ]
+  where
+    equation = "context: while parsing equation right-hand side"
+    check :: (T.Text, [[T.Text]]) -> Assertion
+    check (input, expected) =
+      assertEqual ("errors of " <> show input) expected (map (T.splitOn "\n" . snd) (fst (flatParseModule defaultConfig input)))
 
 -- | A module of correct and broken items, in a layout block or in explicit
 -- braces. The flat parser gives one error for each broken item, and it gives

@@ -47,6 +47,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   After an error in an import or a declaration, the flat parser continues at the next top-level item.
   The result has each error, and a module with the items that the parser could read. Before, the result had only the first error and an empty module.
   The message of an error now names the token, for example `unexpected ')'`.
+- Let an error of the flat parser tell what the parser expected, and in which context.
+  For example, the error in `f = \x -> )` has the lines `unexpected ')'`, `expecting expression`, `context: while parsing lambda body`, and `context: while parsing equation right-hand side`.
+- Give an error of the flat parser the position of the farthest token that the parser read.
+  Before, the error in `(a, b) = foo (1 + ]` was at the start of the declaration. Now it is at the `]`.
 - Add the `flat` parser to `aihc-parser-bench`.
   The option `--parser flat` measures it, and the option `--lexer-only` also measures its lexer.
   The `report` command measures it too, and it now gives the count of files that each parser parsed without an error.
