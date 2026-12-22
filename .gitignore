@@ -1,5 +1,5 @@
 /dist-newstyle/
 /result
-/.aihc-target/
+.aihc-target/
 /cabal.project.local
 /.aihc-fuzz/

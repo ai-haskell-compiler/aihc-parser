@@ -17,10 +17,12 @@ An input adds extensions with `LANGUAGE` pragmas.
 The command `aihc fuzz` is not in a release of AIHC at this time.
 Build `aihc` from the `main` branch of the
 [AIHC repository](https://github.com/ai-haskell-compiler/aihc).
+A build in that checkout does not contain the core libraries.
+Thus, set `AIHC_CORE_LIBS_ROOT` to the root of the checkout.
 Then, run this command in the root of this repository:
 
 ```bash
-aihc fuzz aihc-parser-fuzz \
+AIHC_CORE_LIBS_ROOT=/path/to/aihc aihc fuzz aihc-parser-fuzz \
   --seeds test/Test/Fixtures/oracle \
   --dictionary tooling/aihc-parser-fuzz/haskell.dict \
   --max-time 600
