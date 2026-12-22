@@ -18,7 +18,7 @@ import Aihc.Parser.Syntax (LanguageEdition (Haskell2010Edition), Module (..), ap
 import Control.Exception (evaluate)
 import Control.Monad (unless, when)
 import Data.ByteString qualified as BS
-import Data.Char (isAlphaNum)
+import Data.Char (isAlpha, isAlphaNum)
 import Data.Text qualified as T
 import Data.Text.Encoding (decodeUtf8Lenient)
 import System.Exit (exitFailure)
@@ -73,23 +73,28 @@ sameTokens check expected actual =
 same :: (Eq a, Show a) => String -> a -> a -> IO ()
 same check expected actual =
   unless (expected == actual) $
-    failure (check <> ": megaparsec " <> old <> ", flat " <> new)
-  where
-    (old, new) = firstDifference (words (show expected)) (words (show actual))
+    failure (check <> ": " <> firstDifference "the start" (words (show expected)) (words (show actual)))
 
--- | The first two words that are different. A word with quotes comes from
--- the input, so the result does not show it.
-firstDifference :: [String] -> [String] -> (String, String)
-firstDifference expected actual =
+-- | The first two words that are different, and the last constructor or field
+-- before them. The fuzzer ignores the numbers. Thus only the constructor
+-- tells which span is different.
+firstDifference :: String -> [String] -> [String] -> String
+firstDifference place expected actual =
   case (expected, actual) of
     (old : olds, new : news)
-      | old == new -> firstDifference olds news
-      | otherwise -> (describe old, describe new)
-    (old : _, []) -> (describe old, "nothing")
-    ([], new : _) -> ("nothing", describe new)
-    ([], []) -> ("nothing", "nothing")
+      | old == new -> firstDifference (if isName old then old else place) olds news
+    _ -> "after " <> place <> ": megaparsec " <> describe expected <> ", flat " <> describe actual
   where
-    describe word = if any (`elem` "\"'") word then "a name or a literal" else word
+    isName word = all isAlphaNum name && any isAlpha name
+      where
+        name = dropWhile (`elem` "([{") word
+    -- A word with quotes comes from the input, so the result does not show it.
+    describe rest =
+      case rest of
+        [] -> "nothing"
+        word : _
+          | any (`elem` "\"'") word -> "a name or a literal"
+          | otherwise -> word
 
 failure :: String -> IO a
 failure message = do
