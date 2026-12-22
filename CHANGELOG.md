@@ -72,6 +72,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Make the flat parser parse less input twice.
   The parser now looks ahead for a token such as `=>`, `->` or `@` before it tries a context, a view pattern, an infix constructor or an as-pattern.
   On the Stackage benchmark, the full flat parse allocates approximately 5% less memory.
+- Make the lexer of the flat parser use smaller token arrays.
+  The arrays now start with space for one token for each 8 bytes of input. If an array becomes full, the new size comes from the count of tokens that the lexer found until then, not from a factor of 2.
+  The flat parser also reads the extensions of the module header one time, not two times, and it makes no list of the enabled extensions.
+  On the Stackage benchmark, the full flat parse allocates approximately 9% less memory and uses approximately 12% less time.
 
 ## [9.0.0.3] - 2026-12-20
 
