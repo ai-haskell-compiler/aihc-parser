@@ -34,6 +34,7 @@ import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Control.Monad (when)
 import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Text (Text)
 
 -- | 'Aihc.Parser.Internal.Expr.exprParser'.
 exprParser :: P Expr
@@ -84,7 +85,7 @@ exprInfixChainParser lexp = do
       case mKind of
         Just kind
           | startsInfixOperator kind ->
-              (,) <$> infixOperatorParser <*> lexp
+              (,) <$> infixOperatorParser <*> region "after infix operator" lexp
         _ -> failHere
 {-# INLINE exprInfixChainParser #-}
 
@@ -94,7 +95,8 @@ buildInfix lhs (op, rhs) = EInfix lhs op rhs
 -- | 'Aihc.Parser.Internal.Common.infixOperatorParser'.
 infixOperatorParser :: P Name
 infixOperatorParser =
-  symbolicOperatorParser <|> backtickIdentifierOperatorParser
+  label "operator" $
+    symbolicOperatorParser <||> backtickIdentifierOperatorParser
   where
     symbolicOperatorParser =
       tokenSatisfy $ \tok ->
@@ -132,7 +134,7 @@ lexpParserWith atomContext =
 
 lexpBaseParser :: AtomContext -> P Expr
 lexpBaseParser atomContext = do
-  tok <- peekToken
+  tok <- peekTokenOf "expression"
   case lexTokenKind tok of
     kind
       | Just blockParser <- lexpBlockParserForToken atomContext kind -> blockParser
@@ -146,8 +148,8 @@ lexpBaseParser atomContext = do
 -- | 'Aihc.Parser.Internal.Expr.lexpBlockParser'.
 lexpBlockParser :: P Expr
 lexpBlockParser = do
-  tok <- peekToken
-  fromMaybe failHere (lexpBlockParserForToken NormalExprAtom (lexTokenKind tok))
+  tok <- peekTokenOf "expression"
+  fromMaybe (failExpecting "expression") (lexpBlockParserForToken NormalExprAtom (lexTokenKind tok))
 
 lexpBlockParserForToken :: AtomContext -> LexTokenKind -> Maybe (P Expr)
 lexpBlockParserForToken atomContext kind =
@@ -243,7 +245,7 @@ classicIfExprParser = withSpanAnn ESourceSpan $ do
 caseExprParser :: P Expr
 caseExprParser = withSpanAnn ESourceSpan $ do
   expectedTok TkKeywordCase
-  scrutinee <- exprParser
+  scrutinee <- region "while parsing case expression" exprParser
   expectedTok TkKeywordOf
   ECase scrutinee <$> bracedSemiSep BlockCaseAlts caseAltParser
 
@@ -282,11 +284,11 @@ lambdaExprParser = withSpanAnn ESourceSpan $ do
     lambdaPatsParser = do
       pats <- some apatParser
       expectedTok TkReservedRightArrow
-      ELambdaPats pats <$> exprParser
+      ELambdaPats pats <$> region "while parsing lambda body" exprParser
 
 -- | 'Aihc.Parser.Internal.Expr.lambdaCaseAltParser'.
 lambdaCaseAltParser :: P LambdaCaseAlt
-lambdaCaseAltParser = withSpan $ do
+lambdaCaseAltParser = label "case alternative" $ withSpan $ do
   pats <- many apatParser
   rhs <- rhsParser
   pure $ \span' ->
@@ -298,7 +300,7 @@ lambdaCaseAltParser = withSpan $ do
 
 -- | 'Aihc.Parser.Internal.Expr.caseAltParser'.
 caseAltParser :: P (CaseAlt Expr)
-caseAltParser = withSpan $ do
+caseAltParser = label "case alternative" $ withSpan $ do
   pat <- caseAltPatternParser
   rhs <- rhsParser
   pure $ \span' ->
@@ -319,6 +321,14 @@ equationRhsParser = rhsParserWithArrow RhsArrowEquation
 
 data RhsArrowKind = RhsArrowCase | RhsArrowEquation
 
+rhsStart :: RhsArrowKind -> Text
+rhsStart RhsArrowCase = "'->' or '|'"
+rhsStart RhsArrowEquation = "'=' or '|'"
+
+rhsContext :: RhsArrowKind -> Text
+rhsContext RhsArrowCase = "while parsing case alternative right-hand side"
+rhsContext RhsArrowEquation = "while parsing equation right-hand side"
+
 rhsArrowTok :: RhsArrowKind -> P ()
 rhsArrowTok RhsArrowCase = expectedTok TkReservedRightArrow
 rhsArrowTok RhsArrowEquation = expectedTok TkReservedEquals
@@ -331,18 +341,18 @@ rhsParserWithArrow arrowKind = rhsParserWithBodyParser arrowKind exprParser
 {-# INLINE rhsParserWithBodyParser #-}
 rhsParserWithBodyParser :: RhsArrowKind -> P body -> P (Rhs body)
 rhsParserWithBodyParser arrowKind bodyParser = do
-  tok <- peekToken
+  tok <- peekTokenOf (rhsStart arrowKind)
   case (lexTokenKind tok, arrowKind) of
     (TkReservedPipe, _) -> guardedRhssParser arrowKind bodyParser
     (TkReservedRightArrow, RhsArrowCase) -> unguardedRhsParser arrowKind bodyParser
     (TkReservedEquals, RhsArrowEquation) -> unguardedRhsParser arrowKind bodyParser
-    _ -> failHere
+    _ -> failExpecting (rhsStart arrowKind)
 
 {-# INLINE unguardedRhsParser #-}
 unguardedRhsParser :: RhsArrowKind -> P body -> P (Rhs body)
 unguardedRhsParser arrowKind bodyParser = withSpan $ do
   rhsArrowTok arrowKind
-  body <- bodyParser
+  body <- region (rhsContext arrowKind) bodyParser
   whereDecls <- optional whereClauseParser
   pure (\span' -> UnguardedRhs span' body whereDecls)
 
@@ -366,7 +376,7 @@ guardedRhsParser arrowKind bodyParser = withSpan $ do
   first <- guardQualifierParser arrowKind
   rest <- many (expectedTok TkSpecialComma *> guardQualifierParser arrowKind)
   rhsArrowTok arrowKind
-  body <- bodyParser
+  body <- region (rhsContext arrowKind) bodyParser
   pure $ \span' ->
     GuardedRhs
       { guardedRhsSourceSpan = span',
@@ -377,7 +387,7 @@ guardedRhsParser arrowKind bodyParser = withSpan $ do
 -- | 'Aihc.Parser.Internal.Expr.guardQualifierParser'.
 guardQualifierParser :: RhsArrowKind -> P GuardQualifier
 guardQualifierParser arrowKind = do
-  tok <- peekToken
+  tok <- peekTokenOf "expression"
   case lexTokenKind tok of
     TkKeywordLet -> try guardLetParser <|> guardBindOrExprParser arrowKind
     _ -> guardBindOrExprParser arrowKind
@@ -595,8 +605,9 @@ functionHeadParser = do
 -- | 'Aihc.Parser.Internal.Common.functionBinderNameParser'.
 functionBinderNameParser :: P UnqualifiedName
 functionBinderNameParser =
-  variableIdentifierParser
-    <|> (expectedTok TkSpecialLParen *> delimited (variableOperatorParser <* expectedTok TkSpecialRParen))
+  label "function name" $
+    variableIdentifierParser
+      <||> (expectedTok TkSpecialLParen *> delimited (variableOperatorParser <* expectedTok TkSpecialRParen))
   where
     variableIdentifierParser =
       tokenSatisfy $ \tok ->
@@ -613,7 +624,8 @@ functionBinderNameParser =
 -- | 'Aihc.Parser.Internal.Common.infixOperatorNameParser'.
 infixOperatorNameParser :: P UnqualifiedName
 infixOperatorNameParser =
-  symbolicOperatorParser <|> backtickIdentifierParser
+  label "operator" $
+    symbolicOperatorParser <||> backtickIdentifierParser
   where
     symbolicOperatorParser =
       tokenSatisfy $ \tok ->
@@ -708,17 +720,18 @@ procExprParser = withSpanAnn ESourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Cmd.cmdParser'.
 cmdParser :: P Cmd
-cmdParser = do
-  tok <- peekToken
-  case lexTokenKind tok of
-    TkKeywordDo -> cmd0Parser
-    TkKeywordIf -> cmd0Parser
-    TkKeywordCase -> cmd0Parser
-    TkKeywordLet -> cmd0Parser
-    TkReservedBackslash -> cmd0Parser
-    TkBananaOpen -> cmd0Parser
-    TkSpecialLParen -> try cmd0Parser <|> cmdArrAppParser
-    _ -> try cmdArrAppParser <|> cmd0Parser
+cmdParser = label "command" $
+  do
+    tok <- peekToken
+    case lexTokenKind tok of
+      TkKeywordDo -> cmd0Parser
+      TkKeywordIf -> cmd0Parser
+      TkKeywordCase -> cmd0Parser
+      TkKeywordLet -> cmd0Parser
+      TkReservedBackslash -> cmd0Parser
+      TkBananaOpen -> cmd0Parser
+      TkSpecialLParen -> try cmd0Parser <|> cmdArrAppParser
+      _ -> try cmdArrAppParser <|> cmd0Parser
 
 cmd0Parser :: P Cmd
 cmd0Parser = do
@@ -834,22 +847,23 @@ cmdParenParser = withSpanAnn CmdSourceSpan (CmdPar <$> parens cmdParser)
 
 -- | 'Aihc.Parser.Internal.Cmd.cmdStmtParser'.
 cmdStmtParser :: P (DoStmt Cmd)
-cmdStmtParser = do
-  tok <- peekToken
-  case lexTokenKind tok of
-    TkKeywordLet -> try cmdLetStmtParser <|> cmdBodyStmtParser
-    TkKeywordRec -> cmdRecStmtParser
-    TkKeywordDo -> cmdBodyStmtParser
-    TkKeywordIf -> cmdBodyStmtParser
-    TkKeywordCase -> cmdBodyStmtParser
-    TkReservedBackslash -> cmdBodyStmtParser
-    TkBananaOpen -> cmdBodyStmtParser
-    TkSpecialLParen -> try cmdBodyStmtParser <|> try cmdBindOrBodyStmtParser <|> cmdBindStmtParser
-    _ -> do
-      isPatternBind <- startsWithPatternBind
-      if isPatternBind
-        then cmdBindStmtParser
-        else cmdBindOrBodyStmtParser
+cmdStmtParser = label "statement" $
+  do
+    tok <- peekToken
+    case lexTokenKind tok of
+      TkKeywordLet -> try cmdLetStmtParser <|> cmdBodyStmtParser
+      TkKeywordRec -> cmdRecStmtParser
+      TkKeywordDo -> cmdBodyStmtParser
+      TkKeywordIf -> cmdBodyStmtParser
+      TkKeywordCase -> cmdBodyStmtParser
+      TkReservedBackslash -> cmdBodyStmtParser
+      TkBananaOpen -> cmdBodyStmtParser
+      TkSpecialLParen -> try cmdBodyStmtParser <|> try cmdBindOrBodyStmtParser <|> cmdBindStmtParser
+      _ -> do
+        isPatternBind <- startsWithPatternBind
+        if isPatternBind
+          then cmdBindStmtParser
+          else cmdBindOrBodyStmtParser
   where
     startsWithPatternBind = do
       found <- optional (try (lookAhead (patternParser *> expectedTok TkReservedLeftArrow)))
@@ -887,12 +901,13 @@ cmdRecStmtParser = withSpanAnn DoSourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Expr.doStmtParser'.
 doStmtParser :: P (DoStmt Expr)
-doStmtParser = do
-  tok <- peekToken
-  case lexTokenKind tok of
-    TkKeywordLet -> try doLetStmtParser <|> doBindOrExprStmtParser
-    TkKeywordRec -> doRecStmtParser
-    _ -> doBindOrExprStmtParser
+doStmtParser =
+  do
+    tok <- peekTokenOf "statement"
+    case lexTokenKind tok of
+      TkKeywordLet -> try doLetStmtParser <|> doBindOrExprStmtParser
+      TkKeywordRec -> doRecStmtParser
+      _ -> doBindOrExprStmtParser
 
 -- | 'Aihc.Parser.Internal.Expr.doRecStmtParser'.
 doRecStmtParser :: P (DoStmt Expr)
@@ -916,7 +931,7 @@ exprOrPatternBindParser :: P Expr -> P Expr -> (Pattern -> Expr -> a) -> (Expr -
 exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
   lhs <- try exprOrPattern <|> patternBind
   case lhs of
-    Left pat -> bindCtor pat <$> rhsP
+    Left pat -> bindCtor pat <$> region "while parsing '<-' binding" rhsP
     Right expr -> pure (exprCtor expr)
   where
     exprOrPattern = do
@@ -964,7 +979,7 @@ appExprParser = appExprParserWith NormalExprAtom
 -- | 'Aihc.Parser.Internal.Expr.appExprParserWith' with
 -- 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 appExprParserWith :: AtomContext -> P Expr
-appExprParserWith atomContext = peekToken >>= appExprParserWithToken atomContext
+appExprParserWith atomContext = peekTokenOf "expression" >>= appExprParserWithToken atomContext
 
 -- | 'appExprParserWith' after a 'peekToken' that gave the token.
 appExprParserWithToken :: AtomContext -> Token -> P Expr
@@ -986,23 +1001,23 @@ appExprParserWithToken atomContext tok0 = do
     -- GHC does not check BlockArguments for the operand of @static@.
     staticExprParser = withSpanAnn ESourceSpan $ do
       expectedTok TkKeywordStatic
-      tok <- peekToken
+      tok <- peekTokenOf "expression"
       EStatic <$> fromMaybe appExprArgParser (lexpBlockParserForToken NormalExprAtom (lexTokenKind tok))
     -- A type application, or else an argument. If the type application
     -- fails, the argument parser fails at the same token, thus this parser
     -- fails at the start.
     appArg = do
-      tok <- peekToken
+      tok <- peekTokenOf "expression"
       case lexTokenKind tok of
         TkTypeApp -> Left <$> try (expectedTok TkTypeApp *> typeAtomParser)
         -- GHC rejects bare explicit namespace syntax as a function argument.
-        TkKeywordType -> failHere
+        TkKeywordType -> failExpecting "expression"
         _ -> Right <$> atomOrRecordExprParserWithToken atomContext tok
     -- GHC rejects bare explicit namespace syntax as a function argument.
     appExprArgParser = do
-      tok <- peekToken
+      tok <- peekTokenOf "expression"
       case lexTokenKind tok of
-        TkKeywordType -> failHere
+        TkKeywordType -> failExpecting "expression"
         _ -> atomOrRecordExprParserWithToken atomContext tok
     applyArg fn (Left ty) = ETypeApp fn ty
     applyArg fn (Right arg) = EApp fn arg
@@ -1013,7 +1028,7 @@ atomOrRecordExprParser = atomOrRecordExprParserWith NormalExprAtom
 
 -- | 'Aihc.Parser.Internal.Expr.atomOrRecordExprParserWith'.
 atomOrRecordExprParserWith :: AtomContext -> P Expr
-atomOrRecordExprParserWith atomContext = peekToken >>= atomOrRecordExprParserWithToken atomContext
+atomOrRecordExprParserWith atomContext = peekTokenOf "expression" >>= atomOrRecordExprParserWithToken atomContext
 
 -- | 'atomOrRecordExprParserWith' after a 'peekToken' that gave the token.
 atomOrRecordExprParserWithToken :: AtomContext -> Token -> P Expr
@@ -1096,7 +1111,7 @@ atomExprParser = atomExprParserWith NormalExprAtom
 -- | 'Aihc.Parser.Internal.Expr.atomExprParserWith'.
 atomExprParserWith :: AtomContext -> P Expr
 atomExprParserWith atomContext = do
-  tok <- peekToken
+  tok <- peekTokenOf "expression"
   case lexTokenKind tok of
     TkKeywordType -> do
       explicitNamespacesEnabled <- isExtensionEnabled ExplicitNamespaces
@@ -1124,7 +1139,7 @@ atomExprParserWith atomContext = do
 
 -- | 'Aihc.Parser.Internal.Expr.simpleAtomExprParserWith'.
 simpleAtomExprParserWith :: AtomContext -> P Expr
-simpleAtomExprParserWith atomContext = peekToken >>= simpleAtomExprParserWithToken atomContext
+simpleAtomExprParserWith atomContext = peekTokenOf "expression" >>= simpleAtomExprParserWithToken atomContext
 
 -- | 'simpleAtomExprParserWith' after a 'peekToken' that gave the token.
 simpleAtomExprParserWithToken :: AtomContext -> Token -> P Expr
@@ -1200,18 +1215,18 @@ thSpliceParser spliceTok ctor = withSpanAnn ESourceSpan $ do
 -- | 'Aihc.Parser.Internal.Expr.compactSpliceBodyParser'.
 compactSpliceBodyParser :: P Expr
 compactSpliceBodyParser = do
-  tok <- peekToken
+  tok <- peekTokenOf "expression"
   case lexTokenKind tok of
-    TkReservedBackslash -> failHere
-    TkKeywordLet -> failHere
-    TkKeywordDo -> failHere
-    TkKeywordMdo -> failHere
-    TkQualifiedDo {} -> failHere
-    TkQualifiedMdo {} -> failHere
-    TkKeywordCase -> failHere
-    TkKeywordIf -> failHere
-    TkKeywordProc -> failHere
-    TkKeywordType -> failHere
+    TkReservedBackslash -> failExpecting "expression"
+    TkKeywordLet -> failExpecting "expression"
+    TkKeywordDo -> failExpecting "expression"
+    TkKeywordMdo -> failExpecting "expression"
+    TkQualifiedDo {} -> failExpecting "expression"
+    TkQualifiedMdo {} -> failExpecting "expression"
+    TkKeywordCase -> failExpecting "expression"
+    TkKeywordIf -> failExpecting "expression"
+    TkKeywordProc -> failExpecting "expression"
+    TkKeywordType -> failExpecting "expression"
     _ -> atomExprParser
 
 -- | 'Aihc.Parser.Internal.Expr.thValueNameQuoteParser'.
@@ -1250,7 +1265,7 @@ isTHTypeNameQuoteBody ty =
 -- | A variable or constructor, after a 'peekToken' that gave the token.
 varExprParserWithToken :: Token -> P Expr
 varExprParserWithToken tok =
-  withIdentifierName tok failHere $ \name ->
+  withIdentifierName tok (failExpecting "expression") $ \name ->
     let !r = ESourceSpan (nameSourceSpan name) (EVar name) in r <$ takePeeked tok
 
 startsParenOperator :: LexTokenKind -> Bool
@@ -1384,7 +1399,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       hasComma <- optionalTok TkSpecialComma
       case (mFirst, hasComma) of
         (Just e, False) -> do
-          expectedTok TkSpecialRParen
+          label "',' or ')'" (expectedTok TkSpecialRParen)
           pure (EParen e)
         (_, True) -> do
           rest <- parseTupleElems
@@ -1397,7 +1412,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       if hasComma
         then (e :) <$> parseTupleElems
         else do
-          expectedTok TkSpecialRParen
+          label "',' or ')'" (expectedTok TkSpecialRParen)
           pure [e]
 
 -- | 'Aihc.Parser.Internal.Expr.parenExprParser' for @(#@: an unboxed tuple
@@ -1500,7 +1515,7 @@ parseListTail first = listCompTailParser <|> arithFromToTailParser <|> commaTail
 
     listTailParser second = do
       rest <- many (expectedTok TkSpecialComma *> exprParser)
-      expectedTok TkSpecialRBracket
+      label "',' or ']'" (expectedTok TkSpecialRBracket)
       pure (EList (first : second : rest))
 
     singletonTailParser = do
@@ -1551,10 +1566,11 @@ compTransformStmtParser = withSpanAnn CompSourceSpan $ do
 -- @using@ tokens are keywords, thus no atom can start with them. The only
 -- difference to 'exprParser' is that this parser takes no SCC pragma.
 compTransformExprParser :: P Expr
-compTransformExprParser = do
-  base <- exprInfixChainParser compTransformLexpParser
-  mType <- optionalTokThen TkReservedDoubleColon typeSignatureParser
-  pure (maybe base (ETypeSig base) mType)
+compTransformExprParser = label "expression" $
+  do
+    base <- exprInfixChainParser compTransformLexpParser
+    mType <- optionalTokThen TkReservedDoubleColon typeSignatureParser
+    pure (maybe base (ETypeSig base) mType)
   where
     compTransformLexpParser = do
       kind <- lexTokenKind <$> peekToken

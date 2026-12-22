@@ -58,28 +58,28 @@ ordinaryDeclParser = do
           <|> (if exprFallback then exprDeclParser else failHere)
   case tokKind of
     TkKeywordData
-      | nextTokKind == TkVarId "family" -> dataFamilyDeclParser
-      | nextTokKind == TkKeywordInstance -> dataFamilyInstParser
-      | otherwise -> dataDeclParser
-    TkKeywordClass -> classDeclParser
+      | nextTokKind == TkVarId "family" -> region "while parsing data family declaration" dataFamilyDeclParser
+      | nextTokKind == TkKeywordInstance -> region "while parsing data family instance" dataFamilyInstParser
+      | otherwise -> region "while parsing data declaration" dataDeclParser
+    TkKeywordClass -> region "while parsing class declaration" classDeclParser
     TkKeywordDefault -> defaultDeclParser
-    TkKeywordDeriving -> standaloneDerivingDeclParser
-    TkKeywordForeign -> foreignDeclParser
-    TkKeywordInfix -> fixityDeclParser
-    TkKeywordInfixl -> fixityDeclParser
-    TkKeywordInfixr -> fixityDeclParser
-    TkKeywordInstance -> instanceDeclParser
+    TkKeywordDeriving -> region "while parsing deriving declaration" standaloneDerivingDeclParser
+    TkKeywordForeign -> region "while parsing foreign declaration" foreignDeclParser
+    TkKeywordInfix -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInfixl -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInfixr -> region "while parsing fixity declaration" fixityDeclParser
+    TkKeywordInstance -> region "while parsing instance declaration" instanceDeclParser
     TkKeywordNewtype
-      | nextTokKind == TkKeywordInstance -> newtypeFamilyInstParser
-      | otherwise -> newtypeDeclParser
+      | nextTokKind == TkKeywordInstance -> region "while parsing newtype family instance" newtypeFamilyInstParser
+      | otherwise -> region "while parsing newtype declaration" newtypeDeclParser
     TkKeywordType ->
       case nextTokKind of
         TkVarId "role" -> roleAnnotationDeclParser
-        TkVarId "family" -> typeFamilyDeclParser
-        TkKeywordData -> typeDataDeclParser
-        TkKeywordInstance -> typeFamilyInstParser
-        _ -> typeDeclarationParser
-    TkKeywordPattern -> patternSynonymParser
+        TkVarId "family" -> region "while parsing type family declaration" typeFamilyDeclParser
+        TkKeywordData -> region "while parsing type data declaration" typeDataDeclParser
+        TkKeywordInstance -> region "while parsing type family instance" typeFamilyInstParser
+        _ -> region "while parsing type declaration" typeDeclarationParser
+    TkKeywordPattern -> region "while parsing pattern synonym declaration" patternSynonymParser
     TkPragmaOpen "RULES" -> rulesDeclParser
     TkVarId {} ->
       case nextTokKind of
@@ -269,7 +269,7 @@ startsWithDeclContext = tokenAhead test >>= guardP
 
 -- | 'Aihc.Parser.Internal.Decl.dataConDeclParser'.
 dataConDeclParser :: P DataConDecl
-dataConDeclParser = withSpanAnn DataConSourceSpan $ do
+dataConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   (forallVars, context) <- dataConQualifiersParser
   tok <- peekToken
   case lexTokenKind tok of
@@ -484,7 +484,7 @@ gadtWhereClauseParser = whereClauseItemsParser gadtConDeclParser
 
 -- | 'Aihc.Parser.Internal.Decl.gadtConDeclParser'.
 gadtConDeclParser :: P DataConDecl
-gadtConDeclParser = withSpanAnn DataConSourceSpan $ do
+gadtConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   names <- gadtConNameParser `sepBy1` expectedTok TkSpecialComma
   expectedTok TkReservedDoubleColon
   forallBinders <- many forallTelescopeParser
@@ -1062,7 +1062,7 @@ typeDataDeclParser = withSpanAnn DeclSourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Decl.typeDataConDeclParser'.
 typeDataConDeclParser :: P DataConDecl
-typeDataConDeclParser = withSpanAnn DataConSourceSpan $ do
+typeDataConDeclParser = label "constructor" $ withSpanAnn DataConSourceSpan $ do
   (forallVars, context) <- dataConQualifiersParser
   try (prefixParser forallVars context) <|> infixParser forallVars context
   where

@@ -93,7 +93,8 @@ buildInfixPattern lhs (op, rhs) = PInfix lhs op rhs
 -- | 'Aihc.Parser.Internal.Pattern.conOperatorParser'.
 conOperatorParser :: P Name
 conOperatorParser =
-  symbolicConOp <|> backtickConOp
+  label "constructor operator" $
+    symbolicConOp <||> backtickConOp
   where
     symbolicConOp =
       tokenSatisfy $ \tok ->
@@ -108,7 +109,7 @@ conOperatorParser =
 
 constructorNameParser :: P Name
 constructorNameParser =
-  tokenSatisfy $ \tok ->
+  label "constructor name" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkConId ident -> Just $! mkNameAt tok Nothing NameConId ident
       TkQConId modName ident -> Just $! mkNameAt tok (Just modName) NameConId ident
@@ -117,7 +118,7 @@ constructorNameParser =
 -- | 'Aihc.Parser.Internal.Pattern.lpatParser'.
 lpatParser :: P Pattern
 lpatParser =
-  negativeLiteralPatternParser <|> do
+  negativeLiteralPatternParser <||> do
     first <- apatParser
     if isPatternAppHead first
       then foldl buildPatternApp first <$> many apatParser
@@ -136,14 +137,15 @@ buildPatternApp lhs rhs =
 -- parenthesis can start an as-pattern, thus the parser tries the
 -- as-pattern parser only for these tokens.
 apatParser :: P Pattern
-apatParser = do
-  tok <- peekToken
-  case lexTokenKind tok of
-    TkVarId {} -> asApatOr 1 tok
-    TkConId {} -> asApatOr 1 tok
-    -- An operator in parentheses can be the name.
-    TkSpecialLParen -> asApatOr 3 tok
-    _ -> nonAsApatParserWithToken tok
+apatParser =
+  do
+    tok <- peekTokenOf "pattern"
+    case lexTokenKind tok of
+      TkVarId {} -> asApatOr 1 tok
+      TkConId {} -> asApatOr 1 tok
+      -- An operator in parentheses can be the name.
+      TkSpecialLParen -> asApatOr 3 tok
+      _ -> nonAsApatParserWithToken tok
   where
     asApatOr atOffset tok = do
       hasAt <- hasReservedAt atOffset
@@ -301,7 +303,7 @@ floatLiteralParser =
 varOrConPatternWithToken :: Token -> P Pattern
 varOrConPatternWithToken tok = do
   start <- tokIndex
-  name <- withIdentifierName tok failHere pure
+  name <- withIdentifierName tok (failExpecting "pattern") pure
   takePeeked tok
   next <- peekTokenKind
   let ann = nameSourceSpan name
@@ -563,12 +565,13 @@ isPatternAppHead pat =
 -- | 'Aihc.Parser.Internal.Common.binderNameParser'.
 binderNameParser :: P UnqualifiedName
 binderNameParser =
-  identifierUnqualifiedNameParser
-    <|> (expectedTok TkSpecialLParen *> delimited (operatorUnqualifiedNameParser <* expectedTok TkSpecialRParen))
+  label "name" $
+    identifierUnqualifiedNameParser
+      <||> (expectedTok TkSpecialLParen *> delimited (operatorUnqualifiedNameParser <* expectedTok TkSpecialRParen))
 
 identifierUnqualifiedNameParser :: P UnqualifiedName
 identifierUnqualifiedNameParser =
-  tokenSatisfy $ \tok ->
+  label "name" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
       TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
@@ -576,7 +579,7 @@ identifierUnqualifiedNameParser =
 
 operatorUnqualifiedNameParser :: P UnqualifiedName
 operatorUnqualifiedNameParser =
-  tokenSatisfy $ \tok ->
+  label "operator" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
       TkConSym op -> Just $! mkUnqualifiedNameAt tok NameConSym op

@@ -100,12 +100,14 @@ sepEndBy p sep = go
 
 -- | 'Aihc.Parser.Internal.Common.recordFieldNameParser'.
 recordFieldNameParser :: P Name
-recordFieldNameParser = tokenSatisfy identifierName <|> parens operatorNameParser
+recordFieldNameParser =
+  label "field name" $
+    tokenSatisfy identifierName <||> parens operatorNameParser
 
 -- | 'Aihc.Parser.Internal.Common.operatorNameParser'.
 operatorNameParser :: P Name
 operatorNameParser =
-  tokenSatisfy $ \tok ->
+  label "operator" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkVarSym op -> Just $! mkNameAt tok Nothing NameVarSym op
       TkConSym op -> Just $! mkNameAt tok Nothing NameConSym op
@@ -133,7 +135,7 @@ recordFieldsWithWildcardsParser fieldsParser = do
 -- | 'Aihc.Parser.Internal.Common.stringTextParser'.
 stringTextParser :: P Text
 stringTextParser =
-  tokenSatisfy $ \tok ->
+  label "string literal" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkString txt -> Just txt
       _ -> Nothing
@@ -141,7 +143,7 @@ stringTextParser =
 -- | 'Aihc.Parser.Internal.Common.identifierUnqualifiedNameParser'.
 identifierUnqualifiedNameParserC :: P UnqualifiedName
 identifierUnqualifiedNameParserC =
-  tokenSatisfy $ \tok ->
+  label "name" $ tokenSatisfy $ \tok ->
     case lexTokenKind tok of
       TkVarId ident -> Just $! mkUnqualifiedNameAt tok NameVarId ident
       TkConId ident -> Just $! mkUnqualifiedNameAt tok NameConId ident
@@ -210,7 +212,7 @@ fixityDeclPartsParser = do
           TkInteger n _
             | n <= 9 -> Just (fromInteger n)
           _ -> Nothing
-    fixityOperatorParser = symbolic <|> backtick
+    fixityOperatorParser = label "operator" (symbolic <|> backtick)
     symbolic =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
