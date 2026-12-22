@@ -92,9 +92,16 @@ library data
   ghc-options: -Wall
   default-language: GHC2021
 
--- The flat parser. It is a second parser that is not complete. The
--- test suite runs it next to the main parser. It is a sublibrary, thus the
--- main library does not include it.
+-- The flat parser. It is a second, faster parser for the full grammar and the
+-- same AST. The test suite runs it next to the main parser. It has these
+-- limits:
+--
+-- * It stops at a few rare forms with a pragma or a multi-way if. See
+--   'FlatUnsupported'.
+-- * It stops at the first parse error, and gives only the position.
+-- * It gives no warnings and no token trace.
+--
+-- It is a sublibrary, thus the main library does not include it.
 library flat
   visibility: public
   exposed-modules: Aihc.Parser.Internal.Flat

@@ -630,15 +630,14 @@ functionBindValue span' headForm name pats rhs =
   case pats of
     [] -> PatternBind NoMultiplicityTag (PVar name) rhs
     _ ->
-      FunctionBind
-        name
-        [ Match
-            { matchSourceSpan = span',
-              matchHeadForm = headForm,
-              matchPats = pats,
-              matchRhs = rhs
-            }
-        ]
+      let !match =
+            Match
+              { matchSourceSpan = span',
+                matchHeadForm = headForm,
+                matchPats = pats,
+                matchRhs = rhs
+              }
+       in FunctionBind name [match]
 
 -- | 'Aihc.Parser.Internal.Expr.doExprParser'.
 doExprParser :: P Expr
@@ -1331,7 +1330,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
                     else do
                       rhs <- lexpParser
                       more <- many (try ((,) <$> infixOperatorParser <*> lexpParser))
-                      let fullInfix = foldInfixL buildInfix base ((op, rhs) : more)
+                      let !fullInfix = foldInfixL buildInfix base ((op, rhs) : more)
                       mTrailingOp <- optional infixOperatorParser
                       case mTrailingOp of
                         Just trailOp -> do

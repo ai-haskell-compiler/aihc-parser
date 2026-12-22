@@ -825,7 +825,7 @@ typeSigItemParser ann ctor = withSpanAnn ann $ uncurry ctor <$> typedSignaturePr
 valueItemParser :: (SourceSpan -> a -> a) -> (ValueDecl -> a) -> P a
 valueItemParser ann ctor = withSpan $ do
   (headForm, name, pats) <- functionHeadParser
-  (\rhs span' -> ann span' (ctor (functionBindValue span' headForm name pats rhs))) <$> equationRhsParser
+  (\rhs !span' -> let !value = functionBindValue span' headForm name pats rhs in ann span' $! ctor value) <$> equationRhsParser
 
 -------------------------------------------------------------------------------
 -- Names

@@ -34,7 +34,7 @@ module Aihc.Parser.Internal.Flat.Parser
 where
 
 import Data.Text (Text)
-import GHC.Exts (Int (I#), Int#, isTrue#, (+#), (==#))
+import GHC.Exts (Int (I#), Int#, isTrue#, oneShot, (+#), (==#))
 
 -- | The result of a parser. It is a value with the next index and the next
 -- state, or the index of a failure, or the name of an unsupported form.
@@ -56,7 +56,20 @@ pattern Unsupported# reason = (# | | reason #)
 --
 -- 'pure', 'fmap' and '<*>' calculate the value to weak head normal form,
 -- thus they make no thunk.
-newtype Parser r a = Parser (r -> Int# -> Int# -> Result# a)
+newtype Parser r a = MkParser (r -> Int# -> Int# -> Result# a)
+
+-- | The constructor of a parser. It marks the function as one-shot: a parser
+-- usually runs one time for each time that the program makes it. Without the
+-- mark, GHC does not move the work before a parser into the function. For
+-- example, @f x = let y = g x in p y@ then has one argument, and a call of
+-- @f@ with the three other arguments makes partial applications. This is the
+-- one-shot trick for state monads in the notes of GHC.
+pattern Parser :: (r -> Int# -> Int# -> Result# a) -> Parser r a
+pattern Parser p <- MkParser p
+  where
+    Parser p = MkParser (oneShot (\env -> oneShot (\(i :: Int#) -> oneShot (\(s :: Int#) -> p env i s))))
+
+{-# COMPLETE Parser #-}
 
 -- | The result of 'runParser'.
 data Outcome a
