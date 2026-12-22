@@ -334,6 +334,7 @@ buildTests = do
             testCase "the flat parser gives one error for the imports after a declaration" test_flatImportsAfterDeclaration,
             testCase "the flat parser stops at a line to the left of the module" test_flatLineLeftOfModule,
             testCase "the flat import parser gives the errors of the imports" test_flatImportErrors,
+            testCase "the span of a module does not contain the file-header pragmas" test_moduleSpanAfterPragmas,
             testCase "a bracket does not stop the layout rule" test_layoutInBrackets,
             testCase "a declaration pragma opens the block of a module without a header" test_moduleBlockAtPragma,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
@@ -932,6 +933,29 @@ test_flatImportErrors =
       case flatParseModuleImports defaultConfig input of
         ParseErr importErrs -> assertEqual ("import errors of " <> show input) errs importErrs
         ParseOk imports -> assertFailure ("expected errors in the imports of " <> show input <> ", got: " <> show imports)
+
+-- | The span of a module without a header starts at the first token after the
+-- file-header pragmas. If there is no such token, it starts at the last pragma.
+test_moduleSpanAfterPragmas :: Assertion
+test_moduleSpanAfterPragmas =
+  mapM_
+    check
+    [ (pragmas <> "\nf = 1\n", (4, 1)),
+      (pragmas <> "import A\n", (3, 1)),
+      (pragmas <> ";f = 1\n", (3, 1)),
+      (pragmas <> "{ f = 1 }\n", (3, 1)),
+      (pragmas <> "{-# INLINE f #-}\nf = 1\n", (3, 1)),
+      (pragmas <> "module M where\nf = 1\n", (3, 1)),
+      (pragmas, (2, 1))
+    ]
+  where
+    pragmas = "{-# LANGUAGE CPP #-}\n{-# LANGUAGE GADTs #-}\n"
+    check (input, expected) = do
+      assertEqual ("main parser: " <> show input) ([], expected) (moduleStart <$> parseModule defaultConfig input)
+      assertEqual ("flat parser: " <> show input) ([], expected) (moduleStart <$> flatParseModule defaultConfig input)
+    moduleStart modu =
+      let SourceSpan {sourceSpanStartLine = line, sourceSpanStartCol = col} = moduleSourceSpan modu
+       in (line, col)
 
 -- | The flat parser must give errors at these lines and columns only. The
 -- module must have these imports and this count of declarations. The

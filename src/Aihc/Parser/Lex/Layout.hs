@@ -91,7 +91,16 @@ noteModuleLayoutBeforeToken st tok =
         TkLineComment -> st
         TkBlockComment -> st
         TkKeywordModule -> st {layoutModuleMode = ModuleLayoutAwaitWhere}
-        _ -> st {layoutModuleMode = ModuleLayoutDone, layoutPendingLayout = Just (PendingImplicitLayout ordinaryLayout)}
+        -- The module has no header, thus it starts at this token. Forget the
+        -- pragmas before it: the virtual @{@ then has the span of the token,
+        -- and the span of the module does not contain the pragmas. See
+        -- 'closeAnchor'.
+        _ ->
+          st
+            { layoutModuleMode = ModuleLayoutDone,
+              layoutPendingLayout = Just (PendingImplicitLayout ordinaryLayout),
+              layoutPrevTokenEndSpan = Nothing
+            }
     _ -> st
 
 {-# INLINE noteModuleLayoutAfterToken #-}

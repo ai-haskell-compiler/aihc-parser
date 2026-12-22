@@ -69,9 +69,10 @@ moduleParser = do
           then []
           else [DeclSourceSpan sp (DeclPragma p) | (sp, p) <- otherPragmas]
       startSpan
-        -- A virtual @{@ has the span of the token before it.
-        | isJust mHeader || first == start || lexTokenKind firstTok == TkSpecialLBrace = lexTokenSpan firstTok
-        | otherwise = lexTokenSpan (tokenAt env (first - 1))
+        -- A module with only pragmas starts at the last pragma. Each other
+        -- module starts at the first token after the pragmas.
+        | lexTokenKind firstTok == TkEOF && first > start = lexTokenSpan (tokenAt env (first - 1))
+        | otherwise = lexTokenSpan firstTok
   (errs, (imports, decls), explicitClose) <- moduleBlock $ do
     -- An item in the imports can be neither an import nor a declaration, as
     -- in @imprt A@. The import section then continues after the item. The

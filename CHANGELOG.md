@@ -13,16 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Start the source span of an implicit layout block at the token before the block.
+- Start the source span of a multi-way `if` with an implicit block at the `if` keyword.
   This change is in version 10.0.0.0, but the change log of that version did not have an entry for it.
-  Before, the virtual `{` had the span of the token after it. This changes the start of two source spans:
-  - A multi-way `if` with an implicit block starts at the `if` keyword. Before, it started at the first `|`.
-    The spans of the alternatives did not change. With explicit braces, the span still starts at the `{`.
-  - A module without a header, but with file-header pragmas such as `LANGUAGE`, starts at the last of these pragmas.
-    Before, it started at the first token after the pragmas.
+  Before, the span started at the first `|`. The spans of the alternatives did not change.
+  With explicit braces, the span still starts at the `{`.
 
 ### Fixed
 
+- Start the source span of a module without a header at the first token after the file-header pragmas, such as `LANGUAGE`.
+  In version 10.0.0.0, the span started at the last of these pragmas. The versions before it did not have this defect.
 - Do not give the warning `operator-whitespace-ext-conflict` for an operator directly after an empty implicit block.
   Before, `parseModuleWithWarnings` gave the warning for `case x of$y`. GHC gives no warning.
 - Give an error for a token directly after an import, as GHC does.
