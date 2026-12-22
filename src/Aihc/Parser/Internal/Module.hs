@@ -27,7 +27,7 @@ import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Import (importDeclParser, languagePragmaParser, moduleHeaderParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
 import Aihc.Parser.Syntax.Core (Decl, ImportDecl, Module (..))
-import Aihc.Parser.Types (ParserWarning, TokStream (..))
+import Aihc.Parser.Types (ParserWarning, TokStream (..), TokenWarnings (..))
 import Control.Monad (void, when)
 import Data.Maybe (isJust)
 import Text.Megaparsec qualified as MP
@@ -79,7 +79,7 @@ moduleParserWithWarnings = do
           moduleImports = imports,
           moduleDecls = decls
         },
-      reverse (tokStreamWarnings (MP.stateInput finalState))
+      reverse (tokenWarningsRecorded (tokStreamWarnings (MP.stateInput finalState)))
     )
 
 importDeclsWithRecovery :: TokParser [ImportDecl]
