@@ -18,7 +18,7 @@
   # file. This input is separate from `aihc`, so that a change to the
   # scripts does not change the `bench-aihc-base` corpus.
   inputs.aihc-nix = {
-    url = "github:ai-haskell-compiler/aihc/2c7475ada3fe43a5000c937e8d0c175fe95fad18";
+    url = "github:ai-haskell-compiler/aihc/0e7430f9a673b302abf698c4028b76f7df8b6dab";
     flake = false;
   };
 
@@ -35,6 +35,34 @@
       "aarch64-darwin"
     ];
     forAllSystems = nixpkgs.lib.genAttrs systems;
+    # The precompiled aihc of the latest release. The script of the aihc
+    # repository can have an older release, so the version and the hashes
+    # are here. The hashes come from the SHA256SUMS file of the release. The
+    # value is null for a system that has no release.
+    aihcRelease = pkgs: let
+      version = "1.0.2";
+      assets = {
+        aarch64-darwin = {
+          target = "apple-arm64";
+          sha256 = "510e276b267dd007dac615e4fcb7c8144fd562c268ce73c0a408dbae605967f3";
+        };
+        x86_64-linux = {
+          target = "linux-amd64";
+          sha256 = "1da5f04a98d4183ee9c6cc1dbd7f08cbb250b567d6e2b3920903b4ecc37b8d81";
+        };
+      };
+      asset = assets.${pkgs.stdenv.hostPlatform.system} or null;
+    in
+      if asset == null
+      then null
+      else
+        (import "${aihc-nix}/scripts/nix/aihc-release.nix" pkgs).overrideAttrs {
+          inherit version;
+          src = pkgs.fetchurl {
+            url = "https://github.com/ai-haskell-compiler/aihc/releases/download/v${version}/aihc-${version}-${asset.target}.gz";
+            inherit (asset) sha256;
+          };
+        };
     # aihc-parser-bench-aihc, compiled by the precompiled aihc of a
     # release. The release has executables for two systems only. For each
     # other system, the value is null, and the benchmark report has no
@@ -48,7 +76,7 @@
     #   aihc plan aihc-parser-bench-aihc --update
     #   aihc plan aihc-parser-bench-aihc --update --target linux-amd64
     aihcCompiledBench = pkgs: let
-      release = import "${aihc-nix}/scripts/nix/aihc-release.nix" pkgs;
+      release = aihcRelease pkgs;
       lockPackages = import "${aihc-nix}/scripts/nix/aihc-lock.nix" {
         inherit pkgs;
         aihc = release;
@@ -82,7 +110,7 @@
     # of the development shell. The value is null for a system that has no
     # release.
     aihcWithTools = pkgs: let
-      release = import "${aihc-nix}/scripts/nix/aihc-release.nix" pkgs;
+      release = aihcRelease pkgs;
       tools = [
         pkgs.llvmPackages.bintools
         pkgs.llvmPackages.clang

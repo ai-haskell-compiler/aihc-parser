@@ -728,9 +728,10 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
           -- the closing quote.
           case escapeAt (p + 2) of
             Escape q code
-              | code >= 0,
-                byteAt q == 39 ->
-                  charToken (q + 1) (chr code)
+              -- This is one guard with '&&', not two guards with a comma.
+              -- AIHC 1.0.2 makes incorrect code for two guards after a
+              -- pattern synonym if the result is an unboxed tuple.
+              | code >= 0 && byteAt q == 39 -> charToken (q + 1) (chr code)
               | otherwise -> needOldLexer p
       | b1 == 39 =
           -- @''@: a type name quote, or a form for the old lexer.
