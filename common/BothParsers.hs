@@ -12,9 +12,6 @@
 -- * both succeed and give the same AST, spans included, or
 -- * both fail. The error messages are not compared.
 --
--- If the flat parser does not support the input yet, only the
--- megaparsec parser runs.
---
 -- Each parse function also compares the tokens of the flat lexer with
 -- the tokens of the old lexer, without the comments. The token lists must
 -- be equal.
@@ -53,8 +50,7 @@ import Aihc.Parser hiding
   )
 import Aihc.Parser qualified as Megaparsec
 import Aihc.Parser.Internal.Flat
-  ( FlatResult (..),
-    flatParseDecl,
+  ( flatParseDecl,
     flatParseExpr,
     flatParseModule,
     flatParseModuleImports,
@@ -104,21 +100,19 @@ compareEntry ::
   (Eq a, Show a) =>
   String ->
   (ParserConfig -> Text -> ParseResult a) ->
-  (ParserConfig -> Text -> FlatResult (ParseResult a)) ->
+  (ParserConfig -> Text -> ParseResult a) ->
   ParserConfig ->
   Text ->
   ParseResult a
 compareEntry name megaparsec flat cfg input =
   let expected = megaparsec cfg input
+      actual = flat cfg input
    in checkTokens name cfg (applyImpliedExtensions (parserExtensions cfg)) input $
-        case flat cfg input of
-          FlatUnsupported _ -> expected
-          FlatParsed actual ->
-            case (expected, actual) of
-              (ParseOk a, ParseOk b)
-                | a == b -> expected
-              (ParseErr _, ParseErr _) -> expected
-              _ -> disagree name cfg input (showResult expected) (showResult actual)
+        case (expected, actual) of
+          (ParseOk a, ParseOk b)
+            | a == b -> expected
+          (ParseErr _, ParseErr _) -> expected
+          _ -> disagree name cfg input (showResult expected) (showResult actual)
 
 showResult :: (Show a) => ParseResult a -> String
 showResult result =
@@ -132,8 +126,7 @@ checkModule name cfg input expected@(errs, modu) =
     checkHeaderExtensions name cfg input $
       checkImports name cfg input expected $
         case flatParseModule cfg input of
-          FlatUnsupported _ -> expected
-          FlatParsed actual@(flatErrs, flatModu)
+          actual@(flatErrs, flatModu)
             | null errs && null flatErrs && modu == flatModu -> expected
             | not (null errs) && not (null flatErrs) -> expected
             | otherwise -> disagree name cfg input (show expected) (show actual)
@@ -165,10 +158,9 @@ checkImports name cfg input (errs, modu) value
   | not (null errs) = value
   | otherwise =
       case flatParseModuleImports cfg input of
-        FlatUnsupported _ -> value
-        FlatParsed (ParseOk actual)
+        ParseOk actual
           | actual == expected -> value
-        FlatParsed actual -> disagree (name <> " (imports)") cfg input (show expected) (showResult actual)
+        actual -> disagree (name <> " (imports)") cfg input (show expected) (showResult actual)
   where
     expected = (moduleHead modu, moduleImports modu)
     exts =

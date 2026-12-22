@@ -50,7 +50,7 @@ import Aihc.Parser.Bench.Prepare
     prepareSourceAndExtensions,
   )
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Internal.Flat (FlatResult (..), Tokens (..), flatModuleTokens, flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
+import Aihc.Parser.Internal.Flat (Tokens (..), flatModuleTokens, flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
 import Aihc.Parser.Syntax
   ( Extension (CPP),
     LanguageEdition (Haskell98Edition),
@@ -116,8 +116,7 @@ parseWithAihcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName
    in parsePrepared extensions preprocessedSource
 
 -- | Parse with the flat parser of aihc-parser, with control over CPP
--- preprocessing. A form that the flat parser does not support gives a
--- failure.
+-- preprocessing.
 --
 -- The error check runs all of the parser. Thus this function does not use
 -- 'rnf' on the module, and it does the same work as the functions for the
@@ -127,9 +126,8 @@ parseWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
       config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
    in case flatParseModule config preprocessedSource of
-        FlatUnsupported reason -> ParseFailure ("flat parser does not support: " ++ T.unpack reason)
-        FlatParsed ([], m) -> m `seq` ParseSuccess
-        FlatParsed (errs, _) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
+        ([], m) -> m `seq` ParseSuccess
+        (errs, _) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
 
 -- | Lex with the lexer of the flat parser (lexer-only mode). The
 -- tokens are the tokens that the flat parser parses, thus there is no
@@ -276,9 +274,8 @@ importsWithFlatExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langNa
   let (preprocessedSource, extensions) = prepareSourceAndExtensionsWithCpp noCpp includeMap filePath cabalExts cppOptions langName deps source
       config = Aihc.defaultConfig {Aihc.parserExtensions = extensions}
    in case flatParseModuleImports config preprocessedSource of
-        FlatUnsupported reason -> ParseFailure ("flat parser does not support: " ++ T.unpack reason)
-        FlatParsed (Aihc.ParseOk result) -> result `deepseq` ParseSuccess
-        FlatParsed (Aihc.ParseErr errs) -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
+        Aihc.ParseOk result -> result `deepseq` ParseSuccess
+        Aihc.ParseErr errs -> ParseFailure (Aihc.formatParseErrors "<bench>" (Just preprocessedSource) errs)
 
 -- | Parse the module header and the imports with haskell-src-exts.
 importsWithHseExtsWithCpp :: Bool -> Map FilePath Text -> FilePath -> [String] -> [String] -> Maybe String -> [Text] -> Text -> ParseResult

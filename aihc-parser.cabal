@@ -96,8 +96,6 @@ library data
 -- same AST. The test suite runs it next to the main parser. It has these
 -- limits:
 --
--- * It stops at a few rare forms with a pragma or a multi-way if. See
---   'FlatUnsupported'.
 -- * It stops at the first parse error, and gives only the position.
 -- * It gives no warnings and no token trace.
 --

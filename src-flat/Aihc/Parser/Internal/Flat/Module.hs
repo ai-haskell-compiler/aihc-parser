@@ -184,8 +184,7 @@ exportSpecListParser :: P [ExportSpec]
 exportSpecListParser = parens (exportSpecParser `sepEndBy` expectedTok TkSpecialComma)
 
 exportSpecParser :: P ExportSpec
-exportSpecParser = withSpanAnn ExportSourceSpan $ do
-  mWarning <- optional warningPragmaParser
+exportSpecParser = withSpanAnn ExportSourceSpan $ withPragma warningPragma $ \mWarning ->
   exportModuleParser mWarning <|> exportNameParser mWarning
 
 exportModuleParser :: Maybe Pragma -> P ExportSpec

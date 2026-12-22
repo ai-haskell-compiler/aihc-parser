@@ -7,9 +7,6 @@
 -- This module is a port of "Aihc.Parser.Internal.Decl". Each parser has the
 -- name of the megaparsec parser that it copies, and it makes the same AST
 -- with the same spans.
---
--- Each declaration form is ported. A form that the flat parser does
--- not support stops the parse with 'unsupported'.
 module Aihc.Parser.Internal.Flat.Decl
   ( declParser,
   )
@@ -26,7 +23,7 @@ import Aihc.Parser.Syntax
 import Control.Applicative qualified as A
 import Control.Monad (when)
 import Data.Char (isLower)
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -443,15 +440,14 @@ notDeriving = do
 -- | 'Aihc.Parser.Internal.Decl.bangTypeParserWith'.
 {-# INLINE bangTypeParserWith #-}
 bangTypeParserWith :: P Type -> P BangType
-bangTypeParserWith typeP = withSpan $ do
-  pragmas <- maybe [] pure <$> takePragma unpackPragma
+bangTypeParserWith typeP = withSpan $ withPragma unpackPragma $ \pragma -> do
   strict <- optionalTok TkPrefixBang
   isLazy <- optionalTok TkPrefixTilde
   ty <- typeP
   pure $ \span' ->
     BangType
       { bangSourceSpan = span',
-        bangPragmas = pragmas,
+        bangPragmas = maybeToList pragma,
         bangStrict = strict,
         bangLazy = isLazy,
         bangType = ty
@@ -543,8 +539,7 @@ standaloneDerivingDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordDeriving
   strategy <- optional derivingStrategyParser
   expectedTok TkKeywordInstance
-  overlapPragmas <- maybe [] pure <$> takePragma overlapPragma
-  warningText <- optional warningPragmaParser
+  (overlapPragmas, warningText) <- overlapAndWarningPragmas
   forallBinders <- optional explicitForallParser
   (context, derivingHead) <- declHeadWithOptionalContext typeInfixParser
   pure $
@@ -767,6 +762,12 @@ classDefaultSigItemParser = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkReservedDoubleColon
   ClassItemDefaultSig name <$> typeSignatureParser
 
+-- | The overlap pragma and the warning pragma after @instance@.
+overlapAndWarningPragmas :: P ([Pragma], Maybe Pragma)
+overlapAndWarningPragmas = do
+  (overlap, warning) <- takeTwoPragmas overlapPragma warningPragma
+  pure (maybeToList overlap, warning)
+
 -- | 'Aihc.Parser.Internal.Decl.instanceOverlapPragmaParser'.
 overlapPragma :: Pragma -> Maybe Pragma
 overlapPragma p =
@@ -778,8 +779,7 @@ overlapPragma p =
 instanceDeclParser :: P Decl
 instanceDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordInstance
-  overlapPragmas <- maybe [] pure <$> takePragma overlapPragma
-  warningText <- optional warningPragmaParser
+  (overlapPragmas, warningText) <- overlapAndWarningPragmas
   forallBinders <- optional explicitForallParser
   (context, instanceHead) <- declHeadWithOptionalContext typeInfixParser
   items <- whereClauseItemsParser instanceDeclItemParser <|> pure []
