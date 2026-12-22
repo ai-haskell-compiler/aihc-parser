@@ -44,7 +44,7 @@ jobs:
             ~/.cabal/packages
             ~/.cabal/store
           key: >-
-            cabal-store-${{ runner.os }}-${{ hashFiles('flake.lock',
+            cabal-store-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock',
             'cabal.project', '**/*.cabal') }}
           restore-keys: |
             cabal-store-${{ runner.os }}-
@@ -142,7 +142,7 @@ jobs:
         with:
           path: ~/.cache/aihc
           key: >-
-            aihc-store-${{ runner.os }}-${{ hashFiles('flake.lock',
+            aihc-store-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock',
             'tooling/aihc-parser-bench-aihc/aihc.lock') }}
           restore-keys: |
             aihc-store-${{ runner.os }}-

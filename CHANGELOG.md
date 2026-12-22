@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The span of a layout block that ends after a pragma on the same line, as in `f = do x {-# FOO #-}`, now ends at the pragma.
 - Make the flat parser give an error for a TH quote or a different bracket that comes directly after an empty block, as in `x = a where [| i |]`.
   The current parser and GHC also give an error.
+- Prevent a crash of the flat parser when AIHC 1.0.2 compiles it.
+  The program stopped at a character literal with an escape, such as `'\n'`, because of a defect in AIHC.
 
 ### Changed
 

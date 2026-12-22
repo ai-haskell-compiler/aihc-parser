@@ -4,6 +4,7 @@
 -- | Markdown report generation for relative Stackage parser benchmarks.
 module Aihc.Parser.Bench.Report
   ( ParserResult (..),
+    parseAihcMeasurement,
     renderParserRatioRow,
     runParserMeasurement,
     runReport,
@@ -42,6 +43,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.List (nub)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -93,7 +95,7 @@ runReport opts@ReportOptions {reportOutput, reportAihcCompiled} = do
   ghcParser <- benchmarkParserSubprocess opts ParserGhc
   aihcParser <- benchmarkParserSubprocess opts ParserAihc
   flatParser <- benchmarkParserSubprocess opts ParserFlat
-  aihcCompiledParser <- traverse (benchmarkAihcCompiled corpus) reportAihcCompiled
+  aihcCompiledParsers <- traverse (benchmarkAihcCompiled corpus) reportAihcCompiled
 
   commit <- currentCommit
   let markdown =
@@ -101,7 +103,7 @@ runReport opts@ReportOptions {reportOutput, reportAihcCompiled} = do
           opts
           corpus
           commit
-          ([ghcParser, aihcParser, flatParser] ++ maybe [] pure aihcCompiledParser)
+          ([ghcParser, aihcParser, flatParser] ++ fromMaybe [] aihcCompiledParsers)
   TIO.writeFile reportOutput markdown
   hPutStrLn stderr ("Wrote " ++ reportOutput)
 
@@ -211,30 +213,34 @@ benchmarkParserSubprocess ReportOptions {reportSnapshot, reportOffline} parser =
     (ExitSuccess, Nothing) -> fail ("invalid parser measurement output: " ++ out)
     (ExitFailure code, _) -> fail ("parser measurement failed with exit code " ++ show code)
 
--- | Measure aihc-parser compiled by AIHC.
+-- | Measure the main parser and the flat parser compiled by AIHC.
 --
 -- The executable cannot use the corpus code of this package, thus this
 -- function preprocesses the corpus and writes it to a file. Then it runs the
--- executable two times with @AIHC_RTS_STATS@ set: once to only read the
--- corpus, and once to read and parse it. The allocations of the parse are
--- the difference between the two runs. The peak heap is the peak of the
--- parse run.
-benchmarkAihcCompiled :: Corpus -> AihcCompiled -> IO ParserResult
+-- executable three times with @AIHC_RTS_STATS@ set: once to only read the
+-- corpus, and once for each parser to read and parse it. The allocations of
+-- a parse are the difference from the first run. The peak heap is the peak
+-- of the parse run.
+benchmarkAihcCompiled :: Corpus -> AihcCompiled -> IO [ParserResult]
 benchmarkAihcCompiled corpus AihcCompiled {aihcCompiledExe, aihcCompiledVersion} = do
   hPutStrLn stderr ("Preprocessing parser corpus with aihc-cpp for the AIHC " ++ aihcCompiledVersion ++ " build...")
   entries <- preprocessCorpus corpus
   withTempFile "aihc-bench-corpus" $ \corpusPath -> do
     LBS.writeFile corpusPath (encodeCorpus (map toCorpusEntry entries))
     (_, loadStats) <- runAihcCompiled "load" corpusPath
-    (nanos, parseStats) <- runAihcCompiled "parse" corpusPath
-    pure
-      ParserResult
-        { parserName = "AIHC (compiled by AIHC " ++ aihcCompiledVersion ++ ")",
-          parserNanos = nanos,
-          parserAllocatedBytes = max 0 (statsAllocatedBytes parseStats - statsAllocatedBytes loadStats),
-          parserPeakHeapBytes = statsPeakHeapBytes parseStats,
-          parserParsedFiles = Nothing
-        }
+    let measure name mode = do
+          ((nanos, parsedFiles), parseStats) <- runAihcCompiled mode corpusPath
+          pure
+            ParserResult
+              { parserName = name ++ " (compiled by AIHC " ++ aihcCompiledVersion ++ ")",
+                parserNanos = nanos,
+                parserAllocatedBytes = max 0 (statsAllocatedBytes parseStats - statsAllocatedBytes loadStats),
+                parserPeakHeapBytes = statsPeakHeapBytes parseStats,
+                parserParsedFiles = Just parsedFiles
+              }
+    mainParser <- measure "AIHC" "parse"
+    flatParser <- measure "AIHC flat parser" "parse-flat"
+    pure [mainParser, flatParser]
   where
     toCorpusEntry entry =
       CorpusEntry
@@ -243,7 +249,7 @@ benchmarkAihcCompiled corpus AihcCompiled {aihcCompiledExe, aihcCompiledVersion}
           corpusEntryExtensions = entryExtensions entry,
           corpusEntrySource = entryContents entry
         }
-    runAihcCompiled :: String -> FilePath -> IO (Integer, AihcStats)
+    runAihcCompiled :: String -> FilePath -> IO ((Integer, Int), AihcStats)
     runAihcCompiled mode corpusPath =
       withTempFile "aihc-rts-stats" $ \statsPath -> do
         environment <- getEnvironment
@@ -256,10 +262,18 @@ benchmarkAihcCompiled corpus AihcCompiled {aihcCompiledExe, aihcCompiledVersion}
         case exitCode of
           ExitFailure code -> fail (aihcCompiledExe ++ " " ++ mode ++ " failed with exit code " ++ show code)
           ExitSuccess -> pure ()
-        nanos <- maybe (fail ("invalid output from " ++ aihcCompiledExe ++ ": " ++ out)) pure (readMaybe out)
+        measurement <- maybe (fail ("invalid output from " ++ aihcCompiledExe ++ ": " ++ out)) pure (parseAihcMeasurement out)
         statsBytes <- BS.readFile statsPath
         stats <- either (fail . (("invalid AIHC runtime statistics: " ++) . show)) pure (decodeAihcStats statsBytes)
-        pure (nanos, stats)
+        pure (measurement, stats)
+
+-- | Read the output of the AIHC-compiled measurement program: the parse time
+-- in nanoseconds and the count of files that parsed without an error.
+parseAihcMeasurement :: String -> Maybe (Integer, Int)
+parseAihcMeasurement out =
+  case words out of
+    [nanos, parsedFiles] -> (,) <$> readMaybe nanos <*> readMaybe parsedFiles
+    _ -> Nothing
 
 -- | The runtime statistics that an AIHC-compiled program writes on exit.
 data AihcStats = AihcStats
@@ -407,12 +421,12 @@ renderReport ReportOptions {reportSnapshot, reportAihcCompiled} Corpus {corpusPa
            ]
         ++ map (renderParserRatioRow (parserBaseline "GHC (`ghc-lib-parser`)" parserResults)) parserResults
 
--- | The note about the row for aihc-parser compiled by AIHC.
+-- | The note about the rows for aihc-parser compiled by AIHC.
 aihcCompiledNote :: AihcCompiled -> [String]
 aihcCompiledNote AihcCompiled {aihcCompiledVersion} =
-  [ "The row \"compiled by AIHC\" runs the same `aihc-parser` code, compiled by `aihc build -O2` with AIHC "
+  [ "The rows \"compiled by AIHC\" run the same `aihc-parser` code, compiled by `aihc build -O2` with AIHC "
       ++ aihcCompiledVersion
-      ++ ". It reads the corpus after `aihc-cpp` in a separate process. Its allocations and peak heap come from the AIHC runtime statistics (`AIHC_RTS_STATS`), not from the GHC RTS. The allocations do not include the corpus load. Its peak heap is the largest occupied heap, which includes garbage that the AIHC collector has not yet collected. The GHC rows give the largest live heap after a major collection. Thus the peak heap column is not a direct comparison for this row.",
+      ++ ". Each row reads the corpus after `aihc-cpp` in a separate process. The allocations and the peak heap come from the AIHC runtime statistics (`AIHC_RTS_STATS`), not from the GHC RTS. The allocations do not include the corpus load. The peak heap is the largest occupied heap, which includes garbage that the AIHC collector has not yet collected. The GHC rows give the largest live heap after a major collection. Thus the peak heap column is not a direct comparison for these rows.",
     ""
   ]
 
