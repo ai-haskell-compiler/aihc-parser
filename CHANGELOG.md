@@ -11,6 +11,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Add `parseModuleWithWarnings` and `ParserWarning` to `Aihc.Parser.Flat`.
   For a module without errors, the flat parser gives the same warnings as the main parser.
 
+### Changed
+
+- Start the source span of an implicit layout block at the token before the block.
+  This change is in version 10.0.0.0, but the change log of that version did not have an entry for it.
+  Before, the virtual `{` had the span of the token after it. This changes the start of two source spans:
+  - A multi-way `if` with an implicit block starts at the `if` keyword. Before, it started at the first `|`.
+    The spans of the alternatives did not change. With explicit braces, the span still starts at the `{`.
+  - A module without a header, but with file-header pragmas such as `LANGUAGE`, starts at the last of these pragmas.
+    Before, it started at the first token after the pragmas.
+
 ### Fixed
 
 - Do not give the warning `operator-whitespace-ext-conflict` for an operator directly after an empty implicit block.
