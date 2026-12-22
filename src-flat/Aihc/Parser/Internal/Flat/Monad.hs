@@ -131,6 +131,7 @@ module Aihc.Parser.Internal.Flat.Monad
     bracedSemiSep1,
     plainSemiSep1,
     delimited,
+    importDelimited,
     withClassicIf,
     askEnv,
     skipToIndex,
@@ -185,6 +186,10 @@ data LayoutCtx
   | -- | Explicit braces, parentheses or brackets. The layout algorithm
     -- inserts no virtual token in this context.
     CtxOpaque
+  | -- | The parentheses of an import list. The field is the indentation of
+    -- the block that contains the import. The layout rule stays active in
+    -- these parentheses, as in GHC.
+    CtxImportList !Int
 
 -- | The keyword that opens a block. It gives the layout rules of the block.
 data BlockKind
@@ -521,6 +526,7 @@ hiddenFromGrant env grant i =
   case envLayout env of
     CtxImplicit indent semis depth : _ ->
       closedByToken env indent depth i || startsLayoutItem env indent semis i && afterVirtualSemi i /= grant
+    CtxImportList indent : _ -> atLineStartAt (envTokens env) i && colAtIndex env i <= indent
     _ -> False
 {-# INLINE hiddenFromGrant #-}
 
@@ -1129,6 +1135,16 @@ pushCtx ctx env = env {envLayout = ctx : envLayout env, envQuoteBlock = False}
 delimited :: P a -> P a
 delimited = P.local (pushCtx CtxOpaque)
 {-# INLINE delimited #-}
+
+-- | Run a parser in the parentheses of an import list. In an implicit layout
+-- block, a line at the indentation of the block ends the import. Call it
+-- after the opening token.
+importDelimited :: P a -> P a
+importDelimited = P.local $ \env ->
+  case envLayout env of
+    CtxImplicit indent _ _ : _ -> pushCtx (CtxImportList indent) env
+    CtxImportList _ : _ -> env
+    _ -> pushCtx CtxOpaque env
 
 -- | Run the part of a classic @if@ from the condition to the @else@ token.
 -- In this part, @then@ and @else@ do not close a block that a @do@ after

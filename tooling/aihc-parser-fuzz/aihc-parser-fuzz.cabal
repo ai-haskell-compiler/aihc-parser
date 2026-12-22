@@ -1,0 +1,27 @@
+cabal-version: 3.8
+name: aihc-parser-fuzz
+version: 0.1.0.0
+build-type: Simple
+license: Unlicense
+author: David Himmelstrup
+maintainer: lemmih@gmail.com
+category: Development
+synopsis: Fuzz target for aihc-parser
+description:
+  A program for the command @aihc fuzz@. It reads a module from its standard
+  input and fails when the megaparsec parser and the flat parser disagree, or
+  when a parser raises an exception. See README.md.
+
+extra-doc-files: README.md
+
+executable aihc-parser-fuzz
+  main-is: Main.hs
+  hs-source-dirs: app
+  build-depends:
+    aihc-parser:{aihc-parser, flat},
+    base >=4.19 && <5,
+    bytestring >=0.10.8 && <0.13,
+    text >=2.1.2 && <2.2,
+
+  ghc-options: -Wall
+  default-language: GHC2021

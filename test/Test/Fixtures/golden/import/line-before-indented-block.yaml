@@ -1,0 +1,8 @@
+extensions: []
+input: |
+  module M where
+    import Data.List (
+   sort)
+ast: |-
+status: fail
+reason: the line starts before the column of the module block
