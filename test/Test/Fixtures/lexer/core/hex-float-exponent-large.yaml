@@ -1,0 +1,9 @@
+# The lexer must not compute the power.
+extensions:
+  - HexFloatLiterals
+input: "0x1p18446744073709551617 0x1.8P-99999999999"
+tokens:
+  - 'TkFloat (FloatValue {floatSignificand = 1, floatExponent = 18446744073709551617, floatBase = FloatBase2}) TFractional'
+  - 'TkFloat (FloatValue {floatSignificand = 24, floatExponent = -100000000003, floatBase = FloatBase2}) TFractional'
+  - 'TkEOF'
+status: pass

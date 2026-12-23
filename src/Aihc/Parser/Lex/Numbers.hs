@@ -6,16 +6,14 @@ module Aihc.Parser.Lex.Numbers
     lexHexFloat,
     lexInt,
     lexIntBase,
-    maxFloatExponent,
     withOptionalMagicHashSuffix,
   )
 where
 
 import Aihc.Parser.Lex.Types
-import Aihc.Parser.Syntax.Core (Extension (ExtendedLiterals, MagicHash, NumericUnderscores), FloatType (..), NumericType (..))
+import Aihc.Parser.Syntax.Core (Extension (ExtendedLiterals, MagicHash, NumericUnderscores), FloatBase (..), FloatType (..), FloatValue (..), NumericType (..))
 import Data.Char (digitToInt, isAsciiLower, isAsciiUpper, isDigit, isHexDigit, isOctDigit)
 import Data.Maybe (fromMaybe)
-import Data.Ratio ((%))
 import Data.Text (Text, pattern (:<))
 import Data.Text qualified as T
 import Numeric (readHex, readInt, readOct)
@@ -67,7 +65,7 @@ lexHexFloat env st =
                   expo = fromMaybe "" mExpo
                   fracDigits = fromMaybe "" mFrac
                   raw = "0" <> T.singleton x <> intDigits <> dotAndFrac <> expo
-                  value = parseHexFloatLiteral (T.unpack intDigits) (T.unpack fracDigits) (T.unpack expo)
+                  value = parseHexFloatLiteral intDigits fracDigits expo
                   (tokTxt, tokKind, st') =
                     lexFloatSuffix env st raw value
                in Just (mkToken st st' tokTxt tokKind, st')
@@ -161,22 +159,13 @@ lexIntSuffix env st raw n =
 
 -- | Parse optional MagicHash and ExtendedLiterals suffix for floats.
 -- Handles: (nothing), #, ##
--- The value is 'Nothing' if the exponent is too large.
-lexFloatSuffix :: LexerEnv -> LexerState -> Text -> Maybe Rational -> (Text, LexTokenKind, LexerState)
-lexFloatSuffix env st raw mValue =
+lexFloatSuffix :: LexerEnv -> LexerState -> Text -> FloatValue -> (Text, LexTokenKind, LexerState)
+lexFloatSuffix env st raw value =
   let st' = advanceChars raw st
-      float ty = maybe (TkError "the exponent of the literal is too large") (`TkFloat` ty) mValue
    in case magicHashSuffix env st' of
-        Just ("##", st'') -> (raw <> "##", float TDoubleHash, st'')
-        Just ("#", st'') -> (raw <> "#", float TFloatHash, st'')
-        _ -> (raw, float TFractional, st')
-
--- | The largest absolute value of the exponent of a float literal. The value
--- of the literal is an exact 'Rational', so its size increases with the
--- exponent. Without a limit, a literal such as @1e-9999999999@ uses all the
--- time and the memory.
-maxFloatExponent :: Integer
-maxFloatExponent = 100000
+        Just ("##", st'') -> (raw <> "##", TkFloat value TDoubleHash, st'')
+        Just ("#", st'') -> (raw <> "#", TkFloat value TFloatHash, st'')
+        _ -> (raw, TkFloat value TFractional, st')
 
 -- | Parse an ExtendedLiterals type suffix after the initial '#'.
 -- Returns (NumericType, length of type name without the '#').
@@ -294,85 +283,39 @@ readOctLiteral = readBaseLiteral "octal" readOct
 readBinLiteral :: Text -> Integer
 readBinLiteral = readBaseLiteral "binary" (readInt 2 (`elem` ("01" :: String)) digitToInt)
 
--- | The value of a decimal float, or 'Nothing' if the exponent is too large.
-parseDecimalFloatLiteral :: Text -> Maybe Rational
+-- | The value of a decimal float. The text has no underscores.
+parseDecimalFloatLiteral :: Text -> FloatValue
 parseDecimalFloatLiteral txt =
-  case parseSignedDecimalRational txt of
-    Just value -> value
-    Nothing -> error ("invalid decimal float literal: " ++ T.unpack txt)
-
-parseSignedDecimalRational :: Text -> Maybe (Maybe Rational)
-parseSignedDecimalRational txt = do
-  let (sign, unsigned) =
-        case T.uncons txt of
-          Just ('-', rest) -> (-1, rest)
-          Just ('+', rest) -> (1, rest)
-          _ -> (1, txt)
-      (mantissaTxt, exponentTxt0) = T.break (`elem` ['e', 'E']) unsigned
-      exponentTxt = T.drop 1 exponentTxt0
-  mantissa <- parseDecimalMantissa mantissaTxt
-  exponentN <-
-    if T.null exponentTxt0
-      then Just 0
-      else parseSignedInteger exponentTxt
-  pure $
-    if abs exponentN > maxFloatExponent
-      then Nothing
-      else Just (applyDecimalExponent (fromInteger sign * mantissa) exponentN)
-
-parseDecimalMantissa :: Text -> Maybe Rational
-parseDecimalMantissa txt = do
-  let (whole, frac0) = T.break (== '.') txt
+  let (mantissa, expo) = T.break (`elem` ['e', 'E']) txt
+      (whole, frac0) = T.break (== '.') mantissa
       frac = T.drop 1 frac0
-  if T.null whole && T.null frac
-    then Nothing
-    else do
-      wholeDigits <- parseDecimalDigits whole
-      fracDigits <- parseDecimalDigits frac
-      let fracScale = 10 ^ T.length frac
-      pure ((wholeDigits * fracScale + fracDigits) % fracScale)
+   in FloatValue
+        { floatSignificand = readDecimalDigits (whole <> frac),
+          floatExponent = readExponent expo - toInteger (T.length frac),
+          floatBase = FloatBase10
+        }
 
-parseDecimalDigits :: Text -> Maybe Integer
-parseDecimalDigits digits
-  | T.null digits = Just 0
-  | T.all isDigit digits = readMaybe (T.unpack digits)
-  | otherwise = Nothing
+-- | The value of a hexadecimal float, from the digits of the whole part, the
+-- digits of the fraction, and the exponent with its marker.
+parseHexFloatLiteral :: Text -> Text -> Text -> FloatValue
+parseHexFloatLiteral intDigits fracDigits expo =
+  FloatValue
+    { floatSignificand = T.foldl' (\acc d -> acc * 16 + toInteger (digitToInt d)) 0 (intDigits <> fracDigits),
+      floatExponent = readExponent expo - 4 * toInteger (T.length fracDigits),
+      floatBase = FloatBase2
+    }
 
-parseSignedInteger :: Text -> Maybe Integer
-parseSignedInteger digits =
-  case T.uncons digits of
-    Just ('+', rest) -> parseDecimalDigits rest
-    Just ('-', rest) -> negate <$> parseDecimalDigits rest
-    _ -> parseDecimalDigits digits
+-- | The value of an exponent with its marker, such as @e-5@ or @p3@. The
+-- value of an empty text is 0.
+readExponent :: Text -> Integer
+readExponent expo =
+  case T.drop 1 expo of
+    '-' :< digits -> negate (readDecimalDigits digits)
+    '+' :< digits -> readDecimalDigits digits
+    digits -> readDecimalDigits digits
 
-applyDecimalExponent :: Rational -> Integer -> Rational
-applyDecimalExponent value exponentN
-  | exponentN >= 0 = value * fromInteger (10 ^ exponentN)
-  | otherwise = value / fromInteger (10 ^ negate exponentN)
-
--- | The value of a hexadecimal float, or 'Nothing' if the exponent is too
--- large.
-parseHexFloatLiteral :: String -> String -> String -> Maybe Rational
-parseHexFloatLiteral intDigits fracDigits expo
-  | abs exponentN > maxFloatExponent = Nothing
-  | otherwise = Just ((parseHexDigits intDigits + parseHexFraction fracDigits) * (2 ^^ exponentN))
-  where
-    exponentN = exponentValue expo
-
-parseHexDigits :: String -> Rational
-parseHexDigits = foldl (\acc d -> acc * 16 + fromIntegral (digitToInt d)) 0
-
-parseHexFraction :: String -> Rational
-parseHexFraction ds =
-  sum [fromIntegral (digitToInt d) % (16 ^ i) | (d, i) <- zip ds [1 :: Integer ..]]
-
-exponentValue :: String -> Integer
-exponentValue expo =
-  case expo of
-    _ : '-' : ds | not (null ds) -> negate (fromMaybe 0 (readMaybe ds))
-    _ : '+' : ds | not (null ds) -> fromMaybe 0 (readMaybe ds)
-    _ : ds | not (null ds) -> fromMaybe 0 (readMaybe ds)
-    _ -> 0
+readDecimalDigits :: Text -> Integer
+readDecimalDigits digits = fromMaybe 0 (readMaybe (T.unpack digits))
 
 withOptionalMagicHashSuffix ::
   Int ->

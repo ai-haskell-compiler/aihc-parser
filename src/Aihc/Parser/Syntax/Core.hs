@@ -106,7 +106,11 @@ module Aihc.Parser.Syntax.Core
     Type (..),
     TupleFlavor (..),
     TypeSyntaxForm (..),
+    FloatBase (..),
     FloatType (..),
+    FloatValue (..),
+    floatValueToRational,
+    negateFloatValue,
     NumericType (..),
     TypeLiteral (..),
     TypePromotion (..),
@@ -1385,7 +1389,7 @@ data Literal
   | -- | @1@, @1#@, @1#Word8@
     LitInt Integer NumericType Text
   | -- | @1.0@, @1.0#@, @1.0##@
-    LitFloat Rational FloatType Text
+    LitFloat FloatValue FloatType Text
   | -- | @'x'@
     LitChar Char Text
   | -- | @'x'#@
@@ -1633,6 +1637,88 @@ data FloatType
   | TFloatHash
   | TDoubleHash
   deriving (Eq, Ord, Show, Read)
+
+-- | The base of the exponent of a float literal.
+data FloatBase
+  = -- | A hexadecimal float, such as @0x1.8p3@.
+    FloatBase2
+  | -- | A decimal float, such as @1.5e3@.
+    FloatBase10
+  deriving (Eq, Ord, Show, Read)
+
+-- | The value of a float literal: the significand, multiplied by the base to
+-- the power of the exponent.
+-- Examples: @1.5e3@ is @FloatValue 15 2 FloatBase10@, and @0x1.8p3@ is
+-- @FloatValue 24 (-1) FloatBase2@.
+--
+-- The value does not contain the computed power. Thus a short literal with a
+-- very large exponent, such as @1e-99999999999@, uses little time and memory.
+-- Use 'floatValueToRational' to compute the number.
+--
+-- Two values are equal if they are the same number. For example, @1.0@,
+-- @1.00@, @10e-1@, and @0x1p0@ are equal. The comparison does not compute the
+-- power. The 'Ord' instance agrees with this equality, but its order is not
+-- the order of the numbers.
+data FloatValue = FloatValue
+  { floatSignificand :: Integer,
+    floatExponent :: Integer,
+    floatBase :: FloatBase
+  }
+  deriving (Show, Read)
+
+instance Eq FloatValue where
+  x == y
+    | floatBase x == floatBase y && floatExponent x == floatExponent y =
+        floatSignificand x == floatSignificand y
+    | otherwise = floatNormalForm x == floatNormalForm y
+
+instance Ord FloatValue where
+  compare x y = compare (floatNormalForm x) (floatNormalForm y)
+
+-- | The exact number. The size of the result increases with the exponent.
+-- Thus a very large exponent can use all the time and the memory. If the
+-- input is not trusted, examine 'floatExponent' first.
+floatValueToRational :: FloatValue -> Rational
+floatValueToRational (FloatValue mantissa expo base)
+  | mantissa == 0 = 0
+  | otherwise = fromInteger mantissa * (baseNumber ^^ expo)
+  where
+    baseNumber =
+      case base of
+        FloatBase2 -> 2
+        FloatBase10 -> 10
+
+-- | Change the sign of the number.
+negateFloatValue :: FloatValue -> FloatValue
+negateFloatValue value = value {floatSignificand = negate (floatSignificand value)}
+
+-- | The exponent of 2, the exponent of 5, and the remaining factor, which
+-- keeps the sign. Each number has only one such form.
+floatNormalForm :: FloatValue -> (Integer, Integer, Integer)
+floatNormalForm (FloatValue mantissa expo base)
+  | mantissa == 0 = (0, 0, 0)
+  | otherwise = (twos + expo, fives + fiveExpo, rest)
+  where
+    (twos, odd') = removeFactor 2 mantissa
+    (fives, rest) = removeFactor 5 odd'
+    fiveExpo =
+      case base of
+        FloatBase2 -> 0
+        FloatBase10 -> expo
+
+-- | Divide a number by a factor as many times as possible. The number must
+-- not be zero. The result is the count of the divisions and the remaining
+-- number. The function squares the factor at each level, thus the count of
+-- the divisions that it does is logarithmic.
+removeFactor :: Integer -> Integer -> (Integer, Integer)
+removeFactor factor n =
+  case n `quotRem` factor of
+    (q, 0) ->
+      let (count, rest) = removeFactor (factor * factor) q
+       in case rest `quotRem` factor of
+            (q', 0) -> (2 * count + 2, q')
+            _ -> (2 * count + 1, rest)
+    _ -> (0, n)
 
 -- | Whether list, tuple, and constructor syntax is promoted with a leading quote.
 -- Examples: @Maybe@ versus @'Just@, @[a]@ versus @'[a]@.
@@ -2166,7 +2252,7 @@ data Expr
   | -- | @1@, @1#@, @1#Word8@
     EInt Integer NumericType Text
   | -- | @1.0@, @1.0#@, @1.0##@
-    EFloat Rational FloatType Text
+    EFloat FloatValue FloatType Text
   | -- | @'x'@
     EChar Char Text
   | -- | @'x'#@

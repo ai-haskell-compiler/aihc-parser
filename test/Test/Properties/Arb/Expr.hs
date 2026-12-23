@@ -26,11 +26,13 @@ import Test.Properties.Arb.Identifiers
     genTenths,
     genVarId,
     genVarName,
+    renderTenths,
     showHex,
     shrinkFloat,
     shrinkName,
     shrinkQualifier,
     shrinkUnqualifiedName,
+    tenthsFloat,
   )
 import Test.Properties.Arb.Pattern (genPattern, shrinkPattern)
 import {-# SOURCE #-} Test.Properties.Arb.Type (genType, shrinkType)
@@ -425,7 +427,7 @@ mkHexExpr :: Integer -> Expr
 mkHexExpr value = EInt value TInteger ("0x" <> T.pack (showHex value))
 
 mkFloatExpr :: Rational -> Expr
-mkFloatExpr value = EFloat value TFractional (renderFloat value)
+mkFloatExpr value = EFloat (tenthsFloat value) TFractional (renderTenths value)
 
 mkCharExpr :: Char -> Expr
 mkCharExpr value = EChar value (T.pack (show value))
@@ -442,9 +444,6 @@ mkStringHashExpr value = EStringHash value (T.pack (show (T.unpack value)) <> "#
 -- | Create an integer expression with canonical representation.
 mkIntExpr :: Integer -> Expr
 mkIntExpr value = EInt value TInteger (T.pack (show value))
-
-renderFloat :: Rational -> T.Text
-renderFloat value = T.pack (show (fromRational value :: Double))
 
 shrinkOverloadedLabel :: Text -> Text -> [String]
 shrinkOverloadedLabel value raw

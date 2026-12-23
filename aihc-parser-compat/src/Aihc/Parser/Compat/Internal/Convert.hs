@@ -11,7 +11,7 @@ where
 
 import Aihc.Parser.Syntax qualified as A
 import Data.ByteString.Char8 qualified as BS
-import Data.Char (GeneralCategory (..), generalCategory, isDigit)
+import Data.Char (GeneralCategory (..), generalCategory)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text qualified as T
@@ -752,7 +752,7 @@ integerExpr value numeric raw =
     A.TWord32Hash -> HsLit noExtField (HsWord32Prim NoSourceText value)
     A.TWord64Hash -> HsLit noExtField (HsWord64Prim NoSourceText value)
 
-floatExpr :: Rational -> A.FloatType -> T.Text -> HsExpr GhcPs
+floatExpr :: A.FloatValue -> A.FloatType -> T.Text -> HsExpr GhcPs
 floatExpr value floatTy raw =
   let lit = fractionalLit value raw
    in case floatTy of
@@ -760,32 +760,12 @@ floatExpr value floatTy raw =
         A.TFloatHash -> HsLit noExtField (HsFloatPrim noExtField lit)
         A.TDoubleHash -> HsLit noExtField (HsDoublePrim noExtField lit)
 
-fractionalLit :: Rational -> T.Text -> FractionalLit
-fractionalLit value raw =
-  FL (sourceText raw) False significand' exponent' Base10
-  where
-    exponent' = fractionalExponent raw
-    significand' = value / (10 ^^ exponent')
-
-fractionalExponent :: T.Text -> Integer
-fractionalExponent raw =
-  explicitExponent - fromIntegral fractionalDigits
-  where
-    token = filter (/= '_') (T.unpack raw)
-    tokenSignificand = takeWhile (\c -> c /= 'e' && c /= 'E' && c /= '#') token
-    exponentText =
-      case dropWhile (\c -> c /= 'e' && c /= 'E') token of
-        [] -> ""
-        (_ : rest) -> takeWhile exponentChar rest
-    explicitExponent =
-      case reads exponentText of
-        [(value, "")] -> value
-        _ -> 0
-    fractionalDigits =
-      case dropWhile (/= '.') tokenSignificand of
-        [] -> 0
-        (_ : rest) -> length (takeWhile isDigit rest)
-    exponentChar c = c == '+' || c == '-' || isDigit c
+fractionalLit :: A.FloatValue -> T.Text -> FractionalLit
+fractionalLit (A.FloatValue mantissa expo base) raw =
+  FL (sourceText raw) False (fromInteger mantissa) expo $
+    case base of
+      A.FloatBase2 -> Base2
+      A.FloatBase10 -> Base10
 
 tupleExpr :: A.TupleFlavor -> [Maybe A.Expr] -> HsExpr GhcPs
 tupleExpr flavor elems =
@@ -1010,7 +990,7 @@ numLitPat value numeric raw =
       HsLit _ lit -> LitPat noExtField lit
       _ -> NPat noAnn (lA (mkHsIntegral (mkIntegralLit value))) Nothing noSyntaxExpr
 
-floatLitPat :: Rational -> A.FloatType -> T.Text -> Pat GhcPs
+floatLitPat :: A.FloatValue -> A.FloatType -> T.Text -> Pat GhcPs
 floatLitPat value floatTy raw =
   case floatExpr value floatTy raw of
     HsLit _ lit -> LitPat noExtField lit

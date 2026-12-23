@@ -1,0 +1,7 @@
+extensions:
+  - HexFloatLiterals
+input: |
+  0x1.8p-99999999999
+ast: |-
+  EFloat 24p-100000000003 TFractional
+status: pass

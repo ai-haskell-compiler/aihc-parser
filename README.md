@@ -8,9 +8,8 @@
 expressions, patterns, and types into an AST, and can pretty-print that AST
 back to source code.
 
-Its goal is to accept exactly the same Haskell as GHC. One known difference is
-that it rejects a float literal with an exponent of more than 100000, or less
-than -100000. If you find a different one, please report it.
+Its goal is to accept exactly the same Haskell as GHC. If you find a
+difference, please report it.
 
 ## Status
 

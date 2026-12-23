@@ -124,7 +124,11 @@ deriving instance Generic TypeLiteral
 
 deriving instance Generic NumericType
 
+deriving instance Generic FloatBase
+
 deriving instance Generic FloatType
+
+deriving instance Generic FloatValue
 
 deriving instance Generic TypePromotion
 

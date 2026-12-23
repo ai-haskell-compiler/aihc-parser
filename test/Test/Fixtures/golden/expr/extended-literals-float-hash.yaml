@@ -2,5 +2,5 @@ extensions: [ExtendedLiterals, MagicHash]
 input: |
   10.3#
 ast: |-
-  EFloat 103 % 10 TFloatHash
+  EFloat 103e-1 TFloatHash
 status: pass

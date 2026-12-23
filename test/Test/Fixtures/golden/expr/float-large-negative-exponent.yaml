@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  1e-99999999999
+ast: |-
+  EFloat 1e-99999999999 TFractional
+status: pass
