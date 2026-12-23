@@ -24,7 +24,7 @@ module Aihc.Parser.Types
     ParseErrorBundle,
     ParseResult (..),
     rebuildStream,
-    sourcePosSpan,
+    startOfInputSpan,
     ParserConfig (..),
     ParserWarning (..),
     TokenWarnings (..),
@@ -43,7 +43,7 @@ import Aihc.Parser.Lex
     readModuleHeaderExtensions,
     scanAllTokens,
   )
-import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, Pragma (..), SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
+import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, Pragma (..), SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndOffset, sourceSpanStartOffset, pattern SourceSpan)
 import Control.Applicative ((<|>))
 import Data.Char (isAlphaNum)
 import Data.Maybe (isJust, listToMaybe)
@@ -260,6 +260,7 @@ takeTokStreamPragma pragmaSpan pragma pendingPragmas ts =
               { lexTokenKind = TkPragma pragma,
                 lexTokenText = pragmaRawText pragma,
                 lexTokenSpan = pragmaSpan,
+                lexTokenStartCol = 0,
                 lexTokenOrigin = FromSource,
                 lexTokenAtLineStart = False
               }
@@ -566,19 +567,10 @@ rebuildStream :: (a -> TokStream) -> a -> TokStream
 rebuildStream build = build
 {-# NOINLINE rebuildStream #-}
 
--- | The zero-width span at a Megaparsec source position, such as the initial
--- position of a parse. Used when a stream has no token to locate something at.
-sourcePosSpan :: MP.SourcePos -> SourceSpan
-sourcePosSpan pos =
-  SourceSpan
-    { sourceSpanSourceName = T.pack (MP.sourceName pos),
-      sourceSpanStartLine = MP.unPos (MP.sourceLine pos),
-      sourceSpanStartCol = MP.unPos (MP.sourceColumn pos),
-      sourceSpanEndLine = MP.unPos (MP.sourceLine pos),
-      sourceSpanEndCol = MP.unPos (MP.sourceColumn pos),
-      sourceSpanStartOffset = 0,
-      sourceSpanEndOffset = 0
-    }
+-- | The empty span at the start of the input. Used when a stream has no
+-- token to locate something at.
+startOfInputSpan :: SourceSpan
+startOfInputSpan = SourceSpan 0 0
 
 -- | Run a token parser from the start of a stream.
 --

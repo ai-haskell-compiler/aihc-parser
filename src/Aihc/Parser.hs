@@ -1,5 +1,4 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE PatternSynonyms #-}
 
 -- |
 -- Module      : Aihc.Parser
@@ -47,7 +46,8 @@ import Aihc.Parser.Internal.Pattern (patternParser)
 import Aihc.Parser.Internal.Type (typeParser, typeSignatureParser)
 import Aihc.Parser.Lex (LexTokenKind (..))
 import Aihc.Parser.Pretty ()
-import Aihc.Parser.Syntax (Decl, Expr, Extension, Module (..), Pattern, SourceSpan, Type, applyImpliedExtensions, noSourceSpan, sourceSpanEndCol, sourceSpanSourceName, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset, pattern SourceSpan)
+import Aihc.Parser.SourceMap (SourceLocation (..), locateSpan, mkSourceMap)
+import Aihc.Parser.Syntax (Decl, Expr, Extension, Module (..), Pattern, SourceSpan, Type, applyImpliedExtensions, noSourceSpan, sourceSpanStartOffset)
 import Aihc.Parser.Types
 import Data.ByteString qualified as BS
 import Data.List qualified as List
@@ -209,7 +209,7 @@ parseModuleWith :: (TokStream -> TokStream) -> ParserConfig -> Text -> ([(Source
 parseModuleWith prepare cfg input =
   case runTokStreamParser parser sourceName (prepare (mkTokStreamModule sourceName exts input)) of
     Left bundle ->
-      ( parseErrorBundleToSpannedText sourceName errorStream bundle,
+      ( parseErrorBundleToSpannedText errorStream bundle,
         Module
           { moduleSourceSpan = noSourceSpan,
             moduleHead = Nothing,
@@ -221,7 +221,7 @@ parseModuleWith prepare cfg input =
         []
       )
     Right (errs, modu, trace, warnings) ->
-      (parseErrorsToSpannedText sourceName errorStream errs, modu, trace, warnings)
+      (parseErrorsToSpannedText errorStream errs, modu, trace, warnings)
   where
     sourceName = parserSourceName cfg
     exts = applyImpliedExtensions (parserExtensions cfg)
@@ -238,52 +238,48 @@ parseModuleWith prepare cfg input =
 runEntry :: (FilePath -> [Extension] -> Text -> TokStream) -> TokParser a -> ParserConfig -> Text -> ParseResult a
 runEntry mkStream parser cfg input =
   case runTokStreamParser parser sourceName (mkStream sourceName exts input) of
-    Left bundle -> ParseErr (parseErrorBundleToSpannedText sourceName (rebuildStream (\(name, es, src) -> mkStream name es src) (sourceName, exts, input)) bundle)
+    Left bundle -> ParseErr (parseErrorBundleToSpannedText (rebuildStream (\(name, es, src) -> mkStream name es src) (sourceName, exts, input)) bundle)
     Right parsed -> ParseOk parsed
   where
     sourceName = parserSourceName cfg
     exts = applyImpliedExtensions (parserExtensions cfg)
 
 -- | Pretty-print a list of spanned parse errors with source context.
+--
+-- The spans must come from the given source. To find a @LINE@ or @COLUMN@
+-- directive, this function lexes the source with the extensions of the module
+-- header only.
 formatParseErrors :: FilePath -> Maybe Text -> [(SourceSpan, Text)] -> String
 formatParseErrors sourceName mSource errs =
-  let opts = defaultLayoutOptions
-      blocks =
-        map
-          ( \(srcSpan, msg) ->
-              renderString
-                ( layoutPretty opts $
-                    case (srcSpan, mSource) of
-                      (ss, Just source) ->
-                        vcat [renderSourceReference source ss, pretty msg]
-                      _ ->
-                        vcat [pretty sourceName, pretty msg]
-                )
-          )
-          errs
-   in List.intercalate "\n\n" blocks
+  List.intercalate "\n\n" (map (renderString . layoutPretty defaultLayoutOptions . block) errs)
+  where
+    located = fmap (\source -> (source, mkSourceMap defaultConfig {parserSourceName = sourceName} source)) mSource
+    block (srcSpan, msg) =
+      case located of
+        Just (source, sourceMap)
+          | Just location <- locateSpan sourceMap srcSpan ->
+              vcat [renderSourceReference source (sourceSpanStartOffset srcSpan) location, pretty msg]
+        _ -> vcat [pretty sourceName, pretty msg]
 
--- renderSourceReference "x = 1" (SourceSpan "<input>" 1 5 1 6 4 5) = """
--- <input>:1:5:
--- 1 | x = 1
---   |     ^
--- """
--- renderSourceReference "module where" (SourceSpan "<input>" 1 8 1 13 7 12) = """
--- <input>:1:8:
--- 1 | module where
---   |        ^^^^^
--- """
-renderSourceReference :: Text -> SourceSpan -> Doc ann
-renderSourceReference source srcSpan =
-  let SourceSpan {sourceSpanSourceName = renderedOrigin, sourceSpanStartLine = lineNo, sourceSpanStartCol = colNo, sourceSpanEndCol = endCol, sourceSpanStartOffset} = srcSpan
-      srcLine = extractSourceLineByOffset source sourceSpanStartOffset
+-- | Show the source line of a location. The second argument is the byte offset
+-- of the start of the location. For example, the location at column 5 to 6 of
+-- @x = 1@ gives:
+--
+-- > <input>:1:5:
+-- > 1 | x = 1
+-- >   |     ^
+renderSourceReference :: Text -> Int -> SourceLocation -> Doc ann
+renderSourceReference source startOffset location =
+  let lineNo = locationStartLine location
+      colNo = locationStartCol location
+      srcLine = extractSourceLineByOffset source startOffset
       lineNoText = show lineNo
       markerPrefix = replicate (length lineNoText) ' ' ++ " | "
       markerStart = max 0 (colNo - 1)
-      markerLen = max 1 (endCol - colNo)
+      markerLen = max 1 (locationEndCol location - colNo)
       marker = replicate markerStart ' ' ++ replicate markerLen '^'
       header =
-        pretty renderedOrigin <> colon <> pretty lineNo <> colon <> pretty colNo <> colon
+        pretty (locationSourceName location) <> colon <> pretty lineNo <> colon <> pretty colNo <> colon
    in vcat
         [ header,
           pretty (lineNoText ++ " | " ++ srcLine),

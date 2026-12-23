@@ -127,7 +127,8 @@ genLexToken = do
   span' <- genSourceSpan
   tokenOrigin <- elements [FromSource, InsertedLayout]
   atLineStart <- arbitrary
-  pure LexToken {lexTokenKind = kind, lexTokenText = tokenText, lexTokenSpan = span', lexTokenOrigin = tokenOrigin, lexTokenAtLineStart = atLineStart}
+  startCol <- chooseInt (0, 200)
+  pure LexToken {lexTokenKind = kind, lexTokenText = tokenText, lexTokenSpan = span', lexTokenStartCol = startCol, lexTokenOrigin = tokenOrigin, lexTokenAtLineStart = atLineStart}
 
 shrinkLexToken :: LexToken -> [LexToken]
 shrinkLexToken token =
@@ -333,29 +334,14 @@ genQuoterText =
 
 genSourceSpan :: Gen SourceSpan
 genSourceSpan = do
-  sourceName <- elements ["<input>", "source", "generated.h"]
-  startLine <- chooseInt (1, 200)
-  startCol <- chooseInt (1, 200)
-  endLine <- chooseInt (startLine, startLine + 5)
-  endCol <-
-    if endLine == startLine
-      then chooseInt (startCol, startCol + 10)
-      else chooseInt (1, 200)
   startOffset <- chooseInt (0, 4000)
   endOffset <- chooseInt (startOffset, startOffset + 200)
-  pure (SourceSpan sourceName startLine startCol endLine endCol startOffset endOffset)
+  pure (SourceSpan startOffset endOffset)
 
 shrinkSourceSpan :: SourceSpan -> [SourceSpan]
-shrinkSourceSpan span' =
-  case span' of
-    SourceSpan sourceName sl sc el ec startOffset endOffset ->
-      [ SourceSpan sourceName sl' sc' el' ec' startOffset' endOffset'
-      | (sl', sc', el', ec', startOffset', endOffset') <- shrink (sl, sc, el, ec, startOffset, endOffset),
-        sl' >= 1,
-        sc' >= 1,
-        el' >= sl',
-        ec' >= 1,
-        el' > sl' || ec' >= sc',
-        startOffset' >= 0,
-        endOffset' >= startOffset'
-      ]
+shrinkSourceSpan (SourceSpan startOffset endOffset) =
+  [ SourceSpan startOffset' endOffset'
+  | (startOffset', endOffset') <- shrink (startOffset, endOffset),
+    startOffset' >= 0,
+    endOffset' >= startOffset'
+  ]

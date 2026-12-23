@@ -101,7 +101,7 @@ where
 
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
 import Aihc.Parser.Syntax.Core
-import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, sourcePosSpan, takeTokStreamPragma, tokStreamExtensionSet)
+import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, takeTokStreamPragma, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
 import Data.Functor (($>))
@@ -685,7 +685,7 @@ stringTextParser =
 -- tokens after it, through the lazy raw token list and 'tokStreamNext'. Thus
 -- a span thunk that holds a stream keeps the remainder of the file alive
 -- until something forces the span.
-data SpanStart = SpanStart !MP.SourcePos !(Maybe SourceSpan) !Int
+data SpanStart = SpanStart !(Maybe SourceSpan) !Int
 
 -- | The end of a range of consumed tokens: the span of the last consumed
 -- token, and the offset. Like 'SpanStart', it holds no 'TokStream'.
@@ -695,7 +695,6 @@ data SpanEnd = SpanEnd !(Maybe SourceSpan) !Int
 spanStartAt :: MP.State TokStream e -> SpanStart
 spanStartAt state =
   SpanStart
-    (MP.pstateSourcePos (MP.statePosState state))
     (strictMaybe (inputStartSpan (MP.stateInput state)))
     (MP.stateOffset state)
 
@@ -719,30 +718,19 @@ strictMaybe Nothing = Nothing
 -- it stands. A stream with no tokens at all has no token to stand at; the
 -- lexer never builds one, since it always ends the stream with 'TkEOF', but a
 -- stream built from an explicit token list can be empty. The span is then the
--- zero-width span at the given start of the input, which the parser state
--- knows along with the source name.
+-- zero-width span at the start of the input.
 consumedSpan :: SpanStart -> SpanEnd -> SourceSpan
-consumedSpan (SpanStart inputStart startSpan startOffset) (SpanEnd endSpan endOffset) =
+consumedSpan (SpanStart startSpan startOffset) (SpanEnd endSpan endOffset) =
   case (startSpan, endSpan) of
     (Just next, Just prev)
       | endOffset > startOffset -> mergeSourceSpans next prev
       | otherwise -> emptySpanAtStart next
     (Just next, Nothing) -> emptySpanAtStart next
     (Nothing, Just prev) -> emptySpanAtEnd prev
-    (Nothing, Nothing) -> sourcePosSpan inputStart
+    (Nothing, Nothing) -> startOfInputSpan
   where
-    emptySpanAtStart sp =
-      sp
-        { sourceSpanEndLine = sourceSpanStartLine sp,
-          sourceSpanEndCol = sourceSpanStartCol sp,
-          sourceSpanEndOffset = sourceSpanStartOffset sp
-        }
-    emptySpanAtEnd sp =
-      sp
-        { sourceSpanStartLine = sourceSpanEndLine sp,
-          sourceSpanStartCol = sourceSpanEndCol sp,
-          sourceSpanStartOffset = sourceSpanEndOffset sp
-        }
+    emptySpanAtStart sp = SourceSpan (sourceSpanStartOffset sp) (sourceSpanStartOffset sp)
+    emptySpanAtEnd sp = SourceSpan (sourceSpanEndOffset sp) (sourceSpanEndOffset sp)
 
 -- | Run a parser and combine its result with the span of the consumed tokens.
 --

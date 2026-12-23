@@ -80,9 +80,7 @@ assertTraceMatches meta source =
           text = lexTokenText tok
        in (if T.null text then show (lexTokenKind tok) else T.unpack text)
             <> "@"
-            <> show (Syntax.sourceSpanStartLine (lexTokenSpan tok))
-            <> ":"
-            <> show (Syntax.sourceSpanStartCol (lexTokenSpan tok))
+            <> show (lexTokenSpan tok)
 
 mkCaseTest :: CaseMeta -> IO TestTree
 mkCaseTest meta = do

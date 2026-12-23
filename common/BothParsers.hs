@@ -171,8 +171,8 @@ checkImports name cfg input (errs, modu) value
       applyExtensionSettings
         (applyImpliedExtensions (parserExtensions cfg))
         (readModuleHeaderExtensions input)
-    importTokens = tokensToList (lexFlatImportTokens (parserSourceName cfg) exts input)
-    fullTokens = tokensToList (lexFlatTokens (parserSourceName cfg) exts input)
+    importTokens = tokensToList (lexFlatImportTokens exts input)
+    fullTokens = tokensToList (lexFlatTokens exts input)
     -- The import tokens are the full tokens up to a point, then 'TkEOF'.
     isTokenPrefix imports full =
       case reverse imports of
@@ -196,7 +196,7 @@ checkTokens name cfg exts input value
         (show (firstDifference actual expected))
   where
     expected = filter (not . isComment . lexTokenKind) (scanRawTokens (parserSourceName cfg) exts input)
-    actual = tokensToList (lexFlatTokens (parserSourceName cfg) exts input)
+    actual = tokensToList (lexFlatTokens exts input)
     isComment kind =
       case kind of
         TkLineComment -> True

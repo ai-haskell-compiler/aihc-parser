@@ -40,6 +40,7 @@ library
     Aihc.Parser.Parens
     Aihc.Parser.Pretty
     Aihc.Parser.Shorthand
+    Aihc.Parser.SourceMap
     Aihc.Parser.Syntax
     Aihc.Parser.Token
 
@@ -68,6 +69,7 @@ library
 
   hs-source-dirs: src
   build-depends:
+    array >=0.5.4 && <0.6,
     base >=4.19 && <5,
     bytestring >=0.10.8 && <0.13,
     containers >=0.5 && <0.9,
@@ -208,6 +210,7 @@ test-suite spec
     Aihc.Parser.Parens
     Aihc.Parser.Pretty
     Aihc.Parser.Shorthand
+    Aihc.Parser.SourceMap
     Aihc.Parser.Syntax
     Aihc.Parser.Syntax.Core
     Aihc.Parser.Token

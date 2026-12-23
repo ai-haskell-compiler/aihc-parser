@@ -10,9 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add `parseModuleWithWarnings` and `ParserWarning` to `Aihc.Parser.Flat`.
   For a module without errors, the flat parser gives the same warnings as the main parser.
+- Add the module `Aihc.Parser.SourceMap`. `mkSourceMap` and `locateSpan` give the file name, the lines and the columns of a `SourceSpan`.
+  They obey the `LINE` and `COLUMN` pragmas and the `#line` directives.
 
 ### Changed
 
+- **Breaking:** Keep only the start and end byte offsets in `SourceSpan`. The file name, the lines and the columns are not in the span.
+  The pattern `SourceSpan` has two fields, and `Show` shows the two offsets. Use `Aihc.Parser.SourceMap` to get a position.
+  This makes the parsers faster, and the syntax tree uses less memory.
+- **Breaking:** Make `noSourceSpan` different from the empty span at the start of the input. `mergeSourceSpans` ignores `noSourceSpan`.
+- **Breaking:** Add the field `lexTokenStartCol` to `LexToken`.
 - Start the source span of a multi-way `if` with an implicit block at the `if` keyword.
   This change is in version 10.0.0.0, but the change log of that version did not have an entry for it.
   Before, the span started at the first `|`. The spans of the alternatives did not change.

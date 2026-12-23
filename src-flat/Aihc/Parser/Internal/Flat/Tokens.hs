@@ -9,16 +9,12 @@
 --
 -- * A boxed array holds the kind of each token.
 --
--- * A boxed array holds the span of each token. The parser puts these
---   spans into the syntax tree, thus the tree and the array share them.
---
--- * An unboxed array holds four words for each token: the start line and
---   column, the end line and column, and the start and end byte offsets,
---   each pair packed as in 'SourceSpan', and a flags word. The flags word
---   holds the line start flag in bit 0, the layout class ('LayoutClass')
---   in bits 1 to 3, and the index of the source name in the bits from bit
---   4. The layout rule reads the column, the flag and the class from this
---   array, thus it does not read the kind of the token.
+-- * An unboxed array holds two words for each token. The first word is the
+--   'SourceSpan': the start and end byte offsets. The second word holds the
+--   start column in the high half, the line start flag in bit 0, and the
+--   layout class ('LayoutClass') in bits 1 to 3. The layout rule reads the
+--   column, the flag and the class from this array, thus it does not read the
+--   kind of the token.
 --
 -- * The text of a token is the part of the input between its byte offsets.
 --   'textAt' makes the 'Text' value only when the parser asks for it.
@@ -54,7 +50,6 @@ module Aihc.Parser.Internal.Flat.Tokens
     lexTokenAtLineStart,
     lexTokenAt,
     tokensToList,
-    packPositions,
     wordsPerToken,
   )
 where
@@ -78,23 +73,13 @@ data Tokens = Tokens
     tokensKinds :: !(Array Int LexTokenKind),
     -- | 'wordsPerToken' words for each token.
     tokensWords :: !(UArray Int Word64),
-    -- | The source names. The flags word of a token holds an index into
-    -- this array.
-    tokensNames :: !(Array Int Text),
     -- | The input. The byte offsets of the tokens are relative to its start.
     tokensInput :: !Text
   }
 
 -- | The count of words for each token in 'tokensWords'.
 wordsPerToken :: Int
-wordsPerToken = 4
-
--- | Pack two positions into a word: the first in the high half and the
--- second in the low half. This is the format of 'SourceSpan'.
-packPositions :: Int -> Int -> Word64
-packPositions high low =
-  (fromIntegral high `shiftL` 32) .|. (fromIntegral low .&. 0xffffffff)
-{-# INLINE packPositions #-}
+wordsPerToken = 2
 
 tokenCount :: Tokens -> Int
 tokenCount = tokensCount
@@ -110,49 +95,38 @@ kindAt :: Tokens -> Int -> LexTokenKind
 kindAt toks = Arr.unsafeAt (tokensKinds toks)
 {-# INLINE kindAt #-}
 
--- | The span of the token at an index. The function makes the span from
--- the words of the token, thus each call allocates a new span.
+-- | The span of the token at an index.
 spanAt :: Tokens -> Int -> SourceSpan
-spanAt toks i = spanBetween toks i i
+spanAt toks i = PackedSourceSpan (wordAt toks i 0)
 {-# INLINE spanAt #-}
-
-nameAt :: Tokens -> Int -> Text
-nameAt toks i = Arr.unsafeAt (tokensNames toks) (fromIntegral (wordAt toks i 3 `shiftR` 4))
-{-# INLINE nameAt #-}
 
 -- | The span from the start of the token at the first index to the end of
 -- the token at the second index. This is 'mergeSourceSpans' of the two
 -- token spans.
 spanBetween :: Tokens -> Int -> Int -> SourceSpan
 spanBetween toks i j =
-  PackedSourceSpan
-    (nameAt toks i)
-    (wordAt toks i 0)
-    (wordAt toks j 1)
-    ((wordAt toks i 2 .&. 0xffffffff00000000) .|. (wordAt toks j 2 .&. 0xffffffff))
+  PackedSourceSpan ((wordAt toks i 0 .&. 0xffffffff00000000) .|. (wordAt toks j 0 .&. 0xffffffff))
 {-# INLINE spanBetween #-}
 
 -- | The empty span at the start of the token.
 emptySpanBefore :: Tokens -> Int -> SourceSpan
 emptySpanBefore toks i =
-  let start = wordAt toks i 0
-      startOff = wordAt toks i 2 .&. 0xffffffff00000000
-   in PackedSourceSpan (nameAt toks i) start start (startOff .|. (startOff `shiftR` 32))
+  let startOff = wordAt toks i 0 .&. 0xffffffff00000000
+   in PackedSourceSpan (startOff .|. (startOff `shiftR` 32))
 {-# INLINE emptySpanBefore #-}
 
 -- | The empty span at the end of the token.
 emptySpanAfter :: Tokens -> Int -> SourceSpan
 emptySpanAfter toks i =
-  let end = wordAt toks i 1
-      endOff = wordAt toks i 2 .&. 0xffffffff
-   in PackedSourceSpan (nameAt toks i) end end ((endOff `shiftL` 32) .|. endOff)
+  let endOff = wordAt toks i 0 .&. 0xffffffff
+   in PackedSourceSpan ((endOff `shiftL` 32) .|. endOff)
 {-# INLINE emptySpanAfter #-}
 
 textAt :: Tokens -> Int -> Text
 textAt toks i =
   case tokensInput toks of
     Text arr off _ ->
-      let offsets = wordAt toks i 2
+      let offsets = wordAt toks i 0
           s = fromIntegral (offsets `shiftR` 32)
           e = fromIntegral (offsets .&. 0xffffffff)
        in Text arr (off + s) (e - s)
@@ -160,7 +134,7 @@ textAt toks i =
 
 -- | 'True' if only white space comes before the token on its line.
 atLineStartAt :: Tokens -> Int -> Bool
-atLineStartAt toks i = testBit (wordAt toks i 3) 0
+atLineStartAt toks i = testBit (wordAt toks i 1) 0
 {-# INLINE atLineStartAt #-}
 
 -- | The class of a token for the layout rule.
@@ -205,23 +179,23 @@ layoutClassOf kind =
     TkKeywordElse -> classThenElse
     _ -> classOrdinary
 
--- | The flags word of a token: the line start flag, the layout class of
--- the kind, and the source name index.
+-- | The second word of a token: the start column, the line start flag, and
+-- the layout class of the kind.
 flagsWord :: Bool -> LexTokenKind -> Int -> Word64
-flagsWord atLS kind nameIx =
-  (fromIntegral nameIx `shiftL` 4)
+flagsWord atLS kind col =
+  (fromIntegral col `shiftL` 32)
     .|. (layoutClassOf kind `shiftL` 1)
     .|. (if atLS then 1 else 0)
 {-# INLINE flagsWord #-}
 
 -- | The layout class of the token.
 layoutClassAt :: Tokens -> Int -> LayoutClass
-layoutClassAt toks i = (wordAt toks i 3 `shiftR` 1) .&. 7
+layoutClassAt toks i = (wordAt toks i 1 `shiftR` 1) .&. 7
 {-# INLINE layoutClassAt #-}
 
 -- | The start column of the token.
 startColAt :: Tokens -> Int -> Int
-startColAt toks i = fromIntegral (wordAt toks i 0 .&. 0xffffffff)
+startColAt toks i = fromIntegral (wordAt toks i 1 `shiftR` 32)
 {-# INLINE startColAt #-}
 
 -- | A token of the parser: the tokens and the index of the token. The
@@ -260,6 +234,7 @@ lexTokenAt toks i =
     { Lex.lexTokenKind = kindAt toks i,
       Lex.lexTokenText = textAt toks i,
       Lex.lexTokenSpan = spanAt toks i,
+      Lex.lexTokenStartCol = startColAt toks i,
       Lex.lexTokenOrigin = FromSource,
       Lex.lexTokenAtLineStart = atLineStartAt toks i
     }

@@ -1,3 +1,5 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 module Aihc.Parser.Internal.Errors
   ( parseErrorBundleToSpannedText,
     parseErrorsToSpannedText,
@@ -5,8 +7,8 @@ module Aihc.Parser.Internal.Errors
 where
 
 import Aihc.Parser.Lex (LexToken (..), TokenOrigin (..))
-import Aihc.Parser.Syntax.Core (SourceSpan, sourceSpanEndCol, sourceSpanEndLine, sourceSpanEndOffset, sourceSpanStartCol, sourceSpanStartLine, sourceSpanStartOffset)
-import Aihc.Parser.Types (FoundToken (..), ParseErrorBundle, ParserErrorComponent (..), TokStream (..), sourcePosSpan)
+import Aihc.Parser.Syntax.Core (SourceSpan, sourceSpanEndOffset, pattern SourceSpan)
+import Aihc.Parser.Types (FoundToken (..), ParseErrorBundle, ParserErrorComponent (..), TokStream (..), startOfInputSpan)
 import Data.List qualified as List
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe)
@@ -25,15 +27,15 @@ import Text.Megaparsec.Error qualified as MPE
 -- It must not be the stream that was parsed: holding that one keeps its
 -- memoized successor chain alive for the whole parse (see
 -- 'Aihc.Parser.Types.runTokStreamParser').
-parseErrorBundleToSpannedText :: FilePath -> TokStream -> ParseErrorBundle -> [(SourceSpan, Text)]
-parseErrorBundleToSpannedText sourceName stream bundle =
-  parseErrorsToSpannedText sourceName stream (NE.toList (MPE.bundleErrors bundle))
+parseErrorBundleToSpannedText :: TokStream -> ParseErrorBundle -> [(SourceSpan, Text)]
+parseErrorBundleToSpannedText stream bundle =
+  parseErrorsToSpannedText stream (NE.toList (MPE.bundleErrors bundle))
 
 -- | Render parse errors, each with a source span. See
 -- 'parseErrorBundleToSpannedText' for the stream argument.
-parseErrorsToSpannedText :: FilePath -> TokStream -> [MPE.ParseError TokStream ParserErrorComponent] -> [(SourceSpan, Text)]
-parseErrorsToSpannedText sourceName stream errs =
-  [ (fromMaybe (spanAtOffset sourceName stream (MP.errorOffset err)) mSpan, RText.renderStrict (layoutPretty defaultLayoutOptions doc))
+parseErrorsToSpannedText :: TokStream -> [MPE.ParseError TokStream ParserErrorComponent] -> [(SourceSpan, Text)]
+parseErrorsToSpannedText stream errs =
+  [ (fromMaybe (spanAtOffset stream (MP.errorOffset err)) mSpan, RText.renderStrict (layoutPretty defaultLayoutOptions doc))
   | err <- List.sortOn MP.errorOffset errs,
     (mSpan, doc) <- renderParseErrors err
   ]
@@ -43,8 +45,8 @@ parseErrorsToSpannedText sourceName stream errs =
 -- it locates errors that carry no token of their own, such as one raised with
 -- 'fail'. Past the last token the span is the zero-width end of that token; a
 -- stream with no tokens at all gives the zero-width start of the input.
-spanAtOffset :: FilePath -> TokStream -> Int -> SourceSpan
-spanAtOffset sourceName = go
+spanAtOffset :: TokStream -> Int -> SourceSpan
+spanAtOffset = go
   where
     go stream n =
       case tokStreamNext stream of
@@ -54,13 +56,8 @@ spanAtOffset sourceName = go
         Nothing ->
           case tokStreamPrevToken stream of
             Just prev -> spanEnd (lexTokenSpan prev)
-            Nothing -> sourcePosSpan (MP.initialPos sourceName)
-    spanEnd sp =
-      sp
-        { sourceSpanStartLine = sourceSpanEndLine sp,
-          sourceSpanStartCol = sourceSpanEndCol sp,
-          sourceSpanStartOffset = sourceSpanEndOffset sp
-        }
+            Nothing -> startOfInputSpan
+    spanEnd sp = SourceSpan (sourceSpanEndOffset sp) (sourceSpanEndOffset sp)
 
 -- | Render an error's messages, each with the span of the token it names, if
 -- it names one.

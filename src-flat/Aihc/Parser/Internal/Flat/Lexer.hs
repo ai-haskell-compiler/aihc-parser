@@ -36,7 +36,7 @@ module Aihc.Parser.Internal.Flat.Lexer
   )
 where
 
-import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), classCloser, flagsWord, layoutClassOf, packPositions, wordsPerToken)
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), classCloser, flagsWord, layoutClassOf, wordsPerToken)
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
@@ -59,18 +59,14 @@ import Aihc.Parser.Internal.Testing
     tokenEndsWithHash,
     unicodeOpTokenKind,
   )
+import Aihc.Parser.Internal.Types (SourceSpan (PackedSourceSpan))
 import Aihc.Parser.Syntax
   ( Extension (..),
     FloatType (TFractional),
     NumericType (TInteger),
     Pragma (..),
     memberExtension,
-    sourceSpanEndCol,
-    sourceSpanEndLine,
     sourceSpanEndOffset,
-    sourceSpanSourceName,
-    sourceSpanStartCol,
-    sourceSpanStartLine,
     sourceSpanStartOffset,
     pattern SourceSpan,
   )
@@ -82,7 +78,6 @@ import Data.Char (chr, isDigit, isSpace)
 import Data.List qualified as List
 import Data.Maybe (fromMaybe)
 import Data.Ratio ((%))
-import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Array qualified as A
@@ -93,7 +88,6 @@ import Data.Text.Unsafe (Iter (..), iterArray)
 import Data.Word (Word64, Word8)
 import GHC.Arr
   ( STArray (..),
-    listArray,
     newSTArray,
     numElementsSTArray,
     unsafeFreezeSTArray,
@@ -103,31 +97,28 @@ import GHC.Arr
 import GHC.Exts (Int (I#), Int#)
 
 -- | The tokens of the input, without comments. The last token is 'TkEOF'.
--- The source name goes into the spans of the tokens.
-lexFlatTokens :: FilePath -> [Extension] -> Text -> Tokens
+lexFlatTokens :: [Extension] -> Text -> Tokens
 lexFlatTokens = lexFlatTokensWith False
 
 -- | The tokens of the module header and the imports. The lexer stops at the
 -- first item of the module body that is not an import, and writes
 -- 'TkEOF' there (see 'nextStopState'). Thus it does not lex the
 -- declarations.
-lexFlatImportTokens :: FilePath -> [Extension] -> Text -> Tokens
+lexFlatImportTokens :: [Extension] -> Text -> Tokens
 lexFlatImportTokens = lexFlatTokensWith True
 
 -- | The lexer. The first argument tells if the lexer uses the stop rule of
 -- 'lexFlatImportTokens'. The state of the rule is in a mutable cell, not in
 -- an argument of the main loop. Thus the stop rule does not make the main
 -- loop of 'lexFlatTokens' slower.
-lexFlatTokensWith :: Bool -> FilePath -> [Extension] -> Text -> Tokens
-lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST $ do
+lexFlatTokensWith :: Bool -> [Extension] -> Text -> Tokens
+lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
   -- The import tokens are few, thus import mode starts with small arrays.
   let cap0 = if importsOnly then 256 else len0 `quot` 8 + 16
   kinds0 <- newSTArray (0, cap0 - 1) emptySlot
   ws0 <- unsafeNewArray_ (0, wordsPerToken * cap0 - 1)
-  namesRef <- newSTRef (1, [srcName0])
   stopCell <- newArray (0, 0) stopStart
-  Final kinds ws count <- go stopCell kinds0 ws0 0 namesRef off0 1 1 True noPrevious True False srcName0 0
-  (nameCount, names) <- readSTRef namesRef
+  Final kinds ws count <- go stopCell kinds0 ws0 0 off0 1 1 True noPrevious True False
   frozenKinds <- case kinds of
     STArray _ _ _ m -> unsafeFreezeSTArray (STArray 0 (count - 1) count m)
   frozenWords <- unsafeFreeze ws
@@ -136,11 +127,9 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       { tokensCount = count,
         tokensKinds = frozenKinds,
         tokensWords = frozenWords,
-        tokensNames = listArray (0, nameCount - 1) (reverse names),
         tokensInput = input
       }
   where
-    srcName0 = T.pack sourceName
     end = off0 + len0
     lenv = mkLexerEnv exts
     extSet = lexerExtensions lenv
@@ -184,13 +173,12 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
     {-# INLINE isSymbolicAt #-}
 
     -- The main loop. The arguments are the token arrays, the count of
-    -- tokens, the source names (see 'internName'), the byte index,
+    -- tokens, the byte index,
     -- the line, the column, whether only white space comes before the
     -- index on its line, the kind of the previous token ('noPrevious'
     -- before the first token), whether trivia
     -- comes directly before the index, whether the lexer is inside a pragma
-    -- that 'TkPragmaOpen' opened, the source name, and the index of the
-    -- source name.
+    -- that 'TkPragmaOpen' opened.
     --
     -- Before a step, the loop makes sure that the arrays have space for
     -- one more token. A step adds at most one token.
@@ -202,7 +190,6 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       STArray s Int LexTokenKind ->
       STUArray s Int Word64 ->
       Int ->
-      Names s ->
       Int ->
       Int ->
       Int ->
@@ -210,29 +197,26 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       LexTokenKind ->
       Bool ->
       Bool ->
-      Text ->
-      Int ->
       ST s (Final s)
-    go stopCell !kinds !ws !n !names !p !line !col !atLS prev !hadTriv !inPrag !src !nameIx
+    go stopCell !kinds !ws !n !p !line !col !atLS prev !hadTriv !inPrag
       | n >= numElementsSTArray kinds = do
           Final kinds' ws' _ <- grow kinds ws n (nextCapacity n p)
-          go stopCell kinds' ws' n names p line col atLS prev hadTriv inPrag src nameIx
+          go stopCell kinds' ws' n p line col atLS prev hadTriv inPrag
       | p >= end = do
-          writeToken kinds ws n TkEOF line col line col (p - off0) (p - off0) atLS nameIx
+          writeToken kinds ws n TkEOF col (p - off0) (p - off0) atLS
           pure (Final kinds ws (n + 1))
       | otherwise =
           case stepAt p prev hadTriv of
             (# _, TkEOF #) -> do
-              result <- oldLexerStep stopCell kinds ws n names p line col atLS prev hadTriv inPrag src nameIx
+              result <- oldLexerStep stopCell kinds ws n p line col atLS prev hadTriv inPrag
               case result of
                 OldLexerDone n' -> pure (Final kinds ws n')
-                OldLexerNext n' st' nameIx' ->
+                OldLexerNext n' st' ->
                   go
                     stopCell
                     kinds
                     ws
                     n'
-                    names
                     (end - textByteLength (lexerInput st'))
                     (lexerLine st')
                     (lexerCol st')
@@ -240,8 +224,6 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
                     (fromMaybe noPrevious (lexerPrevTokenKind st'))
                     (lexerHadTrivia st')
                     (lexerInPragma st')
-                    (lexerLogicalSourceName st')
-                    nameIx'
             (# e#, TkBlockComment #) ->
               let e = I# e#
                in case advance arr p e line col atLS of
@@ -249,17 +231,17 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
                       -- A block comment without a line break keeps the line
                       -- start flag.
                       | A.unsafeIndex arr p == 123 && line' == line ->
-                          go stopCell kinds ws n names e line' col' atLS prev True inPrag src nameIx
-                      | otherwise -> go stopCell kinds ws n names e line' col' atLS' prev True inPrag src nameIx
+                          go stopCell kinds ws n e line' col' atLS prev True inPrag
+                      | otherwise -> go stopCell kinds ws n e line' col' atLS' prev True inPrag
             (# e#, kind #) ->
               let e = I# e#
                in case advance arr p e line col atLS of
                     (# line', col', atLS' #)
                       | importsOnly ->
-                          importToken stopCell kinds ws n names p e line col line' col' atLS atLS' kind inPrag src nameIx
+                          importToken stopCell kinds ws n p e col line' col' atLS atLS' kind inPrag
                       | otherwise -> do
-                          writeToken kinds ws n kind line col line' col' (p - off0) (e - off0) atLS nameIx
-                          go stopCell kinds ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+                          writeToken kinds ws n kind col (p - off0) (e - off0) atLS
+                          go stopCell kinds ws (n + 1) e line' col' atLS' kind False inPrag
 
     -- The size of the new arrays when the arrays are full: @n@ tokens come
     -- before the byte index @p@. The lexer assumes that the remaining input
@@ -280,8 +262,6 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       STArray s Int LexTokenKind ->
       STUArray s Int Word64 ->
       Int ->
-      Names s ->
-      Int ->
       Int ->
       Int ->
       Int ->
@@ -291,16 +271,14 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       Bool ->
       LexTokenKind ->
       Bool ->
-      Text ->
-      Int ->
       ST s (Final s)
-    importToken !stopCell !kinds !ws !n !names !p !e !line !col !line' !col' !atLS !atLS' kind !inPrag !src !nameIx = do
+    importToken !stopCell !kinds !ws !n !p !e !col !line' !col' !atLS !atLS' kind !inPrag = do
       stopHere <- stopBefore stopCell kind col atLS
       if stopHere
-        then stopAt kinds ws n p line col atLS nameIx
+        then stopAt kinds ws n p col atLS
         else do
-          writeToken kinds ws n kind line col line' col' (p - off0) (e - off0) atLS nameIx
-          go stopCell kinds ws (n + 1) names e line' col' atLS' kind False inPrag src nameIx
+          writeToken kinds ws n kind col (p - off0) (e - off0) atLS
+          go stopCell kinds ws (n + 1) e line' col' atLS' kind False inPrag
     {-# NOINLINE importToken #-}
 
     -- Write 'TkEOF' at the index instead of the next token, and stop.
@@ -310,12 +288,10 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       Int ->
       Int ->
       Int ->
-      Int ->
       Bool ->
-      Int ->
       ST s (Final s)
-    stopAt !kinds !ws !n !p !line !col !atLS !nameIx = do
-      writeToken kinds ws n TkEOF line col line col (p - off0) (p - off0) atLS nameIx
+    stopAt !kinds !ws !n !p !col !atLS = do
+      writeToken kinds ws n TkEOF col (p - off0) (p - off0) atLS
       pure (Final kinds ws (n + 1))
     {-# NOINLINE stopAt #-}
 
@@ -328,7 +304,6 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       STArray s Int LexTokenKind ->
       STUArray s Int Word64 ->
       Int ->
-      Names s ->
       Int ->
       Int ->
       Int ->
@@ -336,56 +311,44 @@ lexFlatTokensWith importsOnly sourceName exts input@(Text arr off0 len0) = runST
       LexTokenKind ->
       Bool ->
       Bool ->
-      Text ->
-      Int ->
       ST s OldLexerResult
-    oldLexerStep stopCell kinds ws n names p line col atLS prev hadTriv inPrag src nameIx =
+    oldLexerStep stopCell kinds ws n p line col atLS prev hadTriv inPrag =
       case scanOneToken lenv st of
         Nothing -> pure (OldLexerDone n)
         Just (tok, st') ->
           case lexTokenKind tok of
             TkLineComment -> comment st'
             TkBlockComment -> comment st'
-            kind ->
-              case lexTokenSpan tok of
-                sp@SourceSpan {} -> do
-                  stopHere <-
-                    if importsOnly && kind /= TkEOF
-                      then stopBefore stopCell kind (sourceSpanStartCol sp) (lexTokenAtLineStart tok)
-                      else pure False
-                  if stopHere
-                    then do
-                      Final _ _ n' <- stopAt kinds ws n p line col atLS nameIx
-                      pure (OldLexerDone n')
-                    else do
-                      let tokName = sourceSpanSourceName sp
-                      tokIx <- internName names nameIx src tokName
-                      writeToken
-                        kinds
-                        ws
-                        n
-                        kind
-                        (sourceSpanStartLine sp)
-                        (sourceSpanStartCol sp)
-                        (sourceSpanEndLine sp)
-                        (sourceSpanEndCol sp)
-                        (sourceSpanStartOffset sp)
-                        (sourceSpanEndOffset sp)
-                        (lexTokenAtLineStart tok)
-                        tokIx
-                      case kind of
-                        TkEOF -> pure (OldLexerDone (n + 1))
-                        _ -> do
-                          nextIx <- internName names tokIx tokName (lexerLogicalSourceName st')
-                          pure (OldLexerNext (n + 1) st' nextIx)
+            kind -> do
+              let sp = lexTokenSpan tok
+              stopHere <-
+                if importsOnly && kind /= TkEOF
+                  then stopBefore stopCell kind (lexTokenStartCol tok) (lexTokenAtLineStart tok)
+                  else pure False
+              if stopHere
+                then do
+                  Final _ _ n' <- stopAt kinds ws n p col atLS
+                  pure (OldLexerDone n')
+                else do
+                  writeToken
+                    kinds
+                    ws
+                    n
+                    kind
+                    (lexTokenStartCol tok)
+                    (sourceSpanStartOffset sp)
+                    (sourceSpanEndOffset sp)
+                    (lexTokenAtLineStart tok)
+                  pure $ case kind of
+                    TkEOF -> OldLexerDone (n + 1)
+                    _ -> OldLexerNext (n + 1) st'
       where
-        comment st' = do
-          nextIx <- internName names nameIx src (lexerLogicalSourceName st')
-          pure (OldLexerNext n st' nextIx)
+        comment st' = pure (OldLexerNext n st')
         st =
           LexerState
             { lexerInput = slice p end,
-              lexerLogicalSourceName = src,
+              -- The tokens have no source name.
+              lexerLogicalSourceName = T.empty,
               lexerLine = line,
               lexerCol = col,
               lexerByteOffset = p - off0,
@@ -1219,7 +1182,7 @@ isDigitChar = isDigit
 -- state after the step.
 data OldLexerResult
   = OldLexerDone !Int
-  | OldLexerNext !Int !LexerState !Int
+  | OldLexerNext !Int !LexerState
 
 -- | The states of the rule that stops 'lexFlatImportTokens' after the
 -- imports. A positive state is the column of the module body: the lexer
@@ -1292,27 +1255,12 @@ data Final s
       !(STUArray s Int Word64)
       !Int
 
--- | The source names: the count of names, and the names in reverse order.
-type Names s = STRef s (Int, [Text])
-
 emptySlot :: LexTokenKind
 emptySlot = error "Aihc.Parser.Internal.Flat.Lexer: empty slot"
 {-# NOINLINE emptySlot #-}
 
--- | The index of a source name. The arguments are the names, the index of
--- the current name, the current name, and the new name. A new name gets a
--- new index.
-internName :: Names s -> Int -> Text -> Text -> ST s Int
-internName names ix current new
-  | new == current = pure ix
-  | otherwise = do
-      (count, list) <- readSTRef names
-      writeSTRef names (count + 1, new : list)
-      pure count
-
--- | Write a token at an index: its kind, start line and column, end line
--- and column, start and end byte offsets, line start flag, and source name
--- index. The arrays must have space for the token.
+-- | Write a token at an index: its kind, start column, start and end byte
+-- offsets, and line start flag. The arrays must have space for the token.
 writeToken ::
   STArray s Int LexTokenKind ->
   STUArray s Int Word64 ->
@@ -1321,22 +1269,14 @@ writeToken ::
   Int ->
   Int ->
   Int ->
-  Int ->
-  Int ->
-  Int ->
   Bool ->
-  Int ->
   ST s ()
-writeToken kinds ws n !kind startLine startCol endLine endCol startOff endOff atLS nameIx = do
+writeToken kinds ws n !kind startCol startOff endOff atLS = do
   unsafeWriteSTArray kinds n kind
   let base = wordsPerToken * n
-      !start = packPositions startLine startCol
-      !end = packPositions endLine endCol
-      !offsets = packPositions startOff endOff
-  unsafeWrite ws base start
-  unsafeWrite ws (base + 1) end
-  unsafeWrite ws (base + 2) offsets
-  unsafeWrite ws (base + 3) (flagsWord atLS kind nameIx)
+      !(PackedSourceSpan offsets) = SourceSpan startOff endOff
+  unsafeWrite ws base offsets
+  unsafeWrite ws (base + 1) (flagsWord atLS kind startCol)
 {-# INLINE writeToken #-}
 
 -- | Copy the first @n@ tokens into arrays with space for @cap@ tokens.

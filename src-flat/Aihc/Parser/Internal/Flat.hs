@@ -76,7 +76,7 @@ flatParseDecl = runEntry (declParser <* eofTok)
 -- gives one error and an empty module.
 flatParseModule :: ParserConfig -> Text -> ([(SourceSpan, Text)], Module)
 flatParseModule cfg input =
-  moduleResult (runTokens moduleParser exts (lexFlatTokens (parserSourceName cfg) exts input))
+  moduleResult (runTokens moduleParser exts (lexFlatTokens exts input))
   where
     exts = moduleExtensions cfg input
 
@@ -90,7 +90,7 @@ flatParseModuleWithWarnings :: ParserConfig -> Text -> ([(SourceSpan, Text)], [P
 flatParseModuleWithWarnings cfg input = (errs, warnings, modu)
   where
     exts = moduleExtensions cfg input
-    tokens = lexFlatTokens (parserSourceName cfg) exts input
+    tokens = lexFlatTokens exts input
     result = runTokens moduleParser exts tokens
     (errs, modu) = moduleResult result
     warnings =
@@ -128,7 +128,7 @@ moduleResult result =
 -- function does not lex the declarations.
 flatParseModuleImports :: ParserConfig -> Text -> ParseResult (Maybe ModuleHead, [ImportDecl])
 flatParseModuleImports cfg input =
-  case runTokens moduleImportsParser exts (lexFlatImportTokens (parserSourceName cfg) exts input) of
+  case runTokens moduleImportsParser exts (lexFlatImportTokens exts input) of
     ParseOk ([], result) -> ParseOk result
     ParseOk (errs, _) -> ParseErr errs
     ParseErr errs -> ParseErr errs
@@ -139,7 +139,7 @@ flatParseModuleImports cfg input =
 -- without comments. The last token is 'TkEOF'.
 flatModuleTokens :: ParserConfig -> Text -> Tokens
 flatModuleTokens cfg input =
-  lexFlatTokens (parserSourceName cfg) (moduleExtensions cfg input) input
+  lexFlatTokens (moduleExtensions cfg input) input
 
 -- | The module parser of "Aihc.Parser" reads the LANGUAGE and OPTIONS
 -- pragmas of the module header before it lexes the module.
@@ -151,7 +151,7 @@ moduleExtensions cfg input =
 
 runEntry :: P a -> ParserConfig -> Text -> ParseResult a
 runEntry parser cfg input =
-  runTokens parser exts (lexFlatTokens (parserSourceName cfg) exts input)
+  runTokens parser exts (lexFlatTokens exts input)
   where
     exts = applyImpliedExtensions (parserExtensions cfg)
 

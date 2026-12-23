@@ -1,0 +1,176 @@
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- |
+-- Module      : Aihc.Parser.SourceMap
+-- Description : The file, line and column of a source span
+-- License     : Unlicense
+--
+-- A 'SourceSpan' holds only byte offsets. This module finds the file name, the
+-- lines and the columns of a span:
+--
+-- @
+-- let sourceMap = 'mkSourceMap' config input
+--  in 'locateSpan' sourceMap (moduleSourceSpan modu)
+-- @
+--
+-- Make one 'SourceMap' for each input, and use it for all spans of the input.
+-- The map is lazy: if a program does not locate a span, the map costs nothing.
+module Aihc.Parser.SourceMap
+  ( SourceMap,
+    mkSourceMap,
+    SourceLocation (..),
+    locateSpan,
+  )
+where
+
+import Aihc.Parser.Lex (LexerState (..), mkInitialLexerState, moduleExtensions, scanStates)
+import Aihc.Parser.Lex.Types (advanceChars)
+import Aihc.Parser.Syntax.Core (SourceSpan, noSourceSpan, sourceSpanEndOffset, sourceSpanStartOffset)
+import Aihc.Parser.Types (ParserConfig (..))
+import Data.Array.Unboxed (UArray, bounds, listArray, (!))
+import Data.Char (isSpace)
+import Data.IntMap.Strict (IntMap)
+import Data.IntMap.Strict qualified as IntMap
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Unsafe qualified as TU
+
+-- | The data that finds the lines and columns of one input.
+data SourceMap = SourceMap
+  { mapInput :: !Text,
+    -- | The byte offset of the start of each line.
+    mapLineStarts :: UArray Int Int,
+    -- | The positions that do not follow from the text before them, by byte
+    -- offset: the start of the input, and the end of each directive.
+    mapAnchors :: IntMap Anchor
+  }
+
+-- | A known position: the source name, the line and the column.
+data Anchor = Anchor !Text !Int !Int
+
+-- | The position of a span. The first line and the first column are 1. A tab
+-- moves to the next tab stop, and the tab stops are 8 columns apart. The end
+-- is the position after the last character.
+data SourceLocation = SourceLocation
+  { -- | The source name of the configuration, or the name that a @LINE@
+    -- pragma or a @#line@ directive gives.
+    locationSourceName :: !Text,
+    locationStartLine :: !Int,
+    locationStartCol :: !Int,
+    locationEndLine :: !Int,
+    locationEndCol :: !Int
+  }
+  deriving (Eq, Ord, Show)
+
+-- | Make the map of an input. The arguments must be the arguments that the
+-- parser got.
+--
+-- The extensions are necessary only for an input with a @LINE@ pragma, a
+-- @COLUMN@ pragma or a @#line@ directive. The function then runs the lexer to
+-- find the directives, because text in a string or a comment is not a
+-- directive.
+mkSourceMap :: ParserConfig -> Text -> SourceMap
+mkSourceMap cfg input =
+  SourceMap
+    { mapInput = input,
+      mapLineStarts = lineStarts input,
+      mapAnchors =
+        IntMap.fromDistinctAscList $
+          (0, stateAnchor start) : if mayHaveDirective input then directiveAnchors start (scanStates env start) else []
+    }
+  where
+    (env, start) =
+      mkInitialLexerState (parserSourceName cfg) (moduleExtensions (parserExtensions cfg) input) input
+
+-- | The position of a span. The result is 'Nothing' for 'noSourceSpan'.
+--
+-- The span must come from the input of the map.
+locateSpan :: SourceMap -> SourceSpan -> Maybe SourceLocation
+locateSpan sourceMap span'
+  | span' == noSourceSpan = Nothing
+  | otherwise =
+      let Anchor name startLine startCol = locateOffset sourceMap (sourceSpanStartOffset span')
+          Anchor _ endLine endCol = locateOffset sourceMap (sourceSpanEndOffset span')
+       in Just (SourceLocation name startLine startCol endLine endCol)
+
+-- | The position of a byte offset.
+locateOffset :: SourceMap -> Int -> Anchor
+locateOffset sourceMap offset =
+  case IntMap.lookupLE offset (mapAnchors sourceMap) of
+    Nothing -> Anchor "" 1 1
+    Just (anchorOffset, Anchor name line col)
+      | lineStart > anchorOffset ->
+          let anchorIndex = lineIndexAt starts anchorOffset
+           in Anchor name (line + lineIndex - anchorIndex) (advanceCol lineStart 1)
+      | otherwise -> Anchor name line (advanceCol anchorOffset col)
+  where
+    starts = mapLineStarts sourceMap
+    lineIndex = lineIndexAt starts offset
+    lineStart = starts ! lineIndex
+    -- The column at the offset, from a known column at an offset before it on
+    -- the same line.
+    advanceCol from col = T.foldl' nextCol col (sliceBytes from offset (mapInput sourceMap))
+
+-- | The column after a character that is not a line break. 'advanceChars' has
+-- the same rule.
+nextCol :: Int -> Char -> Int
+nextCol !col '\t' = col + 8 - ((col - 1) `mod` 8)
+nextCol !col _ = col + 1
+
+sliceBytes :: Int -> Int -> Text -> Text
+sliceBytes from to = TU.takeWord8 (to - from) . TU.dropWord8 from
+
+-- | The index of the last line that starts at or before an offset.
+lineIndexAt :: UArray Int Int -> Int -> Int
+lineIndexAt starts offset = search low0 high0
+  where
+    (low0, high0) = bounds starts
+    -- The line at @low@ starts at or before the offset, and each line after
+    -- @high@ starts after it.
+    search !low !high
+      | low >= high = low
+      | starts ! middle <= offset = search middle high
+      | otherwise = search low (middle - 1)
+      where
+        middle = (low + high + 1) `div` 2
+
+lineStarts :: Text -> UArray Int Int
+lineStarts input = listArray (0, T.count "\n" input) (0 : go 0 input)
+  where
+    go !offset text =
+      case T.break (== '\n') text of
+        (line, rest)
+          | T.null rest -> []
+          | otherwise ->
+              let next = offset + TU.lengthWord8 line + 1
+               in next : go next (TU.dropWord8 1 rest)
+
+-- | Whether the text can have a directive. The result can be 'True' for an
+-- input without directives, but it is never 'False' for an input with one. A
+-- @#line@ directive starts at the first column.
+mayHaveDirective :: Text -> Bool
+mayHaveDirective input =
+  "#" `T.isPrefixOf` input
+    || "\n#" `T.isInfixOf` input
+    || any (isControlPragma . T.drop 3 . snd) (T.breakOnAll "{-#" input)
+  where
+    isControlPragma body =
+      let keyword = T.toUpper (T.take 6 (T.dropWhile isSpace body))
+       in "LINE" `T.isPrefixOf` keyword || keyword == "COLUMN"
+
+-- | The positions after the steps of the lexer that changed the position in a
+-- different way than the text of the step does.
+directiveAnchors :: LexerState -> [LexerState] -> [(Int, Anchor)]
+directiveAnchors before states =
+  [ (lexerByteOffset after, stateAnchor after)
+  | (from, after) <- zip (before : states) states,
+    let consumed = TU.takeWord8 (lexerByteOffset after - lexerByteOffset from) (lexerInput from)
+        natural = advanceChars consumed from,
+    lexerLine natural /= lexerLine after
+      || lexerCol natural /= lexerCol after
+      || lexerLogicalSourceName natural /= lexerLogicalSourceName after
+  ]
+
+stateAnchor :: LexerState -> Anchor
+stateAnchor st = Anchor (lexerLogicalSourceName st) (lexerLine st) (lexerCol st)
