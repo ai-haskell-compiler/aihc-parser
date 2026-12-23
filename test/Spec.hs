@@ -329,6 +329,9 @@ buildTests = do
             QC.testProperty "the flat parser gives one error for each broken top-level item" prop_flatRecovery,
             testCase "the flat parser supports a pragma in a rare position" test_flatRarePragmas,
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
+            testCase "a float literal can have a very large exponent" test_floatLargeExponents,
+            testCase "float values with very large exponents can be compared" test_floatValueLargeComparison,
+            QC.testProperty "float values are equal if they are the same number" prop_floatValueEquality,
             testCase "the flat parser continues after a token that cannot follow an import" test_flatTokenAfterImport,
             testCase "the flat parser continues the imports after an item that is not an import" test_flatWrongItemInImports,
             testCase "the flat parser gives one error for the imports after a declaration" test_flatImportsAfterDeclaration,
@@ -831,10 +834,7 @@ test_flatRarePragmas = do
       "f = \\ {-# FOO #-} cases A -> b\n",
       -- The parse-error rule does not close a block before a bracket.
       "f = a where [| b |]\n",
-      "f = a\n  where\n   [| b |]\n",
-      -- The exponent is too large.
-      "f = 1e100001\n",
-      "f = 1.5e-100001\n"
+      "f = a\n  where\n   [| b |]\n"
     ]
   where
     checkFlatFails input = do
@@ -854,6 +854,65 @@ test_flatBracedMultiWayIf =
       "f = do\n  if a then do\n    y <- if { | p -> q }\n    if b\n    then c\n    else d\n  else e\n",
       "f = if a then b else do\n  if { | p -> if c then d else e }\n  if g\n  then h\n  else i\n"
     ]
+
+-- | No step from the lexer to the pretty printer computes the power of the
+-- exponent. The power of these literals does not fit in the memory.
+test_floatLargeExponents :: Assertion
+test_floatLargeExponents =
+  mapM_
+    check
+    [ "1e99999999999",
+      "1e-99999999999",
+      "1.5E+99999999999",
+      "0e-99999999999",
+      "1_0.0_1e-9999_9999999",
+      "0x1p99999999999",
+      "0x1.8P-99999999999",
+      "1e-99999999999#",
+      "0x1p99999999999##"
+    ]
+  where
+    extensions = [HexFloatLiterals, MagicHash, NumericUnderscores]
+    config = defaultConfig {parserExtensions = extensions}
+    check literal = do
+      let input = "x = " <> literal <> "\nf " <> literal <> " = " <> literal <> "\n"
+          modu = stripSourceSpans (snd (parseModule config input))
+          rendered = renderPretty modu
+      checkFlatModule extensions input
+      evaluate (rnf modu)
+      assertBool ("expected " <> show literal <> " in " <> show rendered) (literal `T.isInfixOf` rendered)
+      assertEqual "module from the pretty printer" ([], modu) (stripSourceSpans <$> parseModule config rendered)
+      assertBool "expected a short shorthand text" (length (show (shorthand modu)) < 1000)
+
+test_floatValueLargeComparison :: Assertion
+test_floatValueLargeComparison = do
+  assertEqual "the same decimal number" (FloatValue 1 large FloatBase10) (FloatValue 100 (large - 2) FloatBase10)
+  assertEqual "the same hexadecimal number" (FloatValue 1 (-large) FloatBase2) (FloatValue 16 (-large - 4) FloatBase2)
+  assertEqual "zero" (FloatValue 0 large FloatBase2) (FloatValue 0 (-large) FloatBase10)
+  assertEqual "the number zero" 0 (floatValueToRational (FloatValue 0 large FloatBase10))
+  assertBool "different exponents" (FloatValue 1 large FloatBase10 /= FloatValue 1 (large - 1) FloatBase10)
+  assertBool "different bases" (FloatValue 1 large FloatBase10 /= FloatValue 1 large FloatBase2)
+  assertBool "different signs" (FloatValue 1 large FloatBase10 /= negateFloatValue (FloatValue 10 (large - 1) FloatBase10))
+  where
+    large = 99999999999
+
+-- | The numbers are small and have many factors of 2 and 5. Thus equal
+-- numbers with different fields are frequent.
+prop_floatValueEquality :: Property
+prop_floatValueEquality =
+  QC.forAll ((,) <$> genValue <*> genValue) $ \(x, y) ->
+    let same = floatValueToRational x == floatValueToRational y
+     in QC.checkCoverage $
+          QC.cover 2 (same && floatExponent x /= floatExponent y) "equal, different exponents" $
+            (x == y, map (== EQ) [compare x y, compare y x]) QC.=== (same, [same, same])
+  where
+    genValue = do
+      twos <- QC.chooseInt (0, 3)
+      fives <- QC.chooseInt (0, 3)
+      factor <- QC.elements [-1, 0, 1, 1, 1, 3]
+      FloatValue (factor * 2 ^ twos * 5 ^ fives)
+        <$> QC.chooseInteger (-3, 3)
+        <*> QC.elements [FloatBase2, FloatBase10]
 
 -- | A token after a complete import is an error at the token. The parser then
 -- continues at the next import. Before the fix, the token started the

@@ -886,7 +886,7 @@ docLiteral :: Literal -> Doc ann
 docLiteral lit =
   case peelLiteralSourceSpan lit of
     LitInt n nt _ -> "LitInt" <+> pretty n <+> docNumericType nt
-    LitFloat n ft _ -> "LitFloat" <+> pretty (show n) <+> docFloatType ft
+    LitFloat n ft _ -> "LitFloat" <+> docFloatValue n <+> docFloatType ft
     LitChar c _ -> "LitChar" <+> pretty (show c)
     LitCharHash c repr -> "LitCharHash" <+> pretty (show c) <+> docText repr
     LitString s _ -> "LitString" <+> docText s
@@ -902,7 +902,7 @@ docExpr expr =
     EImplicitParam name -> "EImplicitParam" <+> docText name
     ETypeSyntax form ty -> "ETypeSyntax" <+> docTypeSyntaxForm form <+> parens (docType ty)
     EInt n nt _ -> "EInt" <+> pretty n <+> docNumericType nt
-    EFloat n ft _ -> "EFloat" <+> pretty (show n) <+> docFloatType ft
+    EFloat n ft _ -> "EFloat" <+> docFloatValue n <+> docFloatType ft
     EChar c _ -> "EChar" <+> pretty (show c)
     ECharHash c repr -> "ECharHash" <+> pretty (show c) <+> docText repr
     EString s _ -> "EString" <+> docText s
@@ -1126,7 +1126,7 @@ docTokenKind kind =
     TkQVarSym modName name -> "TkQVarSym" <+> docText modName <+> docText name
     TkQConSym modName name -> "TkQConSym" <+> docText modName <+> docText name
     TkInteger n nt -> "TkInteger" <+> pretty n <+> docNumericType nt
-    TkFloat n ft -> "TkFloat" <+> pretty (show n) <+> docFloatType ft
+    TkFloat n ft -> "TkFloat" <+> docFloatValue n <+> docFloatType ft
     TkChar c -> "TkChar" <+> pretty (show c)
     TkCharHash c repr -> "TkCharHash" <+> pretty (show c) <+> docText repr
     TkString s -> "TkString" <+> docText s
@@ -1188,6 +1188,18 @@ docNumericType nt =
     TWord16Hash -> "TWord16Hash"
     TWord32Hash -> "TWord32Hash"
     TWord64Hash -> "TWord64Hash"
+
+-- | The significand and the exponent, such as @15e2@ for a decimal float and
+-- @24p-1@ for a hexadecimal float. The two numbers are decimal. The text does
+-- not contain the computed power, which can be very large.
+docFloatValue :: FloatValue -> Doc ann
+docFloatValue (FloatValue mantissa expo base) =
+  pretty mantissa <> marker <> pretty expo
+  where
+    marker =
+      case base of
+        FloatBase2 -> "p"
+        FloatBase10 -> "e"
 
 docFloatType :: FloatType -> Doc ann
 docFloatType ft =

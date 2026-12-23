@@ -53,10 +53,12 @@ module Test.Properties.Arb.Identifiers
     genTenths,
     showHex,
     shrinkFloat,
+    tenthsFloat,
+    renderTenths,
   )
 where
 
-import Aihc.Parser.Syntax (Name (..), NameType (..), UnqualifiedName (..), allKnownExtensions, mkUnqualifiedName, qualifyName)
+import Aihc.Parser.Syntax (FloatBase (..), FloatValue (..), Name (..), NameType (..), UnqualifiedName (..), allKnownExtensions, floatValueToRational, mkUnqualifiedName, qualifyName)
 import Aihc.Parser.Token (LexToken (..), LexTokenKind (..), lexTokensWithExtensions)
 import Data.Char (GeneralCategory (..), generalCategory)
 import Data.Maybe (isJust)
@@ -391,9 +393,17 @@ showHex value
     hexDigit x = "0123456789abcdef" !! fromInteger x
 
 -- | Shrink a floating-point value, maintaining one decimal digit of precision.
-shrinkFloat :: Rational -> [Rational]
+shrinkFloat :: FloatValue -> [Rational]
 shrinkFloat value =
-  [fromInteger shrunk / 10 | shrunk <- shrinkIntegral (round (value * 10) :: Integer), shrunk >= 0]
+  [fromInteger shrunk / 10 | shrunk <- shrinkIntegral (round (floatValueToRational value * 10) :: Integer), shrunk >= 0]
+
+-- | The float value of a number with one digit after the decimal point, as
+-- 'genTenths' makes it.
+tenthsFloat :: Rational -> FloatValue
+tenthsFloat value = FloatValue (round (value * 10)) (-1) FloatBase10
+
+renderTenths :: Rational -> Text
+renderTenths value = T.pack (show (fromRational value :: Double))
 
 isValidGeneratedIdentStartChar :: Char -> Bool
 isValidGeneratedIdentStartChar c = c == '_' || generalCategory c == LowercaseLetter

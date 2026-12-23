@@ -25,11 +25,13 @@ import Test.Properties.Arb.Identifiers
     genVarUnqualifiedName,
     genVarUnqualifiedNameNoHash,
     isValidQuoterName,
+    renderTenths,
     showHex,
     shrinkFloat,
     shrinkIdent,
     shrinkName,
     shrinkUnqualifiedName,
+    tenthsFloat,
   )
 import {-# SOURCE #-} Test.Properties.Arb.Type (shrinkType)
 import Test.Properties.Arb.Utils (smallList0, smallList2)
@@ -180,16 +182,13 @@ mkHexLiteral :: Integer -> Literal
 mkHexLiteral value = LitInt value TInteger ("0x" <> T.pack (showHex value))
 
 mkFloatLiteral :: Rational -> Literal
-mkFloatLiteral value = LitFloat value TFractional (renderFloat value)
+mkFloatLiteral value = LitFloat (tenthsFloat value) TFractional (renderTenths value)
 
 mkCharLiteral :: Char -> Literal
 mkCharLiteral value = LitChar value (T.pack (show value))
 
 mkStringLiteral :: Text -> Literal
 mkStringLiteral value = LitString value (T.pack (show (T.unpack value)))
-
-renderFloat :: Rational -> T.Text
-renderFloat value = T.pack (show (fromRational value :: Double))
 
 shrinkPattern :: Pattern -> [Pattern]
 shrinkPattern pat =

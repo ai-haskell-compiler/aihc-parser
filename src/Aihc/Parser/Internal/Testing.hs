@@ -31,7 +31,6 @@ module Aihc.Parser.Internal.Testing
     LexerState (..),
     mkLexerEnv,
     scanOneToken,
-    maxFloatExponent,
     isIdentStart,
     isIdentTail,
     isConIdStart,
@@ -53,7 +52,6 @@ where
 import Aihc.Parser.Internal.CheckPattern (checkPatternWith)
 import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
-import Aihc.Parser.Lex.Numbers (maxFloatExponent)
 import Aihc.Parser.Lex.Pragmas (opensModuleBlock, parseControlPragma, parsePragmaType)
 import Aihc.Parser.Syntax (Extension)
 import Aihc.Parser.Types (tokenWarning)

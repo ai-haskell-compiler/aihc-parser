@@ -1,0 +1,8 @@
+# The lexer must not compute the power.
+extensions: []
+input: "1.5e-99999999999 2E+99999999999"
+tokens:
+  - 'TkFloat 1.5e-99999999999 TFractional'
+  - 'TkFloat 2e99999999999 TFractional'
+  - 'TkEOF'
+status: pass
