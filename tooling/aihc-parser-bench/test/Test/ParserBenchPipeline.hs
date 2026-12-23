@@ -9,7 +9,9 @@ module Test.ParserBenchPipeline
 where
 
 import Aihc.Hackage.Cabal qualified as HC
+import Aihc.Hackage.Types (PackageSpec (..))
 import Aihc.Hackage.Util qualified as HU
+import Aihc.Parser.Bench.Benchmark (enrichEntry)
 import Aihc.Parser.Bench.Parsers
   ( ParseResult (..),
     collectCppIncludes,
@@ -22,11 +24,14 @@ import Aihc.Parser.Bench.Parsers
     importsWithGhcExtsWithCpp,
     importsWithHseExtsWithCpp,
     parseWithAihcExts,
+    parseWithGhcExts,
   )
+import Aihc.Parser.Bench.Tarball (TarballEntry (..), isHaskellEntry, streamTarball, writeTarball)
 import Control.Exception (bracket)
 import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as T
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import System.Directory
   ( createDirectory,
@@ -47,8 +52,70 @@ parserBenchPipelineTests =
     [ testCase "parses a literate Haskell module" test_parsesLiterateModule,
       testCase "expands macros from a header behind include-dirs" test_expandsMacrosFromIncludeDirs,
       testCase "the extensions task reads a header before CPP" test_extensionsTaskBeforeCpp,
-      testCase "the imports task does not parse the declarations" test_importsTaskSkipsDeclarations
+      testCase "the imports task does not parse the declarations" test_importsTaskSkipsDeclarations,
+      testCase "a tarball keeps the settings of the cabal file" test_tarballKeepsCabalSettings,
+      testCase "ghc-lib-parser reads non-ASCII source" test_ghcReadsNonAscii
     ]
+
+-- | Regression: the @bench@ command lost the cabal settings of each file,
+-- because the paths from the cabal file started with @./@. Thus GHC rejected
+-- each file that needs an extension from the cabal file.
+test_tarballKeepsCabalSettings :: Assertion
+test_tarballKeepsCabalSettings =
+  withTempDir "aihc-parser-bench-tarball" $ \root -> do
+    let tarball = root </> "corpus.tar.gz"
+        package = PackageSpec "tarball-demo" "0.1.0.0"
+        entry path contents = TarballEntry package ("tarball-demo-0.1.0.0/" <> path) contents 0 [] [] Nothing []
+        paths = ["src/Main/Module.hs", "src/Conditional.hs", "src/Shared.hs", "app/Main.hs", "test/Spec.hs"]
+    writeTarball tarball (entry "tarball-demo.cabal" (T.pack tarballCabal) : [entry path "" | path <- paths])
+    (entries, packageInfos) <- streamTarball tarball
+    let settings e = (entryFilePath e, entryExtensions e, entryCppOptions e, entryLanguage e, entryDependencies e)
+        library path = ("tarball-demo-0.1.0.0/" <> path, ["LambdaCase"], ["-DLIB"], Just "GHC2021", ["base"])
+    map (settings . enrichEntry packageInfos) (filter isHaskellEntry entries)
+      @?= [ library "src/Main/Module.hs",
+            library "src/Conditional.hs",
+            -- The library and the executable have this file. The library
+            -- is the first component.
+            library "src/Shared.hs",
+            ("tarball-demo-0.1.0.0/app/Main.hs", ["GADTs"], [], Just "Haskell2010", ["base", "text"]),
+            -- No library or executable has this file.
+            ("tarball-demo-0.1.0.0/test/Spec.hs", [], [], Nothing, [])
+          ]
+
+tarballCabal :: String
+tarballCabal =
+  unlines
+    [ "cabal-version: 2.0",
+      "name: tarball-demo",
+      "version: 0.1.0.0",
+      "build-type: Simple",
+      "",
+      "library",
+      "  exposed-modules: Main.Module",
+      "  other-modules: Shared",
+      "  if impl(ghc)",
+      "    exposed-modules: Conditional",
+      "  hs-source-dirs: ./src/",
+      "  build-depends: base",
+      "  default-extensions: LambdaCase",
+      "  cpp-options: -DLIB",
+      "  default-language: GHC2021",
+      "",
+      "executable demo",
+      "  main-is: Main.hs",
+      "  other-modules: Shared",
+      "  hs-source-dirs: app, src",
+      "  build-depends: base, text",
+      "  default-extensions: GADTs",
+      "  default-language: Haskell2010"
+    ]
+
+-- | The input of ghc-lib-parser is a UTF-8 buffer.
+test_ghcReadsNonAscii :: Assertion
+test_ghcReadsNonAscii = do
+  let parse = parseWithGhcExts Map.empty "M.hs" [] [] (Just "Haskell2010") []
+  parse "module M where\nπ' :: String\nπ' = \"λ→\128512\"" @?= ParseSuccess
+  parse "" @?= ParseSuccess
 
 -- | The extensions task reads the raw source. The CPP lines and the bad
 -- declaration after the header must not cause a failure.

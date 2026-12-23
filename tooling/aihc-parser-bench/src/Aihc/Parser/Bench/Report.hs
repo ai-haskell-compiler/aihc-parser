@@ -410,7 +410,7 @@ renderReport ReportOptions {reportSnapshot, reportAihcCompiled} Corpus {corpusPa
         "",
         "Parser input is preprocessed with `aihc-cpp` before measurement. GHC is the baseline. Every value is a fraction of GHC's total, so lower is better throughout; peak heap is the RTS maximum live heap.",
         "",
-        "Neither GHC build sets an `-O` level, so both are built at the Cabal default of `-O1` and the time column compares parsers rather than optimisation levels. For reference, `-O2` is worth about 10% to `ghc-lib-parser` and about 6% to `aihc-parser`.",
+        "GHC compiles `ghc-lib-parser` and `aihc-parser` with `-O2`, so the time column compares parsers rather than optimisation levels. Each parser gets its input from the same `Text`. The time of `ghc-lib-parser` includes the conversion of this `Text` to a UTF-8 buffer. All GHC-compiled rows use the same runtime options, with one capability (`-N1`).",
         ""
       ]
         ++ concatMap aihcCompiledNote reportAihcCompiled

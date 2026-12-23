@@ -175,6 +175,10 @@
         "--quickcheck-shrinks"
         "10000"
       ];
+      # The benchmark report compares ghc-lib-parser with aihc-parser. Both
+      # use -O2, the same as in cabal.project, so that each parser is as fast
+      # as GHC can make it.
+      withO2 = drv: hsLib.appendConfigureFlag drv "--enable-optimization=2";
       # Local packages are always built with tests and -Werror so that the
       # `checks` outputs reuse the exact same derivations as `packages`,
       # instead of forcing a second full compile of every local package.
@@ -209,9 +213,9 @@
         in
           disableUpstreamChecks prev
           // {
-            ghc-lib-parser = hsLib.dontCheck (hsLib.dontHaddock (
+            ghc-lib-parser = withO2 (hsLib.dontCheck (hsLib.dontHaddock (
               withoutProfiling final.ghc-lib-parser_9_14_1_20251220
-            ));
+            )));
             aihc-cpp = hsLib.dontCheck (hsLib.dontHaddock (
               withoutProfiling (final.callHackageDirect {
                 pkg = "aihc-cpp";
@@ -222,9 +226,9 @@
             aihc-hackage =
               withStrictChecks [] (withoutProfiling (final.callCabal2nix
                   "aihc-hackage" (src + "/tooling/aihc-hackage") {}));
-            aihc-parser = withStrictChecks parserTestFlags (withoutProfiling (final.callCabal2nix
+            aihc-parser = withO2 (withStrictChecks parserTestFlags (withoutProfiling (final.callCabal2nix
               "aihc-parser"
-              src {}));
+              src {})));
             aihc-parser-bench =
               hsLib.doCheck (withoutProfiling (mkSubpackage
                   "aihc-parser-bench" "tooling/aihc-parser-bench" ""));
