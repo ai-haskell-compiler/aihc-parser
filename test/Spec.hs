@@ -13,6 +13,7 @@ import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExt
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
+import Aihc.Parser.SourceMap (SourceLocation (..), locateSpan, mkSourceMap)
 import Aihc.Parser.Syntax
 import Aihc.Parser.Types (mkTokStreamFromTokens)
 import BothParsers
@@ -245,7 +246,7 @@ test_operatorWhitespaceExtConflictWarnings =
             assertEqual
               ("warnings of " <> T.unpack source)
               [("operator-whitespace-ext-conflict", "The prefix operator `" <> operator <> "` starts", column) | (operator, column) <- expected]
-              [ (parserWarningFlag warning, T.unwords (take 5 (T.words (parserWarningMessage warning))), sourceSpanStartCol (parserWarningSpan warning))
+              [ (parserWarningFlag warning, T.unwords (take 5 (T.words (parserWarningMessage warning))), snd (spanStart source (parserWarningSpan warning)))
               | warning <- warnings
               ]
 
@@ -293,6 +294,8 @@ buildTests = do
             testCase "applies LINE pragmas to subsequent tokens" test_linePragmaUpdatesSpan,
             testCase "applies a LINE pragma file name to subsequent tokens" test_linePragmaUpdatesSourceName,
             testCase "applies COLUMN pragmas to subsequent tokens" test_columnPragmaUpdatesSpan,
+            testCase "source map gives the positions of tokens" test_sourceMapPositions,
+            testCase "source map gives the positions of edge spans" test_sourceMapEdgeSpans,
             testCase "applies COLUMN pragmas in the middle of a line" test_inlineColumnPragmaUpdatesSpan,
             testCase "sets lexTokenAtLineStart correctly" test_tokenAtLineStartWithoutDirective,
             testCase "hash line directive sets lexTokenAtLineStart" test_hashLineDirectiveSetsAtLineStart,
@@ -511,42 +514,52 @@ test_unterminatedBlockCommentProducesErrorToken =
 
 test_hashLineDirectiveUpdatesSpan :: Assertion
 test_hashLineDirectiveUpdatesSpan =
-  case lexTokens "#line 42\nx" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "<input>" 42 1 42 2 9 10 span'
+      assertSourceSpan source "<input>" 42 1 42 2 9 10 span'
     other -> assertFailure ("expected identifier at line 42, got: " <> show other)
+  where
+    source = "#line 42\nx"
 
 test_gccHashLineDirectiveUpdatesSpan :: Assertion
 test_gccHashLineDirectiveUpdatesSpan =
-  case lexTokens "# 42 \"generated.h\"\nx" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "generated.h" 42 1 42 2 19 20 span'
+      assertSourceSpan source "generated.h" 42 1 42 2 19 20 span'
     other -> assertFailure ("expected identifier at line 42 from gcc-style directive, got: " <> show other)
+  where
+    source = "# 42 \"generated.h\"\nx"
 
 test_leadingShebangIsSkipped :: Assertion
 test_leadingShebangIsSkipped =
-  case lexTokens "#!/usr/bin/env runghc\nmain\n" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "main", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "<input>" 2 1 2 5 22 26 span'
+      assertSourceSpan source "<input>" 2 1 2 5 22 26 span'
     other -> assertFailure ("expected leading shebang to be skipped, got: " <> show other)
+  where
+    source = "#!/usr/bin/env runghc\nmain\n"
 
 test_spacedLeadingShebangIsSkipped :: Assertion
 test_spacedLeadingShebangIsSkipped =
-  case lexTokens " #!/usr/bin/env runghc\nmain\n" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "main", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "<input>" 2 1 2 5 23 27 span'
+      assertSourceSpan source "<input>" 2 1 2 5 23 27 span'
     other -> assertFailure ("expected spaced leading shebang to be skipped, got: " <> show other)
+  where
+    source = " #!/usr/bin/env runghc\nmain\n"
 
 test_midStreamShebangIsSkipped :: Assertion
 test_midStreamShebangIsSkipped =
-  case lexTokens "x\n#!/usr/bin/env runghc\ny" of
+  case lexTokens source of
     [ LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = xSpan},
       LexToken {lexTokenKind = TkVarId "y", lexTokenSpan = ySpan},
       LexToken {lexTokenKind = TkEOF}
       ] -> do
-        assertSourceSpan "<input>" 1 1 1 2 0 1 xSpan
-        assertSourceSpan "<input>" 3 1 3 2 24 25 ySpan
+        assertSourceSpan source "<input>" 1 1 1 2 0 1 xSpan
+        assertSourceSpan source "<input>" 3 1 3 2 24 25 ySpan
     other -> assertFailure ("expected mid-stream shebang to be skipped, got: " <> show other)
+  where
+    source = "x\n#!/usr/bin/env runghc\ny"
 
 test_lineStartHashTokenIsNotDirective :: Assertion
 test_lineStartHashTokenIsNotDirective =
@@ -625,37 +638,45 @@ test_overloadedLabelPrettyPrintsWithDelimiterSpacing = do
 
 test_linePragmaUpdatesSpan :: Assertion
 test_linePragmaUpdatesSpan =
-  case lexTokens "{-# LINE 17 #-}\nx" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "<input>" 17 1 17 2 16 17 span'
+      assertSourceSpan source "<input>" 17 1 17 2 16 17 span'
     other -> assertFailure ("expected identifier at line 17, got: " <> show other)
+  where
+    source = "{-# LINE 17 #-}\nx"
 
 test_linePragmaUpdatesSourceName :: Assertion
 test_linePragmaUpdatesSourceName =
-  case lexTokens "{-# LINE 14 \"Demo.hsc\" #-}\nx" of
+  case lexTokens source of
     [LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = span'}, LexToken {lexTokenKind = TkEOF}] ->
-      assertSourceSpan "Demo.hsc" 14 1 14 2 27 28 span'
+      assertSourceSpan source "Demo.hsc" 14 1 14 2 27 28 span'
     other -> assertFailure ("expected identifier at Demo.hsc line 14, got: " <> show other)
+  where
+    source = "{-# LINE 14 \"Demo.hsc\" #-}\nx"
 
 test_columnPragmaUpdatesSpan :: Assertion
 test_columnPragmaUpdatesSpan =
-  case lexTokens "x\n{-# COLUMN 7 #-}y" of
+  case lexTokens source of
     [ LexToken {lexTokenKind = TkVarId "x"},
       LexToken {lexTokenKind = TkVarId "y", lexTokenSpan = span'},
       LexToken {lexTokenKind = TkEOF}
-      ] -> assertSourceSpan "<input>" 2 7 2 8 18 19 span'
+      ] -> assertSourceSpan source "<input>" 2 7 2 8 18 19 span'
     other -> assertFailure ("expected second identifier at column 7, got: " <> show other)
+  where
+    source = "x\n{-# COLUMN 7 #-}y"
 
 test_inlineColumnPragmaUpdatesSpan :: Assertion
 test_inlineColumnPragmaUpdatesSpan =
-  case lexTokens "x{-# COLUMN 7 #-}y" of
+  case lexTokens source of
     [ LexToken {lexTokenKind = TkVarId "x", lexTokenSpan = xSpan},
       LexToken {lexTokenKind = TkVarId "y", lexTokenSpan = ySpan},
       LexToken {lexTokenKind = TkEOF}
       ] -> do
-        assertSourceSpan "<input>" 1 1 1 2 0 1 xSpan
-        assertSourceSpan "<input>" 1 7 1 8 17 18 ySpan
+        assertSourceSpan source "<input>" 1 1 1 2 0 1 xSpan
+        assertSourceSpan source "<input>" 1 7 1 8 17 18 ySpan
     other -> assertFailure ("expected inline COLUMN pragma to update same-line column, got: " <> show other)
+  where
+    source = "x{-# COLUMN 7 #-}y"
 
 test_tokenAtLineStartWithoutDirective :: Assertion
 test_tokenAtLineStartWithoutDirective =
@@ -729,40 +750,44 @@ test_implicitLayoutBlocksEndAtLastToken =
             DeclSourceSpan _ (DeclValue (PatternBind _ _ (UnguardedRhs _ hExpr _)))
             ] -> do
               -- Before the fix, these spans ended in the token @g@ (3:1-3:2).
-              assertSourceSpan "<input>" 1 1 2 4 0 10 fSpan
-              assertSourceSpan "<input>" 1 5 2 4 4 10 fDoSpan
+              assertSourceSpan source "<input>" 1 1 2 4 0 10 fSpan
+              assertSourceSpan source "<input>" 1 5 2 4 4 10 fDoSpan
               case peelExprSourceSpan gExpr of
                 EApp paren _
                   | EParen (ESourceSpan gDoSpan (EDo _ _)) <- peelExprSourceSpan paren ->
-                      assertSourceSpan "<input>" 3 6 3 10 16 20 gDoSpan
+                      assertSourceSpan source "<input>" 3 6 3 10 16 20 gDoSpan
                 other -> assertFailure ("expected an application of a do block, got: " <> show other)
               case peelExprSourceSpan hExpr of
                 ELetDecls [DeclSourceSpan localSpan _] _ ->
-                  assertSourceSpan "<input>" 4 9 4 14 32 37 localSpan
+                  assertSourceSpan source "<input>" 4 9 4 14 32 37 localSpan
                 other -> assertFailure ("expected a let expression with one declaration, got: " <> show other)
           other -> assertFailure ("unexpected declarations: " <> show other)
 
 test_parseErrorClosedBlocksEndAtLastToken :: Assertion
 test_parseErrorClosedBlocksEndAtLastToken =
-  case parseExpr defaultConfig "[do x, do y]" of
+  case parseExpr defaultConfig source of
     ParseOk expr ->
       case peelExprSourceSpan expr of
         EList [ESourceSpan firstDoSpan (EDo _ _), _] ->
           -- Before the fix, this span ended at the comma (1:7).
-          assertSourceSpan "<input>" 1 2 1 6 1 5 firstDoSpan
+          assertSourceSpan source "<input>" 1 2 1 6 1 5 firstDoSpan
         other -> assertFailure ("expected a list of two do blocks, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+  where
+    source = "[do x, do y]"
 
 test_emptyParseErrorClosedBlocksEndAtLastToken :: Assertion
 test_emptyParseErrorClosedBlocksEndAtLastToken =
-  case parseExpr defaultConfig "[case x of, 1]" of
+  case parseExpr defaultConfig source of
     ParseOk expr ->
       case peelExprSourceSpan expr of
         EList [ESourceSpan caseSpan (ECase _ []), _] ->
           -- Before the fix, this span ended at the comma (1:12).
-          assertSourceSpan "<input>" 1 2 1 11 1 10 caseSpan
+          assertSourceSpan source "<input>" 1 2 1 11 1 10 caseSpan
         other -> assertFailure ("expected a list with an empty case expression, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+  where
+    source = "[case x of, 1]"
 
 -- | A CPP macro can put a @;@ token after a pragma, as in
 -- @{-# INLINE f #-}; f = 1@. The flat parser must support this form
@@ -1010,11 +1035,9 @@ test_moduleSpanAfterPragmas =
   where
     pragmas = "{-# LANGUAGE CPP #-}\n{-# LANGUAGE GADTs #-}\n"
     check (input, expected) = do
-      assertEqual ("main parser: " <> show input) ([], expected) (moduleStart <$> parseModule defaultConfig input)
-      assertEqual ("flat parser: " <> show input) ([], expected) (moduleStart <$> flatParseModule defaultConfig input)
-    moduleStart modu =
-      let SourceSpan {sourceSpanStartLine = line, sourceSpanStartCol = col} = moduleSourceSpan modu
-       in (line, col)
+      assertEqual ("main parser: " <> show input) ([], expected) (moduleStart input <$> parseModule defaultConfig input)
+      assertEqual ("flat parser: " <> show input) ([], expected) (moduleStart input <$> flatParseModule defaultConfig input)
+    moduleStart input = spanStart input . moduleSourceSpan
 
 -- | The flat parser must give errors at these lines and columns only. The
 -- module must have these imports and this count of declarations. The
@@ -1022,7 +1045,7 @@ test_moduleSpanAfterPragmas =
 checkFlatRecovery :: (Text, [(Int, Int)], [Text], Int) -> Assertion
 checkFlatRecovery (input, expectedErrs, expectedImports, expectedDecls) = do
   let (errs, modu) = flatParseModule defaultConfig input
-      positions = [(sourceSpanStartLine sp, sourceSpanStartCol sp) | (sp@SourceSpan {}, _) <- errs]
+      positions = [spanStart input sp | (sp, _) <- errs]
   assertEqual ("errors of " <> show input <> ": " <> show errs) expectedErrs positions
   assertEqual ("imports of " <> show input) expectedImports (map importDeclModule (moduleImports modu))
   assertEqual ("declarations of " <> show input) expectedDecls (length (moduleDecls modu))
@@ -1276,7 +1299,7 @@ test_flatRecovery =
     check :: (T.Text, [(Int, Int, T.Text)], Int, Int) -> Assertion
     check (input, expectedErrs, importCount, declCount) = do
       let (errs, modu) = flatParseModule defaultConfig input
-      assertEqual ("errors of " <> show input) expectedErrs [(sourceSpanStartLine sp, sourceSpanStartCol sp, T.takeWhile (/= '\n') message) | (sp, message) <- errs]
+      assertEqual ("errors of " <> show input) expectedErrs [(line, col, T.takeWhile (/= '\n') message) | (sp, message) <- errs, let (line, col) = spanStart input sp]
       assertEqual ("count of the imports of " <> show input) importCount (length (moduleImports modu))
       assertEqual ("count of the declarations of " <> show input) declCount (length (moduleDecls modu))
 
@@ -1438,15 +1461,17 @@ test_flatImportsSkipDeclarations =
 
 test_pragmaItemsHavePragmaSpan :: Assertion
 test_pragmaItemsHavePragmaSpan =
-  case parseDecl defaultConfig "instance C T where\n  {-# INLINE f #-}\n  f = x" of
+  case parseDecl defaultConfig source of
     ParseOk (DeclSourceSpan _ (DeclInstance inst)) ->
       case instanceDeclItems inst of
         [InstanceItemSourceSpan pragmaSpan (InstanceItemPragma _), _] ->
           -- Before the fix, this span was the empty span at 2:3.
-          assertSourceSpan "<input>" 2 3 2 19 21 37 pragmaSpan
+          assertSourceSpan source "<input>" 2 3 2 19 21 37 pragmaSpan
         other -> assertFailure ("expected a pragma item and a value item, got: " <> show other)
     ParseOk other -> assertFailure ("expected an instance declaration, got: " <> show other)
     ParseErr errs -> assertFailure ("expected a parse, got: " <> show errs)
+  where
+    source = "instance C T where\n  {-# INLINE f #-}\n  f = x"
 
 test_parsedBindersCarrySourceSpans :: Assertion
 test_parsedBindersCarrySourceSpans =
@@ -1466,18 +1491,18 @@ test_parsedBindersCarrySourceSpans =
             DeclSourceSpan _ (DeclValue (FunctionBind operatorName _)),
             DeclSourceSpan _ (DeclForeign foreignDecl)
             ] -> do
-              assertUnqualifiedNameSpan "type constructor" "<input>" 1 6 1 7 5 6 (binderHeadName (dataDeclHead dataDecl))
+              assertUnqualifiedNameSpan "type constructor" source "<input>" 1 6 1 7 5 6 (binderHeadName (dataDeclHead dataDecl))
               case dataDeclConstructors dataDecl of
                 [ DataConSourceSpan _ (RecordCon _ _ recordCon [FieldDecl {fieldNames = [fieldName]}]),
                   DataConSourceSpan _ (InfixCon _ _ _ infixCon _)
                   ] -> do
-                    assertUnqualifiedNameSpan "record constructor" "<input>" 1 12 1 15 11 14 recordCon
-                    assertUnqualifiedNameSpan "record field" "<input>" 1 18 1 23 17 22 fieldName
-                    assertUnqualifiedNameSpan "infix constructor" "<input>" 1 35 1 38 34 37 infixCon
+                    assertUnqualifiedNameSpan "record constructor" source "<input>" 1 12 1 15 11 14 recordCon
+                    assertUnqualifiedNameSpan "record field" source "<input>" 1 18 1 23 17 22 fieldName
+                    assertUnqualifiedNameSpan "infix constructor" source "<input>" 1 35 1 38 34 37 infixCon
                 other -> assertFailure ("expected record and infix constructors, got: " <> show other)
-              assertUnqualifiedNameSpan "value binder" "<input>" 2 1 2 2 40 41 valueName
-              assertUnqualifiedNameSpan "operator binder" "<input>" 3 2 3 3 49 50 operatorName
-              assertUnqualifiedNameSpan "foreign binder" "<input>" 4 28 4 33 87 92 (foreignName foreignDecl)
+              assertUnqualifiedNameSpan "value binder" source "<input>" 2 1 2 2 40 41 valueName
+              assertUnqualifiedNameSpan "operator binder" source "<input>" 3 2 3 3 49 50 operatorName
+              assertUnqualifiedNameSpan "foreign binder" source "<input>" 4 28 4 33 87 92 (foreignName foreignDecl)
           other -> assertFailure ("expected data, value, operator, and foreign declarations, got: " <> show other)
 
 -- | Every top-level declaration form must be wrapped in 'DeclSourceSpan' with a real
@@ -1608,22 +1633,72 @@ test_indentedHashLineIsOperator =
       ] -> pure ()
     other -> assertFailure ("expected indented '# line' to lex as operator + identifier, got: " <> show other)
 
-assertSourceSpan :: Text -> Int -> Int -> Int -> Int -> Int -> Int -> SourceSpan -> Assertion
-assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset SourceSpan {sourceSpanSourceName, sourceSpanStartLine, sourceSpanStartCol, sourceSpanEndLine, sourceSpanEndCol, sourceSpanStartOffset, sourceSpanEndOffset} = do
-  assertEqual "source name" expectedName sourceSpanSourceName
-  assertEqual "start line" expectedStartLine sourceSpanStartLine
-  assertEqual "start col" expectedStartCol sourceSpanStartCol
-  assertEqual "end line" expectedEndLine sourceSpanEndLine
-  assertEqual "end col" expectedEndCol sourceSpanEndCol
-  assertEqual "start offset" expectedStartOffset sourceSpanStartOffset
-  assertEqual "end offset" expectedEndOffset sourceSpanEndOffset
+-- | Check the offsets of a span, and its position in the source.
+assertSourceSpan :: Text -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> SourceSpan -> Assertion
+assertSourceSpan source expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span' = do
+  assertEqual "offsets" (SourceSpan expectedStartOffset expectedEndOffset) span'
+  assertEqual
+    "location"
+    (Just (SourceLocation expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol))
+    (locateSpan (mkSourceMap defaultConfig source) span')
 
-assertUnqualifiedNameSpan :: String -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
-assertUnqualifiedNameSpan label expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
+-- | The start line and the start column of a span in a source.
+spanStart :: Text -> SourceSpan -> (Int, Int)
+spanStart source span' =
+  case locateSpan (mkSourceMap defaultConfig source) span' of
+    Just location -> (locationStartLine location, locationStartCol location)
+    Nothing -> (0, 0)
+
+assertUnqualifiedNameSpan :: String -> Text -> Text -> Int -> Int -> Int -> Int -> Int -> Int -> UnqualifiedName -> Assertion
+assertUnqualifiedNameSpan label source expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset name =
   let span' = unqualifiedNameSourceSpan name
    in do
         assertBool ("expected SourceSpan for " <> label <> ", got noSourceSpan") (span' /= noSourceSpan)
-        assertSourceSpan expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
+        assertSourceSpan source expectedName expectedStartLine expectedStartCol expectedEndLine expectedEndCol expectedStartOffset expectedEndOffset span'
+
+-- | The position of the token @x@ in each source. The source map runs the lexer
+-- for a source that can have a directive. Text in a string or a comment is not a
+-- directive.
+test_sourceMapPositions :: Assertion
+test_sourceMapPositions =
+  mapM_
+    check
+    [ -- A tab moves to the next tab stop.
+      ("\tx", ("<input>", 1, 9)),
+      ("a\tx", ("<input>", 1, 9)),
+      ("a\n  \tx", ("<input>", 2, 9)),
+      -- A column is a character, not a byte.
+      ("\"\955\8594\" x", ("<input>", 1, 6)),
+      ("a\r\nx", ("<input>", 2, 1)),
+      -- Directives.
+      ("{-# line 7 \"A.hs\" #-}\n\n x", ("A.hs", 8, 2)),
+      ("{-# LINE 7 #-} x", ("<input>", 7, 2)),
+      ("#line 7 \"A.hs\"\n#line 9\nx", ("A.hs", 9, 1)),
+      ("{-# LINE 7 #-}\n{-# COLUMN 20 #-}\tx", ("<input>", 7, 25)),
+      ("{-# LINE 7 #-}\n-- a\n{- b\n-} x", ("<input>", 9, 4)),
+      ("{-# LINE 7 \"A.hs\" #-}\na\n{-# LINE 3 \"B.hs\" #-}\nx", ("B.hs", 3, 1)),
+      -- These are not directives.
+      ("\"{-# LINE 7 #-}\" x", ("<input>", 1, 18)),
+      ("{- {-# LINE 7 #-} -}\nx", ("<input>", 2, 1)),
+      ("{-\n#line 7\n-} x", ("<input>", 3, 4)),
+      ("{-# INLINE f #-}\nx", ("<input>", 2, 1))
+    ]
+  where
+    check :: (Text, (Text, Int, Int)) -> Assertion
+    check (source, (name, line, col)) =
+      case [lexTokenSpan token | token <- lexTokens source, lexTokenKind token == TkVarId "x"] of
+        [span'] ->
+          assertEqual ("location in " <> show source) (Just (SourceLocation name line col line (col + 1))) (locateSpan (mkSourceMap defaultConfig source) span')
+        other -> assertFailure ("expected one token x in " <> show source <> ", got: " <> show other)
+
+test_sourceMapEdgeSpans :: Assertion
+test_sourceMapEdgeSpans = do
+  let locate source = locateSpan (mkSourceMap defaultConfig source)
+  assertEqual "no span" Nothing (locate "x" noSourceSpan)
+  assertEqual "empty input" (Just (SourceLocation "<input>" 1 1 1 1)) (locate "" (SourceSpan 0 0))
+  assertEqual "end of input" (Just (SourceLocation "<input>" 2 1 2 1)) (locate "x\n" (SourceSpan 2 2))
+  assertEqual "span of two lines" (Just (SourceLocation "<input>" 1 3 2 2)) (locate "a b\nc" (SourceSpan 2 5))
+  assertBool "the empty span at the start is not noSourceSpan" (SourceSpan 0 0 /= noSourceSpan)
 
 assertReadRoundTrip :: (Eq a, Read a, Show a) => String -> [a] -> Assertion
 assertReadRoundTrip label =
@@ -1634,11 +1709,13 @@ assertReadRoundTrip label =
 -- is recovered from the error offset: the token the parser stood on.
 test_parseErrorOffsetSpan :: Assertion
 test_parseErrorOffsetSpan =
-  case parseModule defaultConfig "{-# LANGUAGE TransformListComp #-}\nx = [y | y <- ys, then group z]" of
+  case parseModule defaultConfig source of
     ([(span', message)], _) -> do
       assertEqual "message" "expected 'by' or 'using' after 'group'" message
-      assertSourceSpan "<input>" 2 30 2 31 64 65 span'
+      assertSourceSpan source "<input>" 2 30 2 31 64 65 span'
     (errs, _) -> assertFailure ("expected exactly one parse error, got: " <> show errs)
+  where
+    source = "{-# LANGUAGE TransformListComp #-}\nx = [y | y <- ys, then group z]"
 
 test_syntaxUtilityFunctions :: Assertion
 test_syntaxUtilityFunctions = do
@@ -1674,11 +1751,13 @@ test_syntaxUtilityFunctions = do
     (editionFromExtensionSettings [EnableExtension Haskell98, DisableExtension LambdaCase, EnableExtension GHC2024])
   assertEqual "no language edition" Nothing (editionFromExtensionSettings [EnableExtension LambdaCase])
 
-  let spanA = SourceSpan "A.hs" 1 2 1 4 0 2
-      spanB = SourceSpan "A.hs" 2 1 2 5 3 7
-      merged = SourceSpan "A.hs" 1 2 2 5 0 7
-  assertEqual "show source span" "SourceSpan 1 2 2 5" (show merged)
+  let spanA = SourceSpan 0 2
+      spanB = SourceSpan 3 7
+      merged = SourceSpan 0 7
+  assertEqual "show source span" "SourceSpan 0 7" (show merged)
   assertEqual "merge source spans" merged (mergeSourceSpans spanA spanB)
+  assertEqual "merge with no span on the left" spanB (mergeSourceSpans noSourceSpan spanB)
+  assertEqual "merge with no span on the right" spanA (mergeSourceSpans spanA noSourceSpan)
   assertBool "source span ordering" (spanA < spanB)
   assertBool "source span nfdata" (rnf merged `seq` True)
 

@@ -34,8 +34,8 @@ main = do
 
   same "header extensions" header (flatReadModuleHeaderExtensions source)
 
-  let flatTokens = tokensToList (lexFlatTokens name extensions source)
-      importTokens = tokensToList (lexFlatImportTokens name extensions source)
+  let flatTokens = tokensToList (lexFlatTokens extensions source)
+      importTokens = tokensToList (lexFlatImportTokens extensions source)
   sameTokens "tokens" (filter (not . isComment) (scanRawTokens name extensions source)) flatTokens
   case reverse importTokens of
     end : rest | lexTokenKind end == TkEOF -> sameTokens "import tokens" (take (length rest) flatTokens) (reverse rest)

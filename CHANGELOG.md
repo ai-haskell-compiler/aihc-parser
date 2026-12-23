@@ -10,13 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add `parseModuleWithWarnings` and `ParserWarning` to `Aihc.Parser.Flat`.
   For a module without errors, the flat parser gives the same warnings as the main parser.
-
+- Add the module `Aihc.Parser.SourceMap`. `mkSourceMap` and `locateSpan` give the file name, the lines and the columns of a `SourceSpan`.
+  They obey the `LINE` and `COLUMN` pragmas and the `#line` directives.
 - Add `FloatValue`, `FloatBase`, `floatValueToRational`, and `negateFloatValue` to `Aihc.Parser.Syntax`.
   `FloatValue` is the value of a float literal: a significand, an exponent, and the base of the exponent (2 or 10).
   `floatValueToRational` computes the exact number.
 
 ### Changed
 
+- **Breaking:** Keep only the start and end byte offsets in `SourceSpan`. The file name, the lines and the columns are not in the span.
+  The pattern `SourceSpan` has two fields, and `Show` shows the two offsets. Use `Aihc.Parser.SourceMap` to get a position.
+  This makes the parsers faster, and the syntax tree uses less memory.
+- **Breaking:** Make `noSourceSpan` different from the empty span at the start of the input. `mergeSourceSpans` ignores `noSourceSpan`.
+- **Breaking:** Add the field `lexTokenStartCol` to `LexToken`.
 - **Breaking:** Store a `FloatValue` in `EFloat`, `LitFloat`, and `TkFloat`. Before, these constructors had a `Rational`.
   To get the `Rational`, use `floatValueToRational`. Its result can be very large if the exponent is very large.
   Two values are equal if they are the same number, as before. For example, `1.0`, `1.00`, and `10e-1` are equal.

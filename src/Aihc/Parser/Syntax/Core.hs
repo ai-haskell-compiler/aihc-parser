@@ -95,11 +95,6 @@ module Aihc.Parser.Syntax.Core
     RuleDecl (..),
     SourceSpan (PackedSourceSpan),
     pattern SourceSpan,
-    sourceSpanSourceName,
-    sourceSpanStartLine,
-    sourceSpanStartCol,
-    sourceSpanEndLine,
-    sourceSpanEndCol,
     sourceSpanStartOffset,
     sourceSpanEndOffset,
     StandaloneDerivingDecl (..),
@@ -746,69 +741,34 @@ applyWithImplications setting extensions =
       List.foldl' (flip applyWithImplications) (applyExtensionSetting setting extensions) (Map.findWithDefault [] ext impliedExtensionMap)
     DisableExtension _ -> applyExtensionSetting setting extensions
 
--- | Source location metadata for parsed syntax, such as the token range for
--- @map@ in @map f xs@.
+-- | The part of the input that a piece of syntax comes from, such as the
+-- token range for @map@ in @map f xs@.
+--
+-- A span holds only the start and end byte offsets in the UTF-8 input. It has
+-- no lines, columns or file name. "Aihc.Parser.SourceMap" finds these from
+-- the span and the input when a program needs them, for example to show an
+-- error.
 --
 -- Syntax that does not come from a source file has the span
 -- 'noSourceSpan', or it has no span wrapper constructor such as 'ESourceSpan'.
 --
--- A span is flat: the source name is a 'Text' that every span from the same
--- file shares, and the positions are unboxed, so a span in weak head normal
--- form is already in normal form and 'rnf' on it is constant time.
---
--- Line, column and byte-offset numbers are non-negative and far below @2^32@
--- even for machine-generated sources, so the six of them are packed two to a
--- word.  A span is a third smaller as a result, which matters because it is
--- the single most numerous heap object in a parse tree.  The packing is an
--- implementation detail: the 'SourceSpan' pattern synonym below constructs
--- and matches spans in terms of the same seven fields as before.
---
--- Six @{-\# UNPACK \#-} !Word32@ fields would give exactly the same five-word
--- closure, because GHC packs unpacked sub-word fields two to a machine word,
--- and would need no shifting here.  It was measured and is about 3% slower on
--- the @bench-aihc-base@ benchmark at byte-identical allocation, so the
--- explicit packing stays.
-data SourceSpan
-  = PackedSourceSpan
-      -- | The file the span refers to, as given to the parser or by a
-      -- @LINE@ pragma or @#line@ directive.
-      !Text
-      -- | Start line in the high half, start column in the low half.
-      {-# UNPACK #-} !Word64
-      -- | End line in the high half, end column in the low half.
-      {-# UNPACK #-} !Word64
-      -- | Start byte offset in the high half, end byte offset in the low half.
-      {-# UNPACK #-} !Word64
+-- The two offsets are in one word, so a constructor with a strict span field
+-- holds the span itself and not a pointer to it. This matters because the
+-- span is the most frequent item in a syntax tree. The packing is an
+-- implementation detail: use the 'SourceSpan' pattern synonym. Each offset
+-- must be less than @2^32 - 1@.
+newtype SourceSpan
+  = -- | Start byte offset in the high half, end byte offset in the low half.
+    PackedSourceSpan Word64
   deriving (Eq, Ord)
 
--- | A concrete span, in terms of its seven logical fields.
---
--- Deriving 'Ord' on the packed representation gives the same ordering as
--- deriving it on these fields, because each pair is packed most-significant
--- component first and in the same order.
-pattern SourceSpan ::
-  Text -> Int -> Int -> Int -> Int -> Int -> Int -> SourceSpan
-pattern SourceSpan
-  { sourceSpanSourceName,
-    sourceSpanStartLine,
-    sourceSpanStartCol,
-    sourceSpanEndLine,
-    sourceSpanEndCol,
-    sourceSpanStartOffset,
-    sourceSpanEndOffset
-  } <-
-  PackedSourceSpan
-    sourceSpanSourceName
-    (unpackPositions -> (sourceSpanStartLine, sourceSpanStartCol))
-    (unpackPositions -> (sourceSpanEndLine, sourceSpanEndCol))
-    (unpackPositions -> (sourceSpanStartOffset, sourceSpanEndOffset))
+-- | A span with a start and an end byte offset. The end offset is the offset
+-- after the last byte.
+pattern SourceSpan :: Int -> Int -> SourceSpan
+pattern SourceSpan {sourceSpanStartOffset, sourceSpanEndOffset} <-
+  PackedSourceSpan (unpackPositions -> (sourceSpanStartOffset, sourceSpanEndOffset))
   where
-    SourceSpan name startLine startCol endLine endCol startOffset endOffset =
-      PackedSourceSpan
-        name
-        (packPositions startLine startCol)
-        (packPositions endLine endCol)
-        (packPositions startOffset endOffset)
+    SourceSpan startOffset endOffset = PackedSourceSpan (packPositions startOffset endOffset)
 
 {-# COMPLETE SourceSpan #-}
 
@@ -818,45 +778,29 @@ packPositions high low =
 {-# INLINE packPositions #-}
 
 unpackPositions :: Word64 -> (Int, Int)
-unpackPositions word = (highPosition word, lowPosition word)
+unpackPositions word = (fromIntegral (word `shiftR` 32), fromIntegral (word .&. 0xffffffff))
 {-# INLINE unpackPositions #-}
 
-highPosition :: Word64 -> Int
-highPosition word = fromIntegral (word `shiftR` 32)
-{-# INLINE highPosition #-}
-
-lowPosition :: Word64 -> Int
-lowPosition word = fromIntegral (word .&. 0xffffffff)
-{-# INLINE lowPosition #-}
-
 instance Show SourceSpan where
-  show SourceSpan {sourceSpanStartLine, sourceSpanStartCol, sourceSpanEndLine, sourceSpanEndCol} =
-    "SourceSpan "
-      ++ show sourceSpanStartLine
-      ++ " "
-      ++ show sourceSpanStartCol
-      ++ " "
-      ++ show sourceSpanEndLine
-      ++ " "
-      ++ show sourceSpanEndCol
+  showsPrec prec span'
+    | span' == noSourceSpan = showString "noSourceSpan"
+    | SourceSpan start end <- span' =
+        showParen (prec > 10) (showString "SourceSpan " . shows start . showChar ' ' . shows end)
 
 -- | The span of syntax that does not come from a source file, for example
--- syntax that a program makes. Its source name is empty and all of its
--- positions are zero.
+-- syntax that a program makes. It is different from each span of an input,
+-- also from the empty span at the start of the input.
 noSourceSpan :: SourceSpan
-noSourceSpan = PackedSourceSpan T.empty 0 0 0
+noSourceSpan = PackedSourceSpan maxBound
 
--- | The span from the start of the first span to the end of the second.
--- The source name comes from the first span.
+-- | The span from the start of the first span to the end of the second. If
+-- one of them is 'noSourceSpan', the result is the other span.
 mergeSourceSpans :: SourceSpan -> SourceSpan -> SourceSpan
-mergeSourceSpans
-  (PackedSourceSpan name start _ startOffsets)
-  (PackedSourceSpan _ _ end endOffsets) =
-    PackedSourceSpan
-      name
-      start
-      end
-      (packPositions (highPosition startOffsets) (lowPosition endOffsets))
+mergeSourceSpans first'@(PackedSourceSpan start) second'@(PackedSourceSpan end)
+  | first' == noSourceSpan = second'
+  | second' == noSourceSpan = first'
+  | otherwise = PackedSourceSpan ((start .&. 0xffffffff00000000) .|. (end .&. 0xffffffff))
+{-# INLINE mergeSourceSpans #-}
 
 -- | A qualified or unqualified name with type information.
 --

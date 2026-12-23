@@ -34,6 +34,8 @@ module Aihc.Parser.Lex
     stepNextToken,
     closeImplicitLayoutContext,
     scanOneToken,
+    scanStates,
+    moduleExtensions,
     isIdentStart,
     isIdentTail,
     isConIdStart,
@@ -107,10 +109,13 @@ lexTokensWithSourceNameAndExtensions = lexTextWithExtensions False
 
 lexModuleTokensWithSourceNameAndExtensions :: FilePath -> [Extension] -> Text -> [LexToken]
 lexModuleTokensWithSourceNameAndExtensions sourceName baseExts input =
-  lexTextWithExtensions True sourceName effectiveExts input
-  where
-    headerSettings = readModuleHeaderExtensions input
-    effectiveExts = applyExtensionSettings (applyImpliedExtensions baseExts) headerSettings
+  lexTextWithExtensions True sourceName (moduleExtensions baseExts input) input
+
+-- | The extensions of a module: the given extensions, with the settings from
+-- the pragmas at the top of the module.
+moduleExtensions :: [Extension] -> Text -> [Extension]
+moduleExtensions baseExts input =
+  applyExtensionSettings (applyImpliedExtensions baseExts) (readModuleHeaderExtensions input)
 
 lexTextWithExtensions :: Bool -> FilePath -> [Extension] -> Text -> [LexToken]
 lexTextWithExtensions enableModuleLayout sourceName exts input =
@@ -145,40 +150,65 @@ data SkipResult = SkipDone !LexerState | SkipToken !LexToken !LexerState
 -- Regular pragmas ({-# ... #-}) are left for 'nextToken' to handle.
 -- Returns 'SkipToken' only for error tokens from malformed/unterminated constructs.
 skipTrivia :: LexerState -> SkipResult
-skipTrivia = go
+skipTrivia st =
+  case skipTriviaStep st of
+    TriviaNone -> SkipDone st
+    TriviaSkipped st' -> skipTrivia st'
+    TriviaToken tok st' -> SkipToken tok st'
+
+-- | One step of 'skipTrivia'.
+data TriviaStep
+  = -- | No trivia comes at the position.
+    TriviaNone
+  | -- | The state after white space or a directive.
+    TriviaSkipped !LexerState
+  | -- | A comment or an error token, and the state after it.
+    TriviaToken !LexToken !LexerState
+
+skipTriviaStep :: LexerState -> TriviaStep
+skipTriviaStep st =
+  case inp of
+    Empty -> TriviaNone
+    c :< _
+      | isHaskellWhitespace c -> TriviaSkipped (skipWhitespace st)
+      -- Only '-', '{', and '#' can start trivia; other characters
+      -- begin a token.
+      | c /= '-' && c /= '{' && c /= '#' -> TriviaNone
+    _
+      | Just rest <- T.stripPrefix "--" inp,
+        isLineComment rest ->
+          case consumeLineCommentToken st of
+            (tok, st') -> TriviaToken tok (markHadTrivia st')
+      -- Check {-# before {- so control pragmas are handled first and
+      -- block comment handler does not eat pragma tokens.
+      | "{-#" `T.isPrefixOf` inp -> directive (tryConsumeControlPragma st)
+      | "{-" `T.isPrefixOf` inp ->
+          case consumeBlockCommentTokenOrError st of
+            Right (tok, st') -> TriviaToken tok (markHadTrivia st')
+            Left (tok, st') -> TriviaToken tok (markHadTrivia st')
+      | otherwise -> directive (tryConsumeLineDirective st)
   where
-    go st =
-      let inp = lexerInput st
-       in case inp of
-            Empty -> SkipDone st
-            c :< _
-              | isHaskellWhitespace c ->
-                  go (skipWhitespace st)
-              -- Only '-', '{', and '#' can start trivia; other characters
-              -- begin a token.
-              | c /= '-' && c /= '{' && c /= '#' -> SkipDone st
-            _
-              | Just rest <- T.stripPrefix "--" inp,
-                isLineComment rest ->
-                  case consumeLineCommentToken st of
-                    (tok, st') -> SkipToken tok (markHadTrivia st')
-            -- Check {-# before {- so control pragmas are handled first and
-            -- block comment handler does not eat pragma tokens.
-            _
-              | "{-#" `T.isPrefixOf` inp ->
-                  case tryConsumeControlPragma st of
-                    Just (Nothing, st') -> go (markHadTrivia st')
-                    Just (Just tok, st') -> SkipToken tok (markHadTrivia st')
-                    Nothing -> SkipDone st -- not a control pragma; let nextToken handle it
-              | "{-" `T.isPrefixOf` inp ->
-                  case consumeBlockCommentTokenOrError st of
-                    Right (tok, st') -> SkipToken tok (markHadTrivia st')
-                    Left (tok, st') -> SkipToken tok (markHadTrivia st')
-            _ ->
-              case tryConsumeLineDirective st of
-                Just (Nothing, st') -> go (markHadTrivia st')
-                Just (Just tok, st') -> SkipToken tok (markHadTrivia st')
-                Nothing -> SkipDone st
+    inp = lexerInput st
+    directive result =
+      case result of
+        Just (Nothing, st') -> TriviaSkipped (markHadTrivia st')
+        Just (Just tok, st') -> TriviaToken tok (markHadTrivia st')
+        -- Not a directive. 'nextToken' reads it.
+        Nothing -> TriviaNone
+
+-- | The lexer states after each step of the raw lexer, in source order. A
+-- step is white space, a directive, a comment or a token. "Aihc.Parser.SourceMap"
+-- uses the states to find where a directive changes the position.
+scanStates :: LexerEnv -> LexerState -> [LexerState]
+scanStates env st =
+  case skipTriviaStep st of
+    TriviaSkipped st' -> st' : scanStates env st'
+    TriviaToken tok st' -> continue tok st'
+    TriviaNone
+      | T.null (lexerInput st) -> []
+      | otherwise -> uncurry continue (nextToken env st)
+  where
+    continue tok st' = st' : scanStates env (recordScannedToken tok st')
 
 markHadTrivia :: LexerState -> LexerState
 markHadTrivia st = st {lexerHadTrivia = True}
@@ -462,7 +492,8 @@ negateToken stBefore numTok =
   LexToken
     { lexTokenKind = negateKind (lexTokenKind numTok),
       lexTokenText = "-" <> lexTokenText numTok,
-      lexTokenSpan = extendSpanLeft (lexTokenSpan numTok),
+      lexTokenSpan = mergeSourceSpans (mkSpan stBefore stBefore) (lexTokenSpan numTok),
+      lexTokenStartCol = lexerCol stBefore,
       lexTokenOrigin = lexTokenOrigin numTok,
       lexTokenAtLineStart = lexerAtLineStart stBefore
     }
@@ -472,13 +503,6 @@ negateToken stBefore numTok =
         TkInteger n nt -> TkInteger (negate n) nt
         TkFloat n ft -> TkFloat (negateFloatValue n) ft
         other -> other
-
-    extendSpanLeft sp =
-      sp
-        { sourceSpanStartLine = lexerLine stBefore,
-          sourceSpanStartCol = lexerCol stBefore,
-          sourceSpanStartOffset = lexerByteOffset stBefore
-        }
 
 -- | Does the token kind represent a primitive (unboxed) numeric literal?
 -- These are MagicHash types (Int#, Word#, Float#, Double#) and ExtendedLiterals
@@ -1006,23 +1030,7 @@ lexErrorToken st msg =
 
 eofToken :: LexerState -> LexToken
 eofToken st =
-  let eofSpan =
-        SourceSpan
-          { sourceSpanSourceName = lexerLogicalSourceName st,
-            sourceSpanStartLine = lexerLine st,
-            sourceSpanStartCol = lexerCol st,
-            sourceSpanEndLine = lexerLine st,
-            sourceSpanEndCol = lexerCol st,
-            sourceSpanStartOffset = lexerByteOffset st,
-            sourceSpanEndOffset = lexerByteOffset st
-          }
-   in LexToken
-        { lexTokenKind = TkEOF,
-          lexTokenText = "",
-          lexTokenSpan = eofSpan,
-          lexTokenOrigin = FromSource,
-          lexTokenAtLineStart = lexerAtLineStart st
-        }
+  mkToken st st "" TkEOF
 
 takeQuoter :: Text -> (Text, Text)
 takeQuoter input =

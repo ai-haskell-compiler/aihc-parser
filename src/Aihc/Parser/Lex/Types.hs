@@ -209,6 +209,10 @@ data LexToken = LexToken
   { lexTokenKind :: !LexTokenKind,
     lexTokenText :: !Text,
     lexTokenSpan :: !SourceSpan,
+    -- | The start column, for the layout rule. The first column is 1. A
+    -- @LINE@ or @COLUMN@ directive can change it. A virtual token has the
+    -- column 0.
+    lexTokenStartCol :: !Int,
     lexTokenOrigin :: !TokenOrigin,
     lexTokenAtLineStart :: !Bool
   }
@@ -361,6 +365,7 @@ mkToken start end tokTxt kind =
     { lexTokenKind = kind,
       lexTokenText = tokTxt,
       lexTokenSpan = mkSpan start end,
+      lexTokenStartCol = lexerCol start,
       lexTokenOrigin = FromSource,
       lexTokenAtLineStart = lexerAtLineStart start
     }
@@ -369,16 +374,7 @@ mkErrorToken :: LexerState -> LexerState -> Text -> Text -> LexToken
 mkErrorToken start end rawTxt msg = mkToken start end rawTxt (TkError msg)
 
 mkSpan :: LexerState -> LexerState -> SourceSpan
-mkSpan start end =
-  SourceSpan
-    { sourceSpanSourceName = lexerLogicalSourceName start,
-      sourceSpanStartLine = lexerLine start,
-      sourceSpanStartCol = lexerCol start,
-      sourceSpanEndLine = lexerLine end,
-      sourceSpanEndCol = lexerCol end,
-      sourceSpanStartOffset = lexerByteOffset start,
-      sourceSpanEndOffset = lexerByteOffset end
-    }
+mkSpan start end = SourceSpan (lexerByteOffset start) (lexerByteOffset end)
 
 -- | Consume a prefix of the input, updating the source position.
 --
@@ -460,7 +456,7 @@ skipWhitespace st =
    in go 0 (lexerLine st) (lexerCol st) (lexerByteOffset st) (lexerAtLineStart st)
 
 tokenStartCol :: LexToken -> Int
-tokenStartCol tok = sourceSpanStartCol (lexTokenSpan tok)
+tokenStartCol = lexTokenStartCol
 
 virtualSymbolToken :: Text -> SourceSpan -> LexToken
 virtualSymbolToken sym span' =
@@ -472,6 +468,7 @@ virtualSymbolToken sym span' =
         _ -> error ("virtualSymbolToken: unknown symbol: " ++ show sym),
       lexTokenText = sym,
       lexTokenSpan = span',
+      lexTokenStartCol = 0,
       lexTokenOrigin = InsertedLayout,
       lexTokenAtLineStart = False
     }
