@@ -2,6 +2,6 @@ extensions:
   - MagicHash
 input: "-3.14#"
 tokens:
-  - 'TkFloat (-157 % 50) TFloatHash'
+  - 'TkFloat -3.14 TFloatHash'
   - 'TkEOF'
 status: pass

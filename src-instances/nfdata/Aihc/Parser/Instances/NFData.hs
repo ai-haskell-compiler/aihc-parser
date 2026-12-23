@@ -124,7 +124,11 @@ instance NFData TypeLiteral
 
 instance NFData NumericType
 
+instance NFData FloatBase
+
 instance NFData FloatType
+
+instance NFData FloatValue
 
 instance NFData TypePromotion
 

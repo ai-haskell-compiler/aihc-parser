@@ -2,5 +2,5 @@ extensions: [MagicHash]
 input: |
   0.0##
 ast: |-
-  EFloat 0 % 1 TDoubleHash
+  EFloat 0e-1 TDoubleHash
 status: pass

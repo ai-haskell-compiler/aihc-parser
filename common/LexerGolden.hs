@@ -12,7 +12,7 @@ module LexerGolden
   )
 where
 
-import Aihc.Parser.Syntax (Extension, FloatType, Pragma (..), PragmaType, parseExtensionName)
+import Aihc.Parser.Syntax (Extension, FloatBase (..), FloatType, FloatValue (..), Pragma (..), PragmaType, parseExtensionName)
 import Aihc.Parser.Token
   ( LexToken (..),
     LexTokenKind (..),
@@ -23,7 +23,6 @@ import Data.Aeson ((.!=), (.:), (.:?))
 import Data.Aeson.Types (parseEither, withObject)
 import Data.Char (isDigit, isSpace, toLower)
 import Data.List (dropWhileEnd, isPrefixOf, sort)
-import Data.Ratio ((%))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding (encodeUtf8)
@@ -215,12 +214,12 @@ parseFloatTokenKind raw = do
   body <- T.stripPrefix "TkFloat " raw
   let (valueTxt, typeTxt0) = T.break isSpace body
       typeTxt = T.strip typeTxt0
-  value <- parseDecimalRational valueTxt
+  value <- parseDecimalFloat valueTxt
   floatType <- readMaybe (T.unpack typeTxt) :: Maybe FloatType
   pure (TkFloat value floatType)
 
-parseDecimalRational :: Text -> Maybe Rational
-parseDecimalRational txt = do
+parseDecimalFloat :: Text -> Maybe FloatValue
+parseDecimalFloat txt = do
   let (sign, unsigned) =
         case T.uncons txt of
           Just ('-', rest) -> (-1, rest)
@@ -228,35 +227,21 @@ parseDecimalRational txt = do
           _ -> (1, txt)
       (mantissaTxt, exponentTxt0) = T.break (`elem` ['e', 'E']) unsigned
       exponentTxt = T.drop 1 exponentTxt0
-  mantissa <- parseMantissa mantissaTxt
+      (whole, frac0) = T.break (== '.') mantissaTxt
+      frac = T.drop 1 frac0
+      digits = whole <> frac
+  mantissa <- if T.null digits then Nothing else parseDigitsAllowEmpty digits
   exponentValue <-
     if T.null exponentTxt0
       then Just 0
       else readMaybe (T.unpack exponentTxt)
-  pure (applyExponent (fromInteger sign * mantissa) exponentValue)
-
-parseMantissa :: Text -> Maybe Rational
-parseMantissa txt = do
-  let (whole, frac0) = T.break (== '.') txt
-      frac = T.drop 1 frac0
-  if T.null whole && T.null frac
-    then Nothing
-    else do
-      wholeDigits <- parseDigitsAllowEmpty whole
-      fracDigits <- parseDigitsAllowEmpty frac
-      let fracScale = 10 ^ T.length frac
-      pure ((wholeDigits * fracScale + fracDigits) % fracScale)
+  pure (FloatValue (sign * mantissa) (exponentValue - toInteger (T.length frac)) FloatBase10)
 
 parseDigitsAllowEmpty :: Text -> Maybe Integer
 parseDigitsAllowEmpty digits
   | T.null digits = Just 0
   | T.all isDigit digits = readMaybe (T.unpack digits)
   | otherwise = Nothing
-
-applyExponent :: Rational -> Integer -> Rational
-applyExponent value exponentValue
-  | exponentValue >= 0 = value * fromInteger (10 ^ exponentValue)
-  | otherwise = value / fromInteger (10 ^ negate exponentValue)
 
 parseStatus :: FilePath -> Text -> Either String ExpectedStatus
 parseStatus path raw =

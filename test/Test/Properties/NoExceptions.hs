@@ -34,7 +34,7 @@ import Aihc.Parser.Internal.Testing
     parsePatternFromTokens,
     parseTypeFromTokens,
   )
-import Aihc.Parser.Syntax (ExtensionSetting (..), FloatType (..), NumericType (..), SourceSpan, pattern SourceSpan)
+import Aihc.Parser.Syntax (ExtensionSetting (..), FloatBase (..), FloatType (..), FloatValue (..), NumericType (..), SourceSpan, pattern SourceSpan)
 import Aihc.Parser.Syntax qualified as Syntax
 import Control.DeepSeq (NFData (..), force)
 import Control.Exception (SomeException, evaluate, try)
@@ -210,7 +210,7 @@ genLexTokenKind =
       TkQVarSym <$> genModuleText <*> genOperatorText,
       TkQConSym <$> genModuleText <*> genConOperatorText,
       TkInteger <$> arbitrary <*> genNumericType,
-      TkFloat <$> arbitrary <*> genFloatType,
+      TkFloat <$> genFloatValue <*> genFloatType,
       TkChar <$> arbitrary,
       TkCharHash <$> arbitrary <*> genTokenText,
       TkString <$> genTokenText,
@@ -289,6 +289,14 @@ genPragmaUnpackKind =
 genNumericType :: Gen NumericType
 genNumericType =
   elements [TInteger, TIntHash, TWordHash, TInt8Hash, TInt16Hash, TInt32Hash, TInt64Hash, TWord8Hash, TWord16Hash, TWord32Hash, TWord64Hash]
+
+-- | The exponent can be too large to compute the power.
+genFloatValue :: Gen FloatValue
+genFloatValue =
+  FloatValue
+    <$> arbitrary
+    <*> oneof [arbitrary, chooseInteger (-99999999999, 99999999999)]
+    <*> elements [FloatBase2, FloatBase10]
 
 genFloatType :: Gen FloatType
 genFloatType =

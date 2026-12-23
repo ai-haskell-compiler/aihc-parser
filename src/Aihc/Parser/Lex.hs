@@ -501,7 +501,7 @@ negateToken stBefore numTok =
     negateKind k =
       case k of
         TkInteger n nt -> TkInteger (negate n) nt
-        TkFloat n ft -> TkFloat (negate n) ft
+        TkFloat n ft -> TkFloat (negateFloatValue n) ft
         other -> other
 
 -- | Does the token kind represent a primitive (unboxed) numeric literal?

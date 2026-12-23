@@ -12,7 +12,7 @@ where
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
 import Aihc.Parser.Syntax
 import Aihc.Parser.Token (LexToken)
-import Data.Char (isAlphaNum, isSpace)
+import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.List (isSubsequenceOf)
 import Test.Properties.Arb.Decl ()
 import Test.Properties.Arb.Expr ()
@@ -57,7 +57,17 @@ shorthandSubsetOfShow value =
     shortTokens = normalizeTokens (tokens short)
 
 normalizeTokens :: [String] -> [String]
-normalizeTokens = map normalizeToken
+normalizeTokens = concatMap (map normalizeToken . splitFloatValue)
+
+-- | Split a float value of the shorthand, such as @15e2@, into its
+-- significand and its exponent. The show output has them in different fields.
+-- The tokens have no minus sign, thus the exponent can be a different token.
+splitFloatValue :: String -> [String]
+splitFloatValue tok =
+  case span isDigit tok of
+    (digits@(_ : _), marker : expo)
+      | marker `elem` ("ep" :: String), all isDigit expo -> digits : [expo | not (null expo)]
+    _ -> [tok]
 
 normalizeToken :: String -> String
 normalizeToken "Prefix" = "PrefixBinderHead"

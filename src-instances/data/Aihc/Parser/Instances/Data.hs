@@ -107,7 +107,11 @@ deriving instance Data TypeLiteral
 
 deriving instance Data NumericType
 
+deriving instance Data FloatBase
+
 deriving instance Data FloatType
+
+deriving instance Data FloatValue
 
 deriving instance Data TypePromotion
 

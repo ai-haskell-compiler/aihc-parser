@@ -126,7 +126,7 @@ data LexTokenKind
   | TkQConSym Text Text
   | -- Literals
     TkInteger Integer NumericType
-  | TkFloat Rational FloatType
+  | TkFloat FloatValue FloatType
   | TkChar Char
   | TkCharHash Char Text
   | TkString Text

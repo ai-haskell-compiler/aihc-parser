@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   For a module without errors, the flat parser gives the same warnings as the main parser.
 - Add the module `Aihc.Parser.SourceMap`. `mkSourceMap` and `locateSpan` give the file name, the lines and the columns of a `SourceSpan`.
   They obey the `LINE` and `COLUMN` pragmas and the `#line` directives.
+- Add `FloatValue`, `FloatBase`, `floatValueToRational`, and `negateFloatValue` to `Aihc.Parser.Syntax`.
+  `FloatValue` is the value of a float literal: a significand, an exponent, and the base of the exponent (2 or 10).
+  `floatValueToRational` computes the exact number.
 
 ### Changed
 
@@ -20,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   This makes the parsers faster, and the syntax tree uses less memory.
 - **Breaking:** Make `noSourceSpan` different from the empty span at the start of the input. `mergeSourceSpans` ignores `noSourceSpan`.
 - **Breaking:** Add the field `lexTokenStartCol` to `LexToken`.
+- **Breaking:** Store a `FloatValue` in `EFloat`, `LitFloat`, and `TkFloat`. Before, these constructors had a `Rational`.
+  To get the `Rational`, use `floatValueToRational`. Its result can be very large if the exponent is very large.
+  Two values are equal if they are the same number, as before. For example, `1.0`, `1.00`, and `10e-1` are equal.
+  The order of two values is not the order of the numbers.
+- Show the significand and the exponent of a float in the shorthand output, for example `EFloat 103e-1 TFractional` for `10.3`.
+  A hexadecimal float has a `p`, for example `24p-1` for `0x1.8p3`. Before, the output was `EFloat 103 % 10 TFractional`.
 - Start the source span of a multi-way `if` with an implicit block at the `if` keyword.
   This change is in version 10.0.0.0, but the change log of that version did not have an entry for it.
   Before, the span started at the first `|`. The spans of the alternatives did not change.
@@ -27,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Accept a float literal with an exponent of any size, as GHC does.
+  Before, the parsers gave an error for an exponent of more than 100000, or less than -100000.
 - Start the source span of a module without a header at the first token after the file-header pragmas, such as `LANGUAGE`.
   In version 10.0.0.0, the span started at the last of these pragmas. The versions before it did not have this defect.
 - Do not give the warning `operator-whitespace-ext-conflict` for an operator directly after an empty implicit block.
