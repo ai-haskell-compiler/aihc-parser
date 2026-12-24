@@ -174,6 +174,7 @@ import Data.Bits (clearBit, countLeadingZeros, setBit, shiftL, shiftR, testBit, 
 import Data.Char (GeneralCategory (..), generalCategory)
 import Data.List qualified as List
 import Data.Map qualified as Map
+import Data.Ratio (denominator, numerator, (%))
 import Data.String (IsString (..))
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -1590,39 +1591,48 @@ data FloatBase
     FloatBase10
   deriving (Eq, Ord, Show, Read)
 
--- | The value of a float literal: the significand, multiplied by the base to
--- the power of the exponent.
+-- | The value of a float literal.
+--
+-- 'FloatValue' has a significand, an exponent, and the base of the exponent.
+-- The number is the significand multiplied by the base to the power of the
+-- exponent. The parsers make only this constructor.
 -- Examples: @1.5e3@ is @FloatValue 15 2 FloatBase10@, and @0x1.8p3@ is
 -- @FloatValue 24 (-1) FloatBase2@.
 --
--- The value does not contain the computed power. Thus a short literal with a
--- very large exponent, such as @1e-99999999999@, uses little time and memory.
+-- 'FloatRational' has the exact number. It is for a literal that does not come
+-- from source text. For example, a Template Haskell splice can make the
+-- literal @RationalL (1 % 3)@, and no 'FloatValue' is equal to 1/3.
+--
+-- A 'FloatValue' does not contain the computed power. Thus a short literal
+-- with a very large exponent, such as @1e-99999999999@, uses little time and
+-- memory.
 -- Use 'floatValueToRational' to compute the number.
 --
 -- Two values are equal if they are the same number. For example, @1.0@,
--- @1.00@, @10e-1@, and @0x1p0@ are equal. The comparison does not compute the
--- power. The 'Ord' instance agrees with this equality, but its order is not
--- the order of the numbers.
-data FloatValue = FloatValue
-  { floatSignificand :: Integer,
-    floatExponent :: Integer,
-    floatBase :: FloatBase
-  }
+-- @1.00@, @10e-1@, @0x1p0@, and @FloatRational 1@ are equal. The comparison
+-- does not compute the power. The 'Ord' instance agrees with this equality,
+-- but its order is not the order of the numbers.
+data FloatValue
+  = -- | The significand, the exponent, and the base of the exponent.
+    FloatValue Integer Integer FloatBase
+  | -- | The exact number.
+    FloatRational Rational
   deriving (Show, Read)
 
 instance Eq FloatValue where
-  x == y
-    | floatBase x == floatBase y && floatExponent x == floatExponent y =
-        floatSignificand x == floatSignificand y
-    | otherwise = floatNormalForm x == floatNormalForm y
+  FloatValue mantissaX expoX baseX == FloatValue mantissaY expoY baseY
+    | baseX == baseY && expoX == expoY = mantissaX == mantissaY
+  FloatRational x == FloatRational y = x == y
+  x == y = floatNormalForm x == floatNormalForm y
 
 instance Ord FloatValue where
   compare x y = compare (floatNormalForm x) (floatNormalForm y)
 
 -- | The exact number. The size of the result increases with the exponent.
 -- Thus a very large exponent can use all the time and the memory. If the
--- input is not trusted, examine 'floatExponent' first.
+-- input is not trusted, examine the exponent first.
 floatValueToRational :: FloatValue -> Rational
+floatValueToRational (FloatRational number) = number
 floatValueToRational (FloatValue mantissa expo base)
   | mantissa == 0 = 0
   | otherwise = fromInteger mantissa * (baseNumber ^^ expo)
@@ -1634,21 +1644,36 @@ floatValueToRational (FloatValue mantissa expo base)
 
 -- | Change the sign of the number.
 negateFloatValue :: FloatValue -> FloatValue
-negateFloatValue value = value {floatSignificand = negate (floatSignificand value)}
+negateFloatValue (FloatValue mantissa expo base) = FloatValue (negate mantissa) expo base
+negateFloatValue (FloatRational number) = FloatRational (negate number)
 
 -- | The exponent of 2, the exponent of 5, and the remaining factor, which
--- keeps the sign. Each number has only one such form.
-floatNormalForm :: FloatValue -> (Integer, Integer, Integer)
+-- keeps the sign. The numerator and the denominator of the factor do not have
+-- the factors 2 and 5. Each number has only one such form.
+floatNormalForm :: FloatValue -> (Integer, Integer, Rational)
+floatNormalForm (FloatRational number)
+  | number == 0 = (0, 0, 0)
+  | otherwise = (twosN - twosD, fivesN - fivesD, restN % restD)
+  where
+    (twosN, fivesN, restN) = removeTwosAndFives (numerator number)
+    (twosD, fivesD, restD) = removeTwosAndFives (denominator number)
 floatNormalForm (FloatValue mantissa expo base)
   | mantissa == 0 = (0, 0, 0)
-  | otherwise = (twos + expo, fives + fiveExpo, rest)
+  | otherwise = (twos + expo, fives + fiveExpo, fromInteger rest)
   where
-    (twos, odd') = removeFactor 2 mantissa
-    (fives, rest) = removeFactor 5 odd'
+    (twos, fives, rest) = removeTwosAndFives mantissa
     fiveExpo =
       case base of
         FloatBase2 -> 0
         FloatBase10 -> expo
+
+-- | The count of the factors 2, the count of the factors 5, and the remaining
+-- number. The number must not be zero.
+removeTwosAndFives :: Integer -> (Integer, Integer, Integer)
+removeTwosAndFives n = (twos, fives, rest)
+  where
+    (twos, odd') = removeFactor 2 n
+    (fives, rest) = removeFactor 5 odd'
 
 -- | Divide a number by a factor as many times as possible. The number must
 -- not be zero. The result is the count of the divisions and the remaining

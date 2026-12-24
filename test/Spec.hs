@@ -334,6 +334,7 @@ buildTests = do
             testCase "the flat parser supports a multi-way if in braces after then" test_flatBracedMultiWayIf,
             testCase "a float literal can have a very large exponent" test_floatLargeExponents,
             testCase "float values with very large exponents can be compared" test_floatValueLargeComparison,
+            testCase "a float value can be a rational number" test_floatValueRational,
             QC.testProperty "float values are equal if they are the same number" prop_floatValueEquality,
             testCase "the flat parser continues after a token that cannot follow an import" test_flatTokenAfterImport,
             testCase "the flat parser continues the imports after an item that is not an import" test_flatWrongItemInImports,
@@ -909,12 +910,25 @@ test_floatLargeExponents =
       assertEqual "module from the pretty printer" ([], modu) (stripSourceSpans <$> parseModule config rendered)
       assertBool "expected a short shorthand text" (length (show (shorthand modu)) < 1000)
 
+-- | The number 1/3 has no significand and exponent.
+test_floatValueRational :: Assertion
+test_floatValueRational = do
+  assertEqual "the number" (1 / 3) (floatValueToRational third)
+  assertEqual "the negative number" (negate (1 / 3)) (floatValueToRational (negateFloatValue third))
+  assertEqual "the same number" (FloatValue 15 (-1) FloatBase10) (FloatRational (3 / 2))
+  assertBool "a different number" (FloatValue 333 (-3) FloatBase10 /= third)
+  assertEqual "shorthand" "EFloat 1%3 TFractional" (show (shorthand (EFloat third TFractional "1/3")))
+  assertReadRoundTrip "float value read/show" [third, negateFloatValue third, FloatValue 15 (-2) FloatBase10]
+  where
+    third = FloatRational (1 / 3)
+
 test_floatValueLargeComparison :: Assertion
 test_floatValueLargeComparison = do
   assertEqual "the same decimal number" (FloatValue 1 large FloatBase10) (FloatValue 100 (large - 2) FloatBase10)
   assertEqual "the same hexadecimal number" (FloatValue 1 (-large) FloatBase2) (FloatValue 16 (-large - 4) FloatBase2)
   assertEqual "zero" (FloatValue 0 large FloatBase2) (FloatValue 0 (-large) FloatBase10)
   assertEqual "the number zero" 0 (floatValueToRational (FloatValue 0 large FloatBase10))
+  assertBool "a rational number and a small number" (FloatRational (1 / 3) /= FloatValue 1 (-large) FloatBase10)
   assertBool "different exponents" (FloatValue 1 large FloatBase10 /= FloatValue 1 (large - 1) FloatBase10)
   assertBool "different bases" (FloatValue 1 large FloatBase10 /= FloatValue 1 large FloatBase2)
   assertBool "different signs" (FloatValue 1 large FloatBase10 /= negateFloatValue (FloatValue 10 (large - 1) FloatBase10))
@@ -928,16 +942,20 @@ prop_floatValueEquality =
   QC.forAll ((,) <$> genValue <*> genValue) $ \(x, y) ->
     let same = floatValueToRational x == floatValueToRational y
      in QC.checkCoverage $
-          QC.cover 2 (same && floatExponent x /= floatExponent y) "equal, different exponents" $
+          QC.cover 2 (same && show x /= show y) "equal, different fields" $
             (x == y, map (== EQ) [compare x y, compare y x]) QC.=== (same, [same, same])
   where
     genValue = do
       twos <- QC.chooseInt (0, 3)
       fives <- QC.chooseInt (0, 3)
       factor <- QC.elements [-1, 0, 1, 1, 1, 3]
-      FloatValue (factor * 2 ^ twos * 5 ^ fives)
-        <$> QC.chooseInteger (-3, 3)
-        <*> QC.elements [FloatBase2, FloatBase10]
+      let mantissa = factor * 2 ^ twos * 5 ^ fives
+      QC.oneof
+        [ FloatValue mantissa
+            <$> QC.chooseInteger (-3, 3)
+            <*> QC.elements [FloatBase2, FloatBase10],
+          FloatRational . (fromInteger mantissa /) <$> QC.elements [1, 2, 3, 5, 10, 12]
+        ]
 
 -- | A token after a complete import is an error at the token. The parser then
 -- continues at the next import. Before the fix, the token started the
@@ -1698,6 +1716,15 @@ test_sourceMapEdgeSpans = do
   assertEqual "empty input" (Just (SourceLocation "<input>" 1 1 1 1)) (locate "" (SourceSpan 0 0))
   assertEqual "end of input" (Just (SourceLocation "<input>" 2 1 2 1)) (locate "x\n" (SourceSpan 2 2))
   assertEqual "span of two lines" (Just (SourceLocation "<input>" 1 3 2 2)) (locate "a b\nc" (SourceSpan 2 5))
+  -- Each source is a part of a larger text. A read after its end gives no
+  -- error, but the result is incorrect.
+  let locatePart size = locate (T.take size "a\955\120120b\ncd")
+  assertEqual "start before the input" Nothing (locatePart 2 (SourceSpan (-1) 1))
+  assertEqual "end after the input" Nothing (locatePart 2 (SourceSpan 0 4))
+  assertEqual "span after the input" Nothing (locatePart 2 (SourceSpan 8 9))
+  assertEqual "start in a character" Nothing (locatePart 2 (SourceSpan 2 3))
+  assertEqual "end in the last character" Nothing (locatePart 3 (SourceSpan 0 4))
+  assertEqual "end of the part" (Just (SourceLocation "<input>" 1 2 1 4)) (locatePart 3 (SourceSpan 1 7))
   assertBool "the empty span at the start is not noSourceSpan" (SourceSpan 0 0 /= noSourceSpan)
 
 assertReadRoundTrip :: (Eq a, Read a, Show a) => String -> [a] -> Assertion

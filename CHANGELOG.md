@@ -12,8 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   For a module without errors, the flat parser gives the same warnings as the main parser.
 - Add the module `Aihc.Parser.SourceMap`. `mkSourceMap` and `locateSpan` give the file name, the lines and the columns of a `SourceSpan`.
   They obey the `LINE` and `COLUMN` pragmas and the `#line` directives.
+  `locateSpan` gives `Nothing` for a span with an offset that is not in the input, or that is not at the start of a character.
 - Add `FloatValue`, `FloatBase`, `floatValueToRational`, and `negateFloatValue` to `Aihc.Parser.Syntax`.
   `FloatValue` is the value of a float literal: a significand, an exponent, and the base of the exponent (2 or 10).
+  The constructor `FloatRational` has an exact `Rational`. The parsers do not make it.
+  It is for numbers such as 1/3, which a Template Haskell splice can make, and which have no such exponent.
   `floatValueToRational` computes the exact number.
 
 ### Changed
@@ -28,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Two values are equal if they are the same number, as before. For example, `1.0`, `1.00`, and `10e-1` are equal.
   The order of two values is not the order of the numbers.
 - Show the significand and the exponent of a float in the shorthand output, for example `EFloat 103e-1 TFractional` for `10.3`.
-  A hexadecimal float has a `p`, for example `24p-1` for `0x1.8p3`. Before, the output was `EFloat 103 % 10 TFractional`.
+  A hexadecimal float has a `p`, for example `24p-1` for `0x1.8p3`. A `FloatRational` is a fraction, for example `1%3`. Before, the output was `EFloat 103 % 10 TFractional`.
 - Start the source span of a multi-way `if` with an implicit block at the `if` keyword.
   This change is in version 10.0.0.0, but the change log of that version did not have an entry for it.
   Before, the span started at the first `|`. The spans of the alternatives did not change.

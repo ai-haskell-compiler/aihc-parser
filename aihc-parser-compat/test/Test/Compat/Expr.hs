@@ -82,6 +82,7 @@ exprCompatTests =
           example "decimal float" (EFloat (FloatValue 15 2 FloatBase10) TFractional "1.5e3"),
           example "decimal float with a very large exponent" (EFloat (FloatValue 15 (-100000000000) FloatBase10) TFractional "1.5e-99999999999"),
           example "hexadecimal float" (EFloat (FloatValue 24 (-1) FloatBase2) TFractional "0x1.8p3"),
+          example "rational number" (EFloat (FloatRational 2) TFractional "2e0"),
           example "empty list" (EList []),
           example "unit tuple" (ETuple Boxed []),
           example "unboxed unit tuple" (ETuple Unboxed []),

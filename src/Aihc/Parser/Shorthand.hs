@@ -26,6 +26,7 @@ where
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Aihc.Parser.Types (ParseResult (..))
+import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import Prettyprinter
   ( Doc,
@@ -1191,8 +1192,11 @@ docNumericType nt =
 
 -- | The significand and the exponent, such as @15e2@ for a decimal float and
 -- @24p-1@ for a hexadecimal float. The two numbers are decimal. The text does
--- not contain the computed power, which can be very large.
+-- not contain the computed power, which can be very large. A 'FloatRational'
+-- is a fraction, such as @1%3@.
 docFloatValue :: FloatValue -> Doc ann
+docFloatValue (FloatRational number) =
+  pretty (numerator number) <> "%" <> pretty (denominator number)
 docFloatValue (FloatValue mantissa expo base) =
   pretty mantissa <> marker <> pretty expo
   where
