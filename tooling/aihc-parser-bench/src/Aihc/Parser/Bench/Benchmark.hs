@@ -8,6 +8,9 @@ module Aihc.Parser.Bench.Benchmark
     -- * Running benchmarks
     runBenchmark,
     runSingleIteration,
+
+    -- * Corpus
+    enrichEntry,
   )
 where
 
@@ -30,19 +33,19 @@ import Aihc.Parser.Bench.Parsers
     parseWithHseExtsWithCpp,
     prepareSourceAndExtensionsWithCpp,
   )
-import Aihc.Parser.Bench.Tarball (PackageInfo (..), PackageSpec (..), TarballEntry (..), isHaskellEntry, isIncludeEntry, streamTarball)
+import Aihc.Parser.Bench.Tarball (PackageInfo (..), TarballEntry (..), formatPackage, isHaskellEntry, isIncludeEntry, streamTarball)
 import Control.DeepSeq (deepseq, rnf)
 import Control.Exception (evaluate)
 import Control.Monad (replicateM)
 import Data.ByteString qualified as BS
-import Data.List (isPrefixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, listToMaybe)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats qualified as Stats
 import System.Exit (exitFailure)
+import System.FilePath (makeRelative, normalise)
 import System.IO (hFlush, hPutStr, hPutStrLn, stderr)
 
 -- | Result of a single benchmark iteration.
@@ -176,45 +179,17 @@ runBenchmark opts = do
       }
 
 -- | Enrich a tarball entry with extension info from parsed .cabal files.
+--
+-- A file that is in no library or executable, for example a test, keeps the
+-- empty settings. The @report@ command does the same.
 enrichEntry :: Map.Map String PackageInfo -> TarballEntry -> TarballEntry
 enrichEntry packageInfos entry =
-  let pkgKey = pkgName (entryPackage entry) ++ "-" ++ pkgVersion (entryPackage entry)
-      pkgPrefix = pkgKey ++ "/"
-   in case Map.lookup pkgKey packageInfos of
-        Nothing -> entry -- No package info found, use entry as-is
-        Just info ->
-          -- Try to find the file in the package info
-          let relPath = dropPrefix pkgPrefix (entryFilePath entry)
-           in case Map.lookup relPath (packageInfoFiles info) of
-                Nothing ->
-                  -- Try without leading directory
-                  let pathsToTry =
-                        [ relPath,
-                          -- Try stripping subdirectory
-                          dropFirstDir relPath,
-                          -- Try with different source dirs
-                          "src/" ++ relPath,
-                          "lib/" ++ relPath
-                        ]
-                      lookupResult = firstJust (map (`Map.lookup` packageInfoFiles info) pathsToTry)
-                   in case lookupResult of
-                        Just (exts, cppOpts, lang, deps) ->
-                          entry {entryExtensions = exts, entryCppOptions = cppOpts, entryLanguage = lang, entryDependencies = deps}
-                        Nothing -> entry
-                Just (exts, cppOpts, lang, deps) ->
-                  entry {entryExtensions = exts, entryCppOptions = cppOpts, entryLanguage = lang, entryDependencies = deps}
-  where
-    dropPrefix prefix s =
-      if prefix `isPrefixOf` s
-        then drop (length prefix) s
-        else s
-
-    dropFirstDir path =
-      case break (== '/') path of
-        (_, '/' : rest) -> rest
-        _ -> path
-
-    firstJust = listToMaybe . catMaybes
+  fromMaybe entry $ do
+    let package = formatPackage (entryPackage entry)
+    info <- Map.lookup package packageInfos
+    (exts, cppOpts, lang, deps) <-
+      Map.lookup (normalise (makeRelative package (entryFilePath entry))) (packageInfoFiles info)
+    pure entry {entryExtensions = exts, entryCppOptions = cppOpts, entryLanguage = lang, entryDependencies = deps}
 
 -- | Stop with an error if the parser cannot do the task of the options.
 checkTaskSupported :: BenchOptions -> IO ()

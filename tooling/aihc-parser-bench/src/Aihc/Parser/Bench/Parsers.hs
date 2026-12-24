@@ -77,7 +77,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Data.EnumSet qualified as EnumSet
 import GHC.Data.FastString (mkFastString)
-import GHC.Data.StringBuffer (stringToStringBuffer)
+import GHC.Data.StringBuffer (stringBufferFromByteString)
 import GHC.Driver.Session qualified as DynFlags
 import GHC.Hs (HsModule (hsmodImports))
 import GHC.LanguageExtensions.Type qualified as GHC
@@ -171,9 +171,13 @@ parseWithGhcExtsWithCpp noCpp includeMap filePath cabalExts cppOptions langName 
 
 -- | Run a parser of ghc-lib-parser on a source. GHC can return 'Lexer.POk'
 -- with errors, thus this function also examines the errors on success.
+--
+-- GHC reads a source file as UTF-8 bytes. Thus the buffer comes from UTF-8
+-- bytes, and not from a 'String', which would add a large cost that GHC does
+-- not have.
 runGhcParser :: Lexer.P a -> (a -> ParseResult) -> ParserOpts -> Text -> ParseResult
 runGhcParser parser onSuccess opts source =
-  let buffer = stringToStringBuffer (T.unpack source)
+  let buffer = stringBufferFromByteString (TE.encodeUtf8 source)
       start = mkRealSrcLoc (mkFastString "<bench>") 1 1
       failure pState =
         ParseFailure (showSDocUnsafe (pprMessages NoDiagnosticOpts (getPsErrorMessages pState)))
@@ -229,7 +233,7 @@ extensionsWithHse filePath source =
 -- unknown extension name, thus this function catches exceptions.
 extensionsWithGhc :: FilePath -> Maybe String -> Text -> ParseResult
 extensionsWithGhc filePath langName source =
-  let buffer = stringToStringBuffer (T.unpack (normalizeSourceForParser filePath source))
+  let buffer = stringBufferFromByteString (TE.encodeUtf8 (normalizeSourceForParser filePath source))
       (msgs, options) = getOptions (ghcParserOpts langName []) ghcSupportedExtensions buffer "<bench>"
       result
         | errorsFound msgs = ParseFailure (showSDocUnsafe (pprMessages NoDiagnosticOpts msgs))

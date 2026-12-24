@@ -54,7 +54,7 @@ import Control.Monad (forM, mplus, when)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isAlphaNum)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isSuffixOf)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
 import Data.Text (Text)
@@ -63,9 +63,10 @@ import Data.Text.Encoding (decodeUtf8With, encodeUtf8)
 import Data.Text.Encoding qualified as TE
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Time.Clock.POSIX (getPOSIXTime)
-import Distribution.ModuleName (toFilePath)
+import Distribution.ModuleName (ModuleName, toFilePath)
 import Distribution.PackageDescription
-  ( Executable,
+  ( BuildInfo,
+    Executable,
     Library,
     autogenModules,
     buildInfo,
@@ -76,7 +77,6 @@ import Distribution.PackageDescription
     cppOptions,
     exeModules,
     exposedModules,
-    hsSourceDirs,
     libBuildInfo,
     modulePath,
     otherModules,
@@ -93,7 +93,7 @@ import System.Directory
   ( doesDirectoryExist,
     listDirectory,
   )
-import System.FilePath (makeRelative, takeDirectory, takeExtension, (</>))
+import System.FilePath (makeRelative, normalise, takeDirectory, takeExtension, (<.>), (</>))
 import System.IO (hPutStrLn, stderr)
 
 -- | An entry to be written to the tarball.
@@ -598,83 +598,56 @@ parseSingleCabal pkg cabalPath content =
    in case snd parseResult of
         Left _ -> Nothing
         Right gpd ->
-          let pkgPrefix = formatPackage pkg ++ "/"
-              -- Get the package root from the cabal path
-              cabalRelPath = dropPrefix pkgPrefix cabalPath
-              pkgRoot =
-                case takeDirectory cabalRelPath of
-                  "" -> ""
-                  d -> d ++ "/"
-              fileInfos = extractFileInfoFromGPD gpd pkgRoot
+          let packageRoot = takeDirectory (makeRelative (formatPackage pkg) cabalPath)
            in Just
                 PackageInfo
                   { packageInfoSpec = pkg,
-                    packageInfoFiles = fileInfos
+                    packageInfoFiles = extractFileInfoFromGPD gpd packageRoot
                   }
-  where
-    dropPrefix prefix s =
-      if prefix `isPrefixOf` s
-        then drop (length prefix) s
-        else s
 
 -- | Extract file info from a parsed GenericPackageDescription.
 --
--- This variant works on in-memory tarball paths (with forward slashes) rather
--- than filesystem paths, so it does NOT use the IO-based file-discovery in
--- 'HC.collectComponentFiles'.
-extractFileInfoFromGPD :: GenericPackageDescription -> String -> Map.Map FilePath ([String], [String], Maybe String, [Text])
-extractFileInfoFromGPD gpd pkgRoot =
+-- This variant works on in-memory tarball paths rather than filesystem
+-- paths, so it does NOT use the IO-based file discovery in
+-- 'HC.collectComponentFiles'. It must give the same settings for each file.
+-- Thus the keys are normalised paths, and the first component that has a
+-- file gives its settings.
+extractFileInfoFromGPD :: GenericPackageDescription -> FilePath -> Map.Map FilePath ([String], [String], Maybe String, [Text])
+extractFileInfoFromGPD gpd packageRoot =
   let evalCond = HC.conditionEvaluator gpd
       libraryTrees = maybe [] pure (condLibrary gpd) <> map snd (condSubLibraries gpd)
       executableTrees = map snd (condExecutables gpd)
 
-      libraryInfos = concatMap (libraryFileInfos evalCond pkgRoot) libraryTrees
-      executableInfos = concatMap (executableFileInfos evalCond pkgRoot) executableTrees
-   in Map.fromList (libraryInfos <> executableInfos)
+      libraryInfos = concatMap (libraryFileInfos evalCond packageRoot) libraryTrees
+      executableInfos = concatMap (executableFileInfos evalCond packageRoot) executableTrees
+   in Map.fromListWith (\_ firstInfo -> firstInfo) (libraryInfos <> executableInfos)
 
-libraryFileInfos :: (Condition ConfVar -> Bool) -> String -> CondTree ConfVar c Library -> [(FilePath, ([String], [String], Maybe String, [Text]))]
-libraryFileInfos evalCond pkgRoot tree =
-  let library = condTreeData tree
+libraryFileInfos :: (Condition ConfVar -> Bool) -> FilePath -> CondTree ConfVar c Library -> [(FilePath, ([String], [String], Maybe String, [Text]))]
+libraryFileInfos evalCond packageRoot tree =
+  let libraries = HC.collectCondTreeData evalCond tree
       build = HC.collectMergedBuildInfo evalCond libBuildInfo tree
-      moduleNames = exposedModules library <> otherModules build <> autogenModules build
-      exts = HC.extractExtensions build
-      cppOpts = cppOptions build
-      lang = HC.extractLanguage build
-      deps = HC.extractDependencies build
-      dirs = case map getSymbolicPath (hsSourceDirs build) of
-        [] -> [""]
-        ds -> ds
-   in if not (buildable build)
-        then []
-        else
-          [ (pkgRoot ++ dir ++ (if null dir then "" else "/") ++ toFilePath modu ++ ext, (exts, cppOpts, lang, deps))
-          | dir <- dirs,
-            modu <- moduleNames,
-            ext <- [".hs", ".lhs"]
-          ]
+      moduleNames = concatMap exposedModules libraries <> otherModules build <> autogenModules build
+   in componentFileInfos packageRoot build moduleNames []
 
-executableFileInfos :: (Condition ConfVar -> Bool) -> String -> CondTree ConfVar c Executable -> [(FilePath, ([String], [String], Maybe String, [Text]))]
-executableFileInfos evalCond pkgRoot tree =
+executableFileInfos :: (Condition ConfVar -> Bool) -> FilePath -> CondTree ConfVar c Executable -> [(FilePath, ([String], [String], Maybe String, [Text]))]
+executableFileInfos evalCond packageRoot tree =
   let executable = condTreeData tree
       build = HC.collectMergedBuildInfo evalCond buildInfo tree
       moduleNames = otherModules build <> exeModules executable <> autogenModules build
-      mainPath = getSymbolicPath (modulePath executable)
-      exts = HC.extractExtensions build
-      cppOpts = cppOptions build
-      lang = HC.extractLanguage build
-      deps = HC.extractDependencies build
-      dirs = case map getSymbolicPath (hsSourceDirs build) of
-        [] -> [""]
-        ds -> ds
-   in if not (buildable build)
-        then []
-        else
-          [ (pkgRoot ++ dir ++ (if null dir then "" else "/") ++ toFilePath modu ++ ext, (exts, cppOpts, lang, deps))
-          | dir <- dirs,
-            modu <- moduleNames,
-            ext <- [".hs", ".lhs"]
-          ]
-            ++ [(pkgRoot ++ dir ++ (if null dir then "" else "/") ++ mainPath, (exts, cppOpts, lang, deps)) | dir <- dirs]
+   in componentFileInfos packageRoot build moduleNames [getSymbolicPath (modulePath executable)]
+
+-- | The settings of each possible source file of a component: the files of
+-- its modules, and the given files, in each source directory.
+componentFileInfos :: FilePath -> BuildInfo -> [ModuleName] -> [FilePath] -> [(FilePath, ([String], [String], Maybe String, [Text]))]
+componentFileInfos packageRoot build moduleNames files
+  | not (buildable build) = []
+  | otherwise =
+      [ (normalise (dir </> file), settings)
+      | dir <- HU.sourceDirs packageRoot build,
+        file <- [toFilePath modu <.> ext | modu <- moduleNames, ext <- ["hs", "lhs"]] <> files
+      ]
+  where
+    settings = (HC.extractExtensions build, cppOptions build, HC.extractLanguage build, HC.extractDependencies build)
 
 -- | Parse package name from tarball path.
 parsePackageFromPath :: FilePath -> PackageSpec
