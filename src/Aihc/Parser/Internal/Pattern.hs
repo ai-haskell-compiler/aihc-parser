@@ -39,13 +39,10 @@ patternParserWithTypeSigParser typeSigParser =
 
 -- | Parse the pattern position of a case alternative.
 --
--- GHC does not accept a top-level pattern type signature before the alternative
--- arrow: @case x of _ :: T -> rhs@ is rejected, while @case x of (_ :: T) ->
--- rhs@ is accepted because the signature is parenthesized into an atomic
--- pattern.  Use the report @pat@ level here so the outer @::@ is left for the
--- case RHS parser, which then rejects it.
--- | Case alternatives intentionally use the report @pat@ level rather than
--- the outer typed-pattern wrapper.
+-- The pattern can have a type signature without parentheses, as in @case x of
+-- { _ :: T | guard -> rhs }@.  The type takes each arrow that follows it.
+-- Thus @case x of _ :: T -> rhs@ has no right-hand side, and the RHS parser
+-- rejects it, as GHC does.
 --
 -- With @OrPatterns@, the pattern can be an or-pattern without parentheses, as
 -- in @case x of { A; B -> rhs }@. An alternative without a right-hand side is
@@ -54,8 +51,8 @@ caseAltPatternParser :: TokParser Pattern
 caseAltPatternParser = do
   orPatterns <- isExtensionEnabled OrPatterns
   if orPatterns
-    then withSpanAnn orPattern $ (,) <$> nPlusKOrPatParser <*> MP.many (expectedTok TkSpecialSemicolon *> nPlusKOrPatParser)
-    else nPlusKOrPatParser
+    then withSpanAnn orPattern $ (,) <$> patternParser <*> MP.many (expectedTok TkSpecialSemicolon *> patternParser)
+    else patternParser
   where
     orPattern _ (pat, []) = pat
     orPattern sp (first, alts) = PSourceSpan sp (POr (first : alts))

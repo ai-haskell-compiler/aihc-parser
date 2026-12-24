@@ -49,8 +49,8 @@ caseAltPatternParser :: P Pattern
 caseAltPatternParser = do
   orPatterns <- isExtensionEnabled OrPatterns
   if orPatterns
-    then withSpanAnn orPattern $ (,) <$> nPlusKOrPatParser <*> many (orPatternSemicolon *> nPlusKOrPatParser)
-    else nPlusKOrPatParser
+    then withSpanAnn orPattern $ (,) <$> patternParser <*> many (orPatternSemicolon *> patternParser)
+    else patternParser
   where
     orPattern _ (pat, []) = pat
     orPattern sp (first, alts) = PSourceSpan sp (POr (first : alts))
