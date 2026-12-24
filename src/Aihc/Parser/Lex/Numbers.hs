@@ -290,20 +290,18 @@ parseDecimalFloatLiteral txt =
       (whole, frac0) = T.break (== '.') mantissa
       frac = T.drop 1 frac0
    in FloatValue
-        { floatSignificand = readDecimalDigits (whole <> frac),
-          floatExponent = readExponent expo - toInteger (T.length frac),
-          floatBase = FloatBase10
-        }
+        (readDecimalDigits (whole <> frac))
+        (readExponent expo - toInteger (T.length frac))
+        FloatBase10
 
 -- | The value of a hexadecimal float, from the digits of the whole part, the
 -- digits of the fraction, and the exponent with its marker.
 parseHexFloatLiteral :: Text -> Text -> Text -> FloatValue
 parseHexFloatLiteral intDigits fracDigits expo =
   FloatValue
-    { floatSignificand = T.foldl' (\acc d -> acc * 16 + toInteger (digitToInt d)) 0 (intDigits <> fracDigits),
-      floatExponent = readExponent expo - 4 * toInteger (T.length fracDigits),
-      floatBase = FloatBase2
-    }
+    (T.foldl' (\acc d -> acc * 16 + toInteger (digitToInt d)) 0 (intDigits <> fracDigits))
+    (readExponent expo - 4 * toInteger (T.length fracDigits))
+    FloatBase2
 
 -- | The value of an exponent with its marker, such as @e-5@ or @p3@. The
 -- value of an empty text is 0.

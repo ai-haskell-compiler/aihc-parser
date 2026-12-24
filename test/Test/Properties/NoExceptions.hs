@@ -293,10 +293,13 @@ genNumericType =
 -- | The exponent can be too large to compute the power.
 genFloatValue :: Gen FloatValue
 genFloatValue =
-  FloatValue
-    <$> arbitrary
-    <*> oneof [arbitrary, chooseInteger (-99999999999, 99999999999)]
-    <*> elements [FloatBase2, FloatBase10]
+  oneof
+    [ FloatValue
+        <$> arbitrary
+        <*> oneof [arbitrary, chooseInteger (-99999999999, 99999999999)]
+        <*> elements [FloatBase2, FloatBase10],
+      FloatRational <$> arbitrary
+    ]
 
 genFloatType :: Gen FloatType
 genFloatType =

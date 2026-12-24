@@ -760,7 +760,11 @@ floatExpr value floatTy raw =
         A.TFloatHash -> HsLit noExtField (HsFloatPrim noExtField lit)
         A.TDoubleHash -> HsLit noExtField (HsDoublePrim noExtField lit)
 
+-- | For a 'A.FloatRational', the number is the significand and the exponent is
+-- 0. GHC does the same for a rational number of Template Haskell.
 fractionalLit :: A.FloatValue -> T.Text -> FractionalLit
+fractionalLit (A.FloatRational number) raw =
+  FL (sourceText raw) (number < 0) number 0 Base10
 fractionalLit (A.FloatValue mantissa expo base) raw =
   FL (sourceText raw) False (fromInteger mantissa) expo $
     case base of

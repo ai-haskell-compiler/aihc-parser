@@ -29,11 +29,14 @@ import Aihc.Parser.Lex.Types (advanceChars)
 import Aihc.Parser.Syntax.Core (SourceSpan, noSourceSpan, sourceSpanEndOffset, sourceSpanStartOffset)
 import Aihc.Parser.Types (ParserConfig (..))
 import Data.Array.Unboxed (UArray, bounds, listArray, (!))
+import Data.Bits ((.&.))
 import Data.Char (isSpace)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as IntMap
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Array qualified as A
+import Data.Text.Internal qualified as TI
 import Data.Text.Unsafe qualified as TU
 
 -- | The data that finds the lines and columns of one input.
@@ -85,16 +88,32 @@ mkSourceMap cfg input =
 
 -- | The position of a span. The result is 'Nothing' for 'noSourceSpan'.
 --
--- The span must come from the input of the map.
+-- The span must come from the input of the map. The result is also 'Nothing'
+-- if an offset is not in the input, or is not at the start of a character.
+-- Such a span comes from a different input.
 locateSpan :: SourceMap -> SourceSpan -> Maybe SourceLocation
 locateSpan sourceMap span'
   | span' == noSourceSpan = Nothing
+  | not (isBoundary input startOffset && isBoundary input endOffset) = Nothing
   | otherwise =
-      let Anchor name startLine startCol = locateOffset sourceMap (sourceSpanStartOffset span')
-          Anchor _ endLine endCol = locateOffset sourceMap (sourceSpanEndOffset span')
+      let Anchor name startLine startCol = locateOffset sourceMap startOffset
+          Anchor _ endLine endCol = locateOffset sourceMap endOffset
        in Just (SourceLocation name startLine startCol endLine endCol)
+  where
+    input = mapInput sourceMap
+    startOffset = sourceSpanStartOffset span'
+    endOffset = sourceSpanEndOffset span'
 
--- | The position of a byte offset.
+-- | Whether a byte offset is at the start of a character or at the end of the
+-- text. 'locateOffset' uses functions that do not examine the bounds. Thus a
+-- different offset can make them read memory that is not in the text.
+isBoundary :: Text -> Int -> Bool
+isBoundary (TI.Text arr off len) offset
+  | offset < 0 || offset > len = False
+  | offset == len = True
+  | otherwise = A.unsafeIndex arr (off + offset) .&. 0xC0 /= 0x80
+
+-- | The position of a byte offset. 'isBoundary' must be true for the offset.
 locateOffset :: SourceMap -> Int -> Anchor
 locateOffset sourceMap offset =
   case IntMap.lookupLE offset (mapAnchors sourceMap) of
