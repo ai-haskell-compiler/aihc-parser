@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [11.0.0.1] - 2026-12-25
+
 ### Fixed
 
 - Accept a type signature without parentheses on the pattern of a case alternative with guards, as in `case x of { y :: Int | y > 0 -> y }`.
