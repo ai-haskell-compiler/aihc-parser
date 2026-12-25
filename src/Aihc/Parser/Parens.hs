@@ -1352,20 +1352,37 @@ addDoTypeSigBodyParens expr =
 
 addCaseAltParens :: CaseAlt Expr -> CaseAlt Expr
 addCaseAltParens (CaseAlt sp pat rhs) =
-  CaseAlt sp (addCaseAltPatternParens pat) (addCaseAltRhsParens rhs)
+  CaseAlt sp (addCaseAltPatternParens rhs pat) (addCaseAltRhsParens rhs)
 
-addCaseAltPatternParens :: Pattern -> Pattern
-addCaseAltPatternParens pat@(PTypeSig {}) = wrapPat True (addPatternParens pat)
--- The alternatives of an or-pattern need no parentheses around them, but an
--- or-pattern in an or-pattern needs them.
-addCaseAltPatternParens (POr alts) = POr (map addAlternativeParens alts)
+-- | Add parentheses to the pattern of a case alternative.
+--
+-- A type signature before an arrow needs parentheses, because the type takes
+-- the arrow. A type signature before a guard needs none, as in @case x of { y
+-- :: Int | y > 0 -> y }@.
+addCaseAltPatternParens :: Rhs body -> Pattern -> Pattern
+addCaseAltPatternParens rhs = go beforeArrow
   where
-    addAlternativeParens alt =
+    beforeArrow =
+      case rhs of
+        UnguardedRhs {} -> True
+        GuardedRhss {} -> False
+    go isBeforeArrow pat =
+      case pat of
+        PTypeSig {} -> wrapPat isBeforeArrow (addPatternParens pat)
+        -- The alternatives of an or-pattern need no parentheses around them,
+        -- but an or-pattern in an or-pattern needs them. A semicolon comes
+        -- after each alternative but the last.
+        POr (alt : alts) -> POr (addAlternatives isBeforeArrow alt alts)
+        PSourceSpan ann sub -> PSourceSpan ann (go isBeforeArrow sub)
+        _ -> addPatternParens pat
+    addAlternatives isBeforeArrow alt alts =
+      case alts of
+        [] -> [addAlternativeParens isBeforeArrow alt]
+        next : rest -> addAlternativeParens False alt : addAlternatives isBeforeArrow next rest
+    addAlternativeParens isBeforeArrow alt =
       case peelPatternSourceSpan alt of
         POr {} -> addPatternParens alt
-        _ -> addCaseAltPatternParens alt
-addCaseAltPatternParens (PSourceSpan ann sub) = PSourceSpan ann (addCaseAltPatternParens sub)
-addCaseAltPatternParens pat = addPatternParens pat
+        _ -> go isBeforeArrow alt
 
 addLambdaCaseAltParens :: LambdaCaseAlt -> LambdaCaseAlt
 addLambdaCaseAltParens (LambdaCaseAlt sp pats rhs) =
@@ -2274,7 +2291,7 @@ addCmdDoStmtParens stmt =
 
 addCmdCaseAltParens :: CaseAlt Cmd -> CaseAlt Cmd
 addCmdCaseAltParens (CaseAlt anns pat rhs) =
-  CaseAlt anns (addCaseAltPatternParens pat) (addCmdCaseAltRhsParens rhs)
+  CaseAlt anns (addCaseAltPatternParens rhs pat) (addCmdCaseAltRhsParens rhs)
 
 addCmdCaseAltRhsParens :: Rhs Cmd -> Rhs Cmd
 addCmdCaseAltRhsParens rhs =
