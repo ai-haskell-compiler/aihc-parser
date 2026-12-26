@@ -28,11 +28,12 @@ import Aihc.Parser.Lex (LexerState (..), mkInitialLexerState, moduleExtensions, 
 import Aihc.Parser.Lex.Types (advanceChars)
 import Aihc.Parser.Syntax.Core (SourceSpan, noSourceSpan, sourceSpanEndOffset, sourceSpanStartOffset)
 import Aihc.Parser.Types (ParserConfig (..))
-import Data.Array.Unboxed (UArray, bounds, listArray, (!))
+import Data.Array.Unboxed (UArray, bounds, elems, listArray, (!))
 import Data.Bits ((.&.))
 import Data.Char (isSpace)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as IntMap
+import Data.List qualified as List
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Array qualified as A
@@ -44,8 +45,10 @@ data SourceMap = SourceMap
   { mapInput :: !Text,
     -- | The byte offset of the start of each line.
     mapLineStarts :: UArray Int Int,
-    -- | The positions that do not follow from the text before them, by byte
-    -- offset: the start of the input, and the end of each directive.
+    -- | Known positions by byte offset: the start of the input, the end of
+    -- each directive, and points at fixed distances in each long line. The
+    -- points keep the time to find a column independent of the length of the
+    -- line.
     mapAnchors :: IntMap Anchor
   }
 
@@ -75,16 +78,38 @@ data SourceLocation = SourceLocation
 -- directive.
 mkSourceMap :: ParserConfig -> Text -> SourceMap
 mkSourceMap cfg input =
-  SourceMap
-    { mapInput = input,
-      mapLineStarts = lineStarts input,
-      mapAnchors =
-        IntMap.fromDistinctAscList $
-          (0, stateAnchor start) : if mayHaveDirective input then directiveAnchors start (scanStates env start) else []
-    }
+  anchorLongLines
+    SourceMap
+      { mapInput = input,
+        mapLineStarts = lineStarts input,
+        mapAnchors =
+          IntMap.fromDistinctAscList $
+            (0, stateAnchor start) : if mayHaveDirective input then directiveAnchors start (scanStates env start) else []
+      }
   where
     (env, start) =
       mkInitialLexerState (parserSourceName cfg) (moduleExtensions (parserExtensions cfg) input) input
+
+-- | Add an anchor to each long line at each 'anchorDistance' bytes. The
+-- offsets increase, thus the position of a point starts at the point before it.
+anchorLongLines :: SourceMap -> SourceMap
+anchorLongLines sourceMap = sourceMap {mapAnchors = List.foldl' addAnchor (mapAnchors sourceMap) points}
+  where
+    input = mapInput sourceMap
+    starts = elems (mapLineStarts sourceMap)
+    points =
+      [ until (isBoundary input) (subtract 1) point
+      | (start, next) <- zip starts (drop 1 starts <> [TU.lengthWord8 input]),
+        point <- takeWhile (< next) (drop 1 (iterate (+ anchorDistance) start))
+      ]
+    addAnchor anchors point =
+      let !anchor = locateOffset sourceMap {mapAnchors = anchors} point
+       in IntMap.insert point anchor anchors
+
+-- | The maximum number of bytes between two known positions in one line. Few
+-- lines are longer, thus most inputs have no anchors for long lines.
+anchorDistance :: Int
+anchorDistance = 1024
 
 -- | The position of a span. The result is 'Nothing' for 'noSourceSpan'.
 --

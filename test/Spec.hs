@@ -1699,7 +1699,14 @@ test_sourceMapPositions =
       ("\"{-# LINE 7 #-}\" x", ("<input>", 1, 18)),
       ("{- {-# LINE 7 #-} -}\nx", ("<input>", 2, 1)),
       ("{-\n#line 7\n-} x", ("<input>", 3, 4)),
-      ("{-# INLINE f #-}\nx", ("<input>", 2, 1))
+      ("{-# INLINE f #-}\nx", ("<input>", 2, 1)),
+      -- A long line has known positions at fixed distances. Here, the first
+      -- one is at offset 1024: after a tab, in a character, and after a
+      -- directive.
+      (T.replicate 1023 "a" <> "\tx", ("<input>", 1, 1025)),
+      ("\"" <> T.replicate 500 "\120120" <> "\" x", ("<input>", 1, 504)),
+      ("a\n" <> T.replicate 2500 " " <> "x", ("<input>", 2, 2501)),
+      ("{-# LINE 7 #-}" <> T.replicate 3000 " " <> "x", ("<input>", 7, 3001))
     ]
   where
     check :: (Text, (Text, Int, Int)) -> Assertion
