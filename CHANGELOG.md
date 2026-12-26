@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Make `locateSpan` faster for a span in a very long line. The time to find a column does not increase with the length of the line.
+- Make the flat lexer faster. On Stackage sources, the lexer runs approximately 20% fewer instructions, and a full parse approximately 10% fewer.
 
 ## [11.0.0.1] - 2026-12-25
 
