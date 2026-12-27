@@ -10,8 +10,8 @@
 
 | Extension                 | Status | Tests Passing |
 |---------------------------|:------:|---------------|
-| Arrows                    |   🟢    | 33/33         |
-| BangPatterns              |   🟢    | 14/14         |
+| Arrows                    |   🟢    | 34/34         |
+| BangPatterns              |   🟢    | 15/15         |
 | BinaryLiterals            |   🟢    | 3/3           |
 | BlockArguments            |   🟢    | 13/13         |
 | CApiFFI                   |   🟢    | 4/4           |
@@ -40,14 +40,14 @@
 | GHC2021                   |   🟢    | 44/44         |
 | GHCForeignImportPrim      |   🟢    | 1/1           |
 | Haskell2010               |   🟢    | 17/17         |
-| HexFloatLiterals          |   🟢    | 3/3           |
+| HexFloatLiterals          |   🟢    | 4/4           |
 | ImplicitParams            |   🟢    | 11/11         |
 | ImportQualifiedPost       |   🟢    | 5/5           |
 | InstanceSigs              |   🟢    | 5/5           |
 | InterruptibleFFI          |   🟢    | 1/1           |
 | JavaScriptFFI             |   🟢    | 1/1           |
 | KindSignatures            |   🟢    | 34/34         |
-| LambdaCase                |   🟢    | 23/23         |
+| LambdaCase                |   🟢    | 25/25         |
 | LinearTypes               |   🟢    | 15/15         |
 | MagicHash                 |   🟢    | 24/24         |
 | MultiParamTypeClasses     |   🟢    | 24/24         |
@@ -59,7 +59,7 @@
 | NegativeLiterals          |   🟢    | 1/1           |
 | NondecreasingIndentation  |   🟢    | 3/3           |
 | NumericUnderscores        |   🟢    | 4/4           |
-| OrPatterns                |   🟢    | 7/7           |
+| OrPatterns                |   🟢    | 10/10         |
 | OverlappingInstances      |   🟢    | 1/1           |
 | OverloadedLabels          |   🟢    | 6/6           |
 | OverloadedRecordDot       |   🟢    | 10/10         |
@@ -78,7 +78,7 @@
 | RequiredTypeArguments     |   🟢    | 4/4           |
 | RoleAnnotations           |   🟢    | 7/7           |
 | Safe                      |   🟢    | 2/2           |
-| ScopedTypeVariables       |   🟢    | 20/20         |
+| ScopedTypeVariables       |   🟢    | 22/22         |
 | StandaloneDeriving        |   🟢    | 18/18         |
 | StandaloneKindSignatures  |   🟢    | 12/12         |
 | StarIsType                |   🟢    | 4/4           |
@@ -96,5 +96,5 @@
 | UnboxedSums               |   🟢    | 13/13         |
 | UnboxedTuples             |   🟢    | 25/25         |
 | UnicodeSyntax             |   🟢    | 22/22         |
-| ViewPatterns              |   🟢    | 28/28         |
+| ViewPatterns              |   🟢    | 29/29         |
 
