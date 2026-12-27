@@ -45,12 +45,12 @@ thSpliceTypeParser = withSpanAnn TSourceSpan $ do
 --
 -- > type -> btype ['->' type]
 typeParser :: TokParser Type
-typeParser = label "type" $ forallTypeParser <|> contextOrKindSigTypeParser
+typeParser = label "type" $ forallTypeParser <|> existsTypeParserWith typeParser <|> contextOrKindSigTypeParser
 
 -- | Type syntax accepted after expression signatures. This keeps the same
 -- report core while allowing outer @forall@ and context forms.
 typeSignatureParser :: TokParser Type
-typeSignatureParser = label "type" $ forallSignatureTypeParser <|> contextOrFunSignatureTypeParser
+typeSignatureParser = label "type" $ forallSignatureTypeParser <|> existsTypeParserWith typeSignatureParser <|> contextOrFunSignatureTypeParser
 
 -- | Extension form wrapping the report core with a kind annotation.
 kindSigTypeParser :: TokParser Type
@@ -104,11 +104,30 @@ forallTypeParser = withSpanAnn TSourceSpan $ do
   attachForallBody telescope <$> typeParser
 
 attachForallBody :: ForallTelescope -> Type -> Type
-attachForallBody telescope body =
+attachForallBody telescope = attachBinderBody (TForall telescope)
+
+-- | Put a quantifier on a body. A kind signature at the end of the body
+-- applies to the quantified type: @forall a. t :: k@ is @(forall a. t) :: k@.
+attachBinderBody :: (Type -> Type) -> Type -> Type
+attachBinderBody quantify body =
   case body of
-    TSourceSpan ann (TKindSig ty kind) -> TSourceSpan ann (TKindSig (TForall telescope ty) kind)
-    TKindSig ty kind -> TKindSig (TForall telescope ty) kind
-    _ -> TForall telescope body
+    TSourceSpan ann (TKindSig ty kind) -> TSourceSpan ann (TKindSig (quantify ty) kind)
+    TKindSig ty kind -> TKindSig (quantify ty) kind
+    _ -> quantify body
+
+-- | Extension form of @DependentTypes@:
+--
+-- > exists binder_1 ... binder_n . type
+--
+-- The word @exists@ is a keyword only at the start of a type, and only
+-- when the extension is on.
+existsTypeParserWith :: TokParser Type -> TokParser Type
+existsTypeParserWith bodyParser = withSpanAnn TSourceSpan $ do
+  enabled <- isExtensionEnabled DependentTypes
+  if enabled then expectedTok (TkVarId "exists") else MP.empty
+  binders <- MP.some forallBinderParser
+  expectedTok (TkVarSym ".")
+  attachBinderBody (TExists binders) <$> bodyParser
 
 -- | Extension form:
 --

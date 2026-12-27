@@ -1,0 +1,6 @@
+extensions: [ExistentialTypes]
+input: |
+  type T = exists a. a :: Type
+ast: |-
+  Module {[DeclTypeSyn (TypeSynDecl {Prefix "T", TKindSig (TExists [TyVarBinder {"a"}] (TVar "a")) (TCon "Type")})]}
+status: pass

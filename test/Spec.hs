@@ -81,7 +81,7 @@ import Test.Properties.ShorthandSubset
     prop_shorthandModuleSubsetOfShow,
     prop_shorthandTypeSubsetOfShow,
   )
-import Test.Properties.TypeRoundTrip (prop_typePrettyRoundTrip)
+import Test.Properties.TypeRoundTrip (prop_existsTypePrettyRoundTrip, prop_typePrettyRoundTrip)
 import Test.QuickCheck (Arbitrary (arbitrary), Gen, Property, counterexample, shrink)
 import Test.QuickCheck.Gen qualified as QGen
 import Test.QuickCheck.Random qualified as QRandom
@@ -473,6 +473,7 @@ buildTests = do
               QC.testProperty "generated module AST validator" prop_moduleValidator,
               QC.testProperty "generated pattern AST pretty-printer round-trip" prop_patternPrettyRoundTrip,
               QC.testProperty "generated type AST pretty-printer round-trip" prop_typePrettyRoundTrip,
+              QC.testProperty "generated type AST with exists pretty-printer round-trip" prop_existsTypePrettyRoundTrip,
               QC.testProperty "module paren insertion is idempotent" prop_moduleParensIdempotent,
               QC.testProperty "decl paren insertion is idempotent" prop_declParensIdempotent,
               QC.testProperty "expr paren insertion is idempotent" prop_exprParensIdempotent,

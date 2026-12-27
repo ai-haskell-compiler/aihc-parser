@@ -338,6 +338,10 @@ shrinkType ty =
         [inner]
           <> [TForall telescope' inner | telescope' <- shrinkForallTelescope telescope]
           <> [TForall telescope inner' | inner' <- shrinkType inner]
+      TExists binders inner ->
+        [inner]
+          <> [TExists binders' inner | binders' <- shrinkTyVarBinders binders, not (null binders')]
+          <> [TExists binders inner' | inner' <- shrinkType inner]
       TApp fn arg ->
         [fn, arg]
           <> [TApp fn' arg | fn' <- shrinkType fn]

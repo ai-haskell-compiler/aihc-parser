@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add the extension `DependentTypes`. `ExistentialTypes` is a second name of the same extension.
+  It enables `GADTs`, `DataKinds`, `PolyKinds`, `TypeOperators`, `RankNTypes`, `ScopedTypeVariables`, `TypeApplications`,
+  `TypeAbstractions`, `StandaloneKindSignatures`, `EmptyCase`, `RequiredTypeArguments`, and `ExplicitNamespaces`.
+- **Breaking:** Add the constructor `TExists` to `Type`. It is the erased existential type `exists a. t`.
+  The parsers make it only when `DependentTypes` is on. Then, the word `exists` is a keyword at the start of a type.
+
 ### Changed
 
 - Make `locateSpan` faster for a span in a very long line. The time to find a column does not increase with the length of the line.

@@ -41,12 +41,12 @@ import Data.Text qualified as T
 -- | 'Aihc.Parser.Internal.Type.typeParser'.
 typeParser :: P Type
 typeParser =
-  forallTypeParser <||> contextOrKindSigTypeParser
+  forallTypeParser <||> existsTypeParserWith typeParser <||> contextOrKindSigTypeParser
 
 -- | 'Aihc.Parser.Internal.Type.typeSignatureParser'.
 typeSignatureParser :: P Type
 typeSignatureParser =
-  forallSignatureTypeParser <||> contextOrFunSignatureTypeParser
+  forallSignatureTypeParser <||> existsTypeParserWith typeSignatureParser <||> contextOrFunSignatureTypeParser
 
 -- | 'Aihc.Parser.Internal.Type.kindSigTypeParser'.
 kindSigTypeParser :: P Type
@@ -87,11 +87,25 @@ forallTypeParser = withSpanAnn TSourceSpan $ do
   attachForallBody telescope <$> typeParser
 
 attachForallBody :: ForallTelescope -> Type -> Type
-attachForallBody telescope body =
+attachForallBody telescope = attachBinderBody (TForall telescope)
+
+-- | 'Aihc.Parser.Internal.Type.attachBinderBody'.
+attachBinderBody :: (Type -> Type) -> Type -> Type
+attachBinderBody quantify body =
   case body of
-    TSourceSpan ann (TKindSig ty kind) -> TSourceSpan ann (TKindSig (TForall telescope ty) kind)
-    TKindSig ty kind -> TKindSig (TForall telescope ty) kind
-    _ -> TForall telescope body
+    TSourceSpan ann (TKindSig ty kind) -> TSourceSpan ann (TKindSig (quantify ty) kind)
+    TKindSig ty kind -> TKindSig (quantify ty) kind
+    _ -> quantify body
+
+-- | 'Aihc.Parser.Internal.Type.existsTypeParserWith'.
+existsTypeParserWith :: P Type -> P Type
+existsTypeParserWith bodyParser = withSpanAnn TSourceSpan $ do
+  enabled <- isExtensionEnabled DependentTypes
+  guardP enabled
+  expectedTok (TkVarId "exists")
+  binders <- some forallBinderParser
+  expectedTok (TkVarSym ".")
+  attachBinderBody (TExists binders) <$> bodyParser
 
 -- | 'Aihc.Parser.Internal.Type.forallTelescopeParser'.
 forallTelescopeParser :: P ForallTelescope

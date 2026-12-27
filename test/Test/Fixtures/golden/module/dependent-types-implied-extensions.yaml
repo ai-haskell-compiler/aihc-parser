@@ -1,0 +1,7 @@
+extensions: [DependentTypes]
+input: |
+  x = f (type Int)
+  y = \ @a z -> z
+ast: |-
+  Module {[DeclValue (PatternBind (PVar "x") (EApp (EVar "f") (EParen (ETypeSyntax TypeSyntaxExplicitNamespace (TCon "Int"))))), DeclValue (PatternBind (PVar "y") (ELambdaPats [PTypeBinder (TyVarBinder {"a", TyVarBInvisible}), PVar "z"] (EVar "z")))]}
+status: pass

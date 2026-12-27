@@ -546,6 +546,8 @@ prettyType ty =
     TQuasiQuote quoter body -> prettyQuasiQuote quoter body
     TForall telescope inner ->
       prettyForallTelescope telescope <+> prettyType inner
+    TExists binders inner ->
+      "exists" <+> hsep (map prettyTyVarBinder binders) <> "." <+> prettyType inner
     -- Before infix detection: required grouping from the parser ('TParen',
     -- @(a :+: b) -> c@, constraints, nested @(c => t)@).
     TParen inner -> parens (prettyType inner)

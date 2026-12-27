@@ -21,7 +21,7 @@ import GHC.Data.FastString (mkFastString)
 import GHC.Hs
 import GHC.Types.Basic
 import GHC.Types.ForeignCall
-import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkVarOcc)
+import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkTcOcc, mkVarOcc)
 import GHC.Types.Name.Reader (RdrName, getRdrName, mkRdrQual, mkRdrUnqual)
 import GHC.Types.SourceText
 import GHC.Types.SrcLoc (GenLocated (..), noSrcSpan, unLoc)
@@ -1024,6 +1024,8 @@ toHsType ty =
     A.TTypeLit lit -> HsTyLit noExtField (typeLit lit)
     A.TStar {} -> HsStarTy noExtField False
     A.TQuasiQuote quoter body -> HsSpliceTy noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
+    -- GHC has no syntax for the erased existential.
+    A.TExists {} -> HsTyVar noAnn NotPromoted (lA (mkRdrUnqual (mkTcOcc "UnsupportedExists")))
     A.TForall telescope body ->
       case splitTrailingKindSig body of
         Just (inner, kind) -> HsKindSig noAnn (lA (HsForAllTy noExtField (forallTele telescope) (toLHsType inner))) (toLHsType kind)

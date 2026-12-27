@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  f :: exists -> exists
+ast: |-
+  Module {[DeclTypeSig ["f"] (TFun (TVar "exists") (TVar "exists"))]}
+status: pass

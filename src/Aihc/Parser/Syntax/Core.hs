@@ -202,6 +202,9 @@ data Extension
   | DatatypeContexts
   | DeepSubsumption
   | DefaultSignatures
+  | -- | The erased forms of GHC proposal 378. @ExistentialTypes@ is a second
+    -- name of this extension.
+    DependentTypes
   | DeriveAnyClass
   | DeriveDataTypeable
   | DeriveFoldable
@@ -453,6 +456,7 @@ parseExtensionName raw =
     aliases =
       [ ("Cpp", CPP),
         ("DerivingVia", DerivingViaExtension),
+        ("ExistentialTypes", DependentTypes),
         ("GeneralisedNewtypeDeriving", GeneralizedNewtypeDeriving),
         ("Safe", SafeHaskell),
         ("Unsafe", UnsafeHaskell)
@@ -644,7 +648,22 @@ languageEditionExtensions edition =
 -- FIXME: Verify against GHC's impliedXFlags
 impliedExtensions :: [(Extension, [ExtensionSetting])]
 impliedExtensions =
-  [ (DeriveTraversable, [EnableExtension DeriveFunctor, EnableExtension DeriveFoldable]),
+  [ ( DependentTypes,
+      [ EnableExtension GADTs,
+        EnableExtension DataKinds,
+        EnableExtension PolyKinds,
+        EnableExtension TypeOperators,
+        EnableExtension RankNTypes,
+        EnableExtension ScopedTypeVariables,
+        EnableExtension TypeApplications,
+        EnableExtension TypeAbstractions,
+        EnableExtension StandaloneKindSignatures,
+        EnableExtension EmptyCase,
+        EnableExtension RequiredTypeArguments,
+        EnableExtension ExplicitNamespaces
+      ]
+    ),
+    (DeriveTraversable, [EnableExtension DeriveFunctor, EnableExtension DeriveFoldable]),
     (DerivingViaExtension, [EnableExtension DerivingStrategies]),
     (DuplicateRecordFields, [EnableExtension DisambiguateRecordFields]),
     (ExistentialQuantification, [EnableExtension ExplicitForAll]),
@@ -1486,6 +1505,9 @@ data Type
     TQuasiQuote Text Text
   | -- | @forall a. ty@
     TForall ForallTelescope Type
+  | -- | @exists a. ty@, the erased existential of the extension
+    -- @DependentTypes@.
+    TExists [TyVarBinder] Type
   | -- | @Maybe a@
     TApp Type Type
   | -- | @Proxy \@Type@

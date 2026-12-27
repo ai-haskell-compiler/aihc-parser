@@ -420,6 +420,7 @@ needsTypeParens ctx ty =
     CtxTypeFunArg ->
       case ty of
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         -- TImplicitParam parses greedily: ?x :: T -> U absorbs -> U into the
@@ -429,6 +430,7 @@ needsTypeParens ctx ty =
     CtxTypeInfixRhs ->
       case ty of
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TImplicitParam {} -> True
@@ -436,6 +438,7 @@ needsTypeParens ctx ty =
     CtxTypeDelimitedInfixRhs ->
       case ty of
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TImplicitParam {} -> True
@@ -443,6 +446,7 @@ needsTypeParens ctx ty =
     CtxTypeAppFun ->
       case ty of
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -454,6 +458,7 @@ needsTypeParens ctx ty =
         TApp {} -> True
         TTypeApp {} -> True
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -466,6 +471,7 @@ needsTypeParens ctx ty =
         TApp {} -> True
         TTypeApp {} -> True
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -478,6 +484,7 @@ needsTypeParens ctx ty =
         TApp {} -> True
         TTypeApp {} -> True
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -497,6 +504,7 @@ needsTypeParens ctx ty =
         TApp {} -> True
         TTypeApp {} -> True
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -507,6 +515,7 @@ needsTypeParens ctx ty =
     CtxTypeFamilyOperand ->
       case ty of
         TForall {} -> True
+        TExists {} -> True
         TFun {} -> True
         TContext {} -> True
         TInfix {} -> True
@@ -574,6 +583,7 @@ typeHasFunctionArrow ty =
     TSourceSpan _ sub -> typeHasFunctionArrow sub
     TParen sub -> typeHasFunctionArrow sub
     TForall _ inner -> typeHasFunctionArrow inner
+    TExists _ inner -> typeHasFunctionArrow inner
     TContext _ inner -> typeHasFunctionArrow inner
     TKindSig lhs rhs -> typeHasFunctionArrow lhs || typeHasFunctionArrow rhs
     TFun {} -> True
@@ -856,6 +866,7 @@ bangTypeNeedsPrefixParens (TContext cs _) = case cs of
   [] -> False
   (c : _) -> bangTypeNeedsPrefixParens c
 bangTypeNeedsPrefixParens (TForall {}) = True
+bangTypeNeedsPrefixParens (TExists {}) = True
 -- Promoted tuples/lists start with a tick mark.
 bangTypeNeedsPrefixParens (TTuple _ promoted _) = promoted == Promoted
 bangTypeNeedsPrefixParens (TList promoted _) = promoted == Promoted
@@ -1564,6 +1575,8 @@ addTypeTopLevelParens (TForall telescope inner) =
   TForall
     (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
     (addForallBodyParens inner)
+addTypeTopLevelParens (TExists binders inner) =
+  TExists (map addTyVarBinderParens binders) (addForallBodyParens inner)
 addTypeTopLevelParens (TContext constraints inner) =
   TContext (map addContextConstraintDelimitedParens constraints) (addContextBodyParens inner)
 addTypeTopLevelParens (TParen inner) =
@@ -1603,6 +1616,11 @@ addSignatureTypeParensShared ctx prec ty =
                 (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
                 (addForallBodyParens inner)
             )
+        TExists binders inner ->
+          -- The parser reads @exists@ as it reads @forall@.
+          wrapTy
+            (prec > 0)
+            (TExists (map addTyVarBinderParens binders) (addForallBodyParens inner))
         TInfix lhs op promoted rhs ->
           -- Type operators are right-associative in GHC, so the RHS can contain
           -- nested TInfix without parens (a `op1` b `op2` c = a `op1` (b `op2` c)).
@@ -1658,6 +1676,7 @@ addForallBodyParens ty = addSignatureTypeParensShared CtxTypeAtom 0 ty
 typeStartsWithForall :: Type -> Bool
 typeStartsWithForall (TSourceSpan _ sub) = typeStartsWithForall sub
 typeStartsWithForall TForall {} = True
+typeStartsWithForall TExists {} = True
 typeStartsWithForall _ = False
 
 -- | Process the body of a TImplicitParam.
@@ -1677,6 +1696,8 @@ addContextBodyParens ty =
       TForall
         (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
         (addContextBodyParens inner)
+    TExists binders inner ->
+      TExists (map addTyVarBinderParens binders) (addContextBodyParens inner)
     TKindSig ty' kind ->
       wrapTy
         True
@@ -1701,6 +1722,8 @@ addTypeDelimitedParens (TForall telescope inner) =
   TForall
     (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
     (addForallBodyParens inner)
+addTypeDelimitedParens (TExists binders inner) =
+  TExists (map addTyVarBinderParens binders) (addForallBodyParens inner)
 addTypeDelimitedParens (TContext constraints inner) =
   TContext (map addContextConstraintDelimitedParens constraints) (addContextBodyParens inner)
 addTypeDelimitedParens (TInfix lhs op promoted rhs) =
