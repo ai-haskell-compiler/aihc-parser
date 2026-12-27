@@ -19,6 +19,7 @@ import Aihc.Parser.Lex.Types
     mkToken,
   )
 import Aihc.Parser.Syntax.Core
+import Control.Monad (guard)
 import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text, pattern Empty, pattern (:<))
@@ -131,9 +132,17 @@ parsePragmaType :: Text -> PragmaType
 parsePragmaType rawBody =
   let trimmed = T.strip rawBody
       upperBody = T.toUpper trimmed
-   in case tryParseNamedPragma trimmed upperBody of
+      -- The body of a @LANGUAGE@ pragma can be long. Do not convert it.
+      named
+        | pragmaKeyword trimmed == "LANGUAGE" = parseLanguagePragma trimmed "LANGUAGE"
+        | otherwise = tryParseNamedPragma trimmed upperBody
+   in case named of
         Just pt -> pt
         Nothing -> PragmaUnknown ("{-#" <> rawBody <> "#-}")
+
+-- | The first word of a stripped pragma body, in upper case.
+pragmaKeyword :: Text -> Text
+pragmaKeyword = T.toUpper . T.takeWhile (not . isSpace)
 
 tryParseNamedPragma :: Text -> Text -> Maybe PragmaType
 tryParseNamedPragma body upperBody
@@ -382,6 +391,8 @@ parseControlPragma input = do
   (body, _) <- extractPragmaBody input
   let trimmed = T.strip body
       upperBody = T.toUpper trimmed
+      keyword = T.toUpper (T.take 6 trimmed)
+  guard ("LINE" `T.isPrefixOf` keyword || keyword == "COLUMN")
   case () of
     _
       | Just rest <- T.stripPrefix "LINE" upperBody,

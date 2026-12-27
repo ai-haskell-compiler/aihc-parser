@@ -74,7 +74,7 @@ import Aihc.Parser.Syntax
 import Control.Monad.ST (ST, runST)
 import Data.Array.Base (STUArray, newArray, unsafeNewArray_, unsafeRead, unsafeWrite)
 import Data.Array.Unsafe (unsafeFreeze)
-import Data.Bits (unsafeShiftL, unsafeShiftR, (.|.))
+import Data.Bits (unsafeShiftL, unsafeShiftR, (.&.), (.|.))
 import Data.Char (chr, isDigit, isSpace)
 import Data.List qualified as List
 import Data.Maybe (fromMaybe)
@@ -85,7 +85,7 @@ import Data.Text.Internal (Text (..), safe)
 import Data.Text.Internal.Encoding.Utf8 (utf8Length)
 import Data.Text.Internal.Unsafe.Char qualified as C
 import Data.Text.Unsafe (Iter (..), iterArray)
-import Data.Word (Word64, Word8)
+import Data.Word (Word8)
 import GHC.Arr
   ( STArray (..),
     newSTArray,
@@ -94,7 +94,8 @@ import GHC.Arr
     unsafeReadSTArray,
     unsafeWriteSTArray,
   )
-import GHC.Exts (Int (I#), Int#)
+import GHC.Exts (Int (I#), Int#, indexWord8ArrayAsWord64#)
+import GHC.Word (Word64 (W64#))
 
 -- | The tokens of the input, without comments. The last token is 'TkEOF'.
 lexFlatTokens :: [Extension] -> Text -> Tokens
@@ -199,9 +200,29 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
       Bool ->
       ST s (Final s)
     go stopCell !kinds !ws !n !p !line !col !atLS prev !hadTriv !inPrag
+      | p < end && isAsciiSpaceOrBreak (A.unsafeIndex arr p) =
+          case skipSpace arr end p line col atLS of
+            (# p', line', col', atLS' #) -> goToken stopCell kinds ws n p' line' col' atLS' prev True inPrag
+      | otherwise = goToken stopCell kinds ws n p line col atLS prev hadTriv inPrag
+
+    -- The step of the main loop after the ASCII white space.
+    goToken ::
+      STUArray s Int Int ->
+      STArray s Int LexTokenKind ->
+      STUArray s Int Word64 ->
+      Int ->
+      Int ->
+      Int ->
+      Int ->
+      Bool ->
+      LexTokenKind ->
+      Bool ->
+      Bool ->
+      ST s (Final s)
+    goToken stopCell !kinds !ws !n !p !line !col !atLS prev !hadTriv !inPrag
       | n >= numElementsSTArray kinds = do
           Final kinds' ws' _ <- grow kinds ws n (nextCapacity n p)
-          go stopCell kinds' ws' n p line col atLS prev hadTriv inPrag
+          goToken stopCell kinds' ws' n p line col atLS prev hadTriv inPrag
       | p >= end = do
           writeToken kinds ws n TkEOF col (p - off0) (p - off0) atLS
           pure (Final kinds ws (n + 1))
@@ -224,24 +245,38 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
                     (fromMaybe noPrevious (lexerPrevTokenKind st'))
                     (lexerHadTrivia st')
                     (lexerInPragma st')
-            (# e#, TkBlockComment #) ->
-              let e = I# e#
-               in case advance arr p e line col atLS of
-                    (# line', col', atLS' #)
-                      -- A block comment without a line break keeps the line
-                      -- start flag.
-                      | A.unsafeIndex arr p == 123 && line' == line ->
-                          go stopCell kinds ws n e line' col' atLS prev True inPrag
-                      | otherwise -> go stopCell kinds ws n e line' col' atLS' prev True inPrag
-            (# e#, kind #) ->
-              let e = I# e#
-               in case advance arr p e line col atLS of
-                    (# line', col', atLS' #)
-                      | importsOnly ->
+            (# e#, TkBlockComment #)
+              -- A line break comes after a line comment. It sets the
+              -- column and the line start flag.
+              | A.unsafeIndex arr p == 45 && I# e# < end ->
+                  go stopCell kinds ws n (I# e#) line col atLS prev True inPrag
+              | otherwise ->
+                  let e = I# e#
+                   in case advance arr p e line col atLS of
+                        (# line', col', atLS' #)
+                          -- A block comment without a line break keeps the line
+                          -- start flag.
+                          | A.unsafeIndex arr p == 123 && line' == line ->
+                              go stopCell kinds ws n e line' col' atLS prev True inPrag
+                          | otherwise -> go stopCell kinds ws n e line' col' atLS' prev True inPrag
+            (# e#, kind #)
+              | importsOnly ->
+                  let e = I# e#
+                   in case advance arr p e line col atLS of
+                        (# line', col', atLS' #) ->
                           importToken stopCell kinds ws n p e col line' col' atLS atLS' kind inPrag
-                      | otherwise -> do
+              -- Only a string gap and a pragma can have a tab or a line
+              -- break.
+              | isMultiline (A.unsafeIndex arr p) && I# e# > p + 1 ->
+                  let e = I# e#
+                   in case advance arr p e line col atLS of
+                        (# line', col', atLS' #) -> do
                           writeToken kinds ws n kind col (p - off0) (e - off0) atLS
                           go stopCell kinds ws (n + 1) e line' col' atLS' kind False inPrag
+              | otherwise -> do
+                  let e = I# e#
+                  writeToken kinds ws n kind col (p - off0) (e - off0) atLS
+                  go stopCell kinds ws (n + 1) e line (col + tokenColumns arr end p e) False kind False inPrag
 
     -- The size of the new arrays when the arrays are full: @n@ tokens come
     -- before the byte index @p@. The lexer assumes that the remaining input
@@ -476,12 +511,12 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
            in step q kind
       | otherwise =
           let txt = slice p q
-              kind =
-                case keywordTokenKind extSet txt of
-                  Just kw -> kw
-                  Nothing
-                    | lastCon -> TkConId txt
-                    | otherwise -> TkVarId txt
+              kind
+                -- No keyword starts with a capital letter, and no keyword has
+                -- more than eight bytes.
+                | lastCon = TkConId txt
+                | q - p > 8 = TkVarId txt
+                | otherwise = fromMaybe (TkVarId txt) (keywordTokenKind extSet txt)
            in step q kind
 
     operatorAt :: Int -> Char -> LexTokenKind -> Bool -> Step
@@ -506,7 +541,7 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
     plainOperator p e c =
       let txt = slice p e
           kind =
-            case reservedOpTokenKind txt of
+            case if e - p <= 2 then reservedOpTokenKind txt else Nothing of
               Just reserved -> reserved
               Nothing
                 | hasArrows, Just arrowKind <- arrowOpTokenKind txt -> arrowKind
@@ -1081,6 +1116,55 @@ advance arr = loop
                   Iter c w
                     | isSpace c -> loop (i + w) e line (col + 1) atLS
                     | otherwise -> loop (i + w) e line (col + 1) False
+
+-- | Skip the ASCII white space from an index: the index after it, the line,
+-- the column and the line start flag. This is 'advance' together with the
+-- search for the end.
+skipSpace :: A.Array -> Int -> Int -> Int -> Int -> Bool -> (# Int, Int, Int, Bool #)
+skipSpace arr !end = loop
+  where
+    loop !i !line !col !atLS
+      | i >= end = (# i, line, col, atLS #)
+      | otherwise =
+          case A.unsafeIndex arr i of
+            32 -> loop (i + 1) line (col + 1) atLS
+            10 -> loop (i + 1) (line + 1) 1 True
+            9 -> loop (i + 1) line (nextTabStop col) atLS
+            b
+              | isAsciiSpace b -> loop (i + 1) line (col + 1) atLS
+              | otherwise -> (# i, line, col, atLS #)
+
+isAsciiSpaceOrBreak :: Word8 -> Bool
+isAsciiSpaceOrBreak b = b == 32 || (b >= 9 && b <= 13)
+{-# INLINE isAsciiSpaceOrBreak #-}
+
+-- | The first byte of a string literal or of a pragma.
+isMultiline :: Word8 -> Bool
+isMultiline b = b == 34 || b == 123
+{-# INLINE isMultiline #-}
+
+-- | The count of characters of a token from @p@ to @e@. The input ends at
+-- @end@. Almost all tokens are ASCII, thus the test of eight bytes at a time
+-- usually gives the result.
+tokenColumns :: A.Array -> Int -> Int -> Int -> Int
+tokenColumns arr !end !p !e
+  | e - p == 1 = 1
+  | otherwise = ascii p
+  where
+    ascii !i
+      | i >= e = e - p
+      | i + 8 <= end && word64At arr i .&. 0x8080808080808080 == 0 = ascii (i + 8)
+      | otherwise = count i (i - p)
+    -- A byte that continues a UTF-8 character is not a character.
+    count !i !n
+      | i >= e = n
+      | A.unsafeIndex arr i .&. 0xC0 == 0x80 = count (i + 1) n
+      | otherwise = count (i + 1) (n + 1)
+
+-- | The eight bytes at an index, in the byte order of the machine.
+word64At :: A.Array -> Int -> Word64
+word64At (A.ByteArray bytes) (I# i) = W64# (indexWord8ArrayAsWord64# bytes i)
+{-# INLINE word64At #-}
 
 nextTabStop :: Int -> Int
 nextTabStop col = col + 8 - ((col - 1) `mod` 8)
