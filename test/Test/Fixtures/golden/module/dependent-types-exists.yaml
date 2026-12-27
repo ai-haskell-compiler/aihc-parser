@@ -1,0 +1,8 @@
+extensions: [DependentTypes]
+input: |
+  f :: [a] -> exists (n :: Nat). Vec a n
+  type Filtered a = exists n. Vec a n
+  g :: Proxy (exists {k} (x :: k). P x) -> Int
+ast: |-
+  Module {[DeclTypeSig ["f"] (TFun (TList [TVar "a"]) (TExists [TyVarBinder {"n", Just (TCon "Nat")}] (TApp (TApp (TCon "Vec") (TVar "a")) (TVar "n")))), DeclTypeSyn (TypeSynDecl {Prefix "Filtered" [TyVarBinder {"a"}], TExists [TyVarBinder {"n"}] (TApp (TApp (TCon "Vec") (TVar "a")) (TVar "n"))}), DeclTypeSig ["g"] (TFun (TApp (TCon "Proxy") (TParen (TExists [TyVarBinder {"k", TyVarBInferred}, TyVarBinder {"x", Just (TVar "k")}] (TApp (TCon "P") (TVar "x"))))) (TCon "Int"))]}
+status: pass
