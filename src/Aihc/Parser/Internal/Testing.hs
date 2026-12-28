@@ -48,6 +48,9 @@ module Aihc.Parser.Internal.Testing
 
     -- * The warning rules for the flat parser
     tokenWarning,
+
+    -- * The scan for a view arrow for the flat parser
+    commaCanFollow,
   )
 where
 
@@ -56,7 +59,7 @@ import Aihc.Parser.Internal.FromTokens
 import Aihc.Parser.Lex
 import Aihc.Parser.Lex.Pragmas (commentPragmaType, isCommentPragma, opensModuleBlock, parseControlPragma, parsePragmaType)
 import Aihc.Parser.Syntax (Extension)
-import Aihc.Parser.Types (tokenWarning)
+import Aihc.Parser.Types (commaCanFollow, tokenWarning)
 import Data.Text (Text)
 
 -- | The tokens of the lexer before the layout algorithm runs. The list has

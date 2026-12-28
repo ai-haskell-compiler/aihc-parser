@@ -1,0 +1,6 @@
+extensions: [TypeApplications, TypeAbstractions, DataKinds]
+input: |
+  case x of Con @"text" @a b -> b
+ast: |-
+  ECase (EVar "x") [CaseAlt (PCon "Con" {[TTypeLit TypeLitSymbol "text", TVar "a"], [PVar "b"]}) (EVar "b")]
+status: pass

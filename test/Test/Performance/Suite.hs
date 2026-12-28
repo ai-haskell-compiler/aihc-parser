@@ -7,7 +7,7 @@ where
 
 import Aihc.Parser
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Syntax (Extension (Arrows, PatternSynonyms, RecursiveDo, ViewPatterns), Module (..), parseExtensionName)
+import Aihc.Parser.Syntax (Extension (Arrows, BangPatterns, LexicalNegation, PatternSynonyms, RecursiveDo, ViewPatterns), Module (..), parseExtensionName)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Data.Aeson ((.!=), (.:), (.:?))
@@ -49,6 +49,24 @@ generatedCaseSize = 200
 -- | The number of parentheses without a close. Keep the source below 10KiB.
 openParenSize :: Int
 openParenSize = 4000
+
+-- | Depth for nested parentheses in a pattern or in a declaration head.
+nestedParenSize :: Int
+nestedParenSize = 1000
+
+nestedParenClose :: Text
+nestedParenClose = T.replicate nestedParenSize ")"
+
+-- | A declaration with open parentheses between two texts.
+mkNestedParenCase :: String -> Text -> Text -> Text -> ExpectedStatus -> PerfCase
+mkNestedParenCase label start inner end status =
+  mkGeneratedPerfCaseFull
+    ("nested-paren-" <> label)
+    nestedParenSize
+    [BangPatterns, ViewPatterns]
+    (T.unlines ["module Generated where", start <> T.replicate nestedParenSize "(" <> inner <> end])
+    status
+    ""
 
 -- | Depth for nested list-pattern cases. Keep the source below 10KiB.
 listPatternSize :: Int
@@ -329,6 +347,31 @@ generatedPerfCases =
     -- Open parentheses at the start of a declaration must not be read again
     -- at each level.
     mkGeneratedPerfCaseWithStatus "open-parens" (T.replicate openParenSize "(") StatusFail "",
+    -- The parser must not read nested parentheses again at each level, also
+    -- if the closing delimiter is not correct.
+    mkNestedParenCase "bind" "" "a]" "" StatusFail,
+    mkNestedParenCase "function" "f " "a]" "" StatusFail,
+    mkNestedParenCase "do" "f = do\n  " "a]" "" StatusFail,
+    mkNestedParenCase "let" "f = let " "a]" "" StatusFail,
+    mkNestedParenCase "lambda" "f = \\" "a]" "" StatusFail,
+    mkNestedParenCase "class" "class " "a]" "" StatusFail,
+    mkNestedParenCase "instance" "instance " "a]" "" StatusFail,
+    mkNestedParenCase "deriving" "deriving instance " "a]" "" StatusFail,
+    mkNestedParenCase "data" "data T = " "a]" "" StatusFail,
+    mkNestedParenCase "strict" "f " "!a" (nestedParenClose <> " = a") StatusPass,
+    mkNestedParenCase "view" "f " "g -> !a" (nestedParenClose <> " = a") StatusPass,
+    -- Each level of a negation must read its operand only one time.
+    mkGeneratedPerfCaseWithStatus "nested-paren-negate" (mkExprModule (T.replicate nestedParenSize "(-" <> "a]")) StatusFail "",
+    mkGeneratedPerfCaseFull
+      "nested-paren-minus-section"
+      nestedParenSize
+      [LexicalNegation]
+      (mkExprModule (T.replicate nestedParenSize "(- " <> "a]"))
+      StatusFail
+      "",
+    mkGeneratedPerfCase
+      "nested-paren-negate-tuple"
+      (mkExprModule (nestedWrap "(-f " ", b)" "a" generatedCaseSize)),
     -- Nested patterns must reuse the expression parse.
     mkGeneratedPerfCaseFull
       "nested-list-pattern"

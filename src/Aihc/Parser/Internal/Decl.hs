@@ -356,11 +356,43 @@ roleParser =
 -- ---------------------------------------------------------------------------
 -- TypeFamilies: shared helpers
 
+-- | Look ahead for a declaration context: a @=>@, or a list of constraints in
+-- parentheses. Most declarations have no context. Without this check, the
+-- context parser would read nested parentheses again at each level, and then
+-- fail.
+--
+-- A list with a comma can only be a context. Accept it also without a @=>@,
+-- so that the error message tells the user that the @=>@ is missing.
+startsWithDeclContext :: TokParser Bool
+startsWithDeclContext = do
+  hasContextArrow <- startsWithContextType
+  if hasContextArrow then pure True else MP.lookAhead startsWithList
+  where
+    startsWithList = do
+      tok <- anySingle
+      if lexTokenKind tok == TkSpecialLParen then hasComma (0 :: Int) else pure False
+
+    hasComma depth = do
+      tok <- anySingle
+      case lexTokenKind tok of
+        TkEOF -> pure False
+        TkSpecialSemicolon -> pure False
+        TkSpecialComma | depth == 0 -> pure True
+        kind
+          | kind `elem` [TkSpecialLParen, TkSpecialUnboxedLParen, TkSpecialLBracket] -> hasComma (depth + 1)
+          | kind `elem` [TkSpecialRParen, TkSpecialUnboxedRParen, TkSpecialRBracket] ->
+              if depth == 0 then pure False else hasComma (depth - 1)
+          | otherwise -> hasComma depth
+
 -- | Parse an optional declaration context, returning @[]@ on absence.
 -- Uses 'MP.try' so inputs like @data T :: C => ()@ can backtrack from a
 -- failed context parse and treat @::@ as an inline kind signature instead.
 contextPrefixDispatchList :: TokParser [Type]
-contextPrefixDispatchList = MP.option [] (MP.try (declContextParser <* expectedTok TkReservedDoubleArrow))
+contextPrefixDispatchList = do
+  isContext <- startsWithDeclContext
+  if isContext
+    then MP.option [] (MP.try (declContextParser <* expectedTok TkReservedDoubleArrow))
+    else pure []
 
 -- | Parse a declaration head with an optional leading context, but prefer an
 -- inline @::@ result kind when the head is immediately followed by @::@.
@@ -387,9 +419,12 @@ declHeadPreferringInlineKind headParser =
 -- inputs like @data T :: C => ()@ can backtrack and treat @::@ as an inline
 -- kind signature rather than committing to a datatype context too early.
 declHeadWithOptionalContext :: TokParser head -> TokParser (Maybe [Type], head)
-declHeadWithOptionalContext headParser =
-  MP.try ((,) . Just <$> (declContextParser <* expectedTok TkReservedDoubleArrow) <*> headParser)
-    <|> ((Nothing,) <$> headParser)
+declHeadWithOptionalContext headParser = do
+  isContext <- startsWithDeclContext
+  if isContext then withContext <|> withoutContext else withoutContext
+  where
+    withContext = MP.try ((,) . Just <$> (declContextParser <* expectedTok TkReservedDoubleArrow) <*> headParser)
+    withoutContext = (Nothing,) <$> headParser
 
 -- | Parse an explicit forall telescope: @forall a (b :: Kind).@.
 -- Used for type family instances, data family instances, and instance heads.

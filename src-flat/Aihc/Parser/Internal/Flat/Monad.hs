@@ -127,6 +127,7 @@ module Aihc.Parser.Internal.Flat.Monad
     Scan (..),
     scanTokens,
     tokenAhead,
+    tokenAheadWith,
     prevTokenKind,
     layoutSemicolon,
     skipSemicolons,
@@ -639,21 +640,29 @@ scanTokens step s0 = do
 -- thus the caller must be able to go back. It must not give 'False' for the
 -- rare form.
 tokenAhead :: (LexTokenKind -> Maybe Bool) -> P Bool
-tokenAhead test = scanTokens go (0 :: Int)
+tokenAhead test = tokenAheadWith (\() -> maybe (Right ()) Left . test) ()
+{-# INLINE tokenAhead #-}
+
+-- | 'tokenAhead' with a state. The function gives 'Left' to stop the scan with
+-- a result, or 'Right' to continue with a new state.
+tokenAheadWith :: (s -> LexTokenKind -> Either Bool s) -> s -> P Bool
+tokenAheadWith step s0 = scanTokens go (0 :: Int, s0)
   where
     {-# INLINE go #-}
-    go depth kind hidden
+    go (!depth, s) kind hidden
       | depth == 0 && hidden = ScanDone False
-      | depth == 0, Just result <- test kind = ScanDone result
-      | otherwise =
-          case bracketChange kind of
-            0
-              | TkEOF <- kind -> ScanDone False
-              | otherwise -> ScanNext depth
-            change
-              | depth + change < 0 -> ScanDone False
-              | otherwise -> ScanNext (depth + change)
-{-# INLINE tokenAhead #-}
+      | depth == 0 = either ScanDone (next kind depth) (step s kind)
+      | otherwise = next kind depth s
+    {-# INLINE next #-}
+    next kind depth s =
+      case bracketChange kind of
+        0
+          | TkEOF <- kind -> ScanDone False
+          | otherwise -> ScanNext (depth, s)
+        change
+          | depth + change < 0 -> ScanDone False
+          | otherwise -> ScanNext (depth + change, s)
+{-# INLINE tokenAheadWith #-}
 
 -- | 1 for an opening bracket, -1 for a closing bracket, and 0 for each
 -- other token.

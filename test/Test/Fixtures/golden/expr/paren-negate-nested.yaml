@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  (-(-a + b, -(-c +)), (- -d))
+ast: |-
+  ETuple [ENegate (ETuple [EInfix (ENegate (EVar "a")) "+" (EVar "b"), ENegate (EParen (ESectionL (ENegate (EVar "c")) "+"))]), EParen (ESectionR "-" (ENegate (EVar "d")))]
+status: pass
