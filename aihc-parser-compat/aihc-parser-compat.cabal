@@ -13,8 +13,10 @@ library
   exposed-modules:
     Aihc.Parser.Compat
     Aihc.Parser.Compat.Internal.Testing
+    Aihc.Parser.Compat.Module
 
   other-modules:
+    Aihc.Parser.Compat.Internal.Compare
     Aihc.Parser.Compat.Internal.Convert
     Aihc.Parser.Compat.Internal.Ghc
 
@@ -24,7 +26,7 @@ library
     base >=4.16 && <5,
     bytestring,
     containers,
-    ghc-lib-parser,
+    ghc-lib-parser >=9.14.1 && <9.15,
     prettyprinter,
     text >=1.2,
 
@@ -41,11 +43,14 @@ test-suite spec
   main-is: Spec.hs
   other-modules:
     Aihc.Parser.Compat
+    Aihc.Parser.Compat.Internal.Compare
     Aihc.Parser.Compat.Internal.Convert
     Aihc.Parser.Compat.Internal.Ghc
     Aihc.Parser.Compat.Internal.Testing
+    Aihc.Parser.Compat.Module
     Test.Compat.Decl
     Test.Compat.Expr
+    Test.Compat.Module
     Test.Properties.Arb.Decl
     Test.Properties.Arb.Expr
     Test.Properties.Arb.Identifiers
@@ -60,7 +65,9 @@ test-suite spec
     base >=4.16 && <5,
     bytestring,
     containers,
-    ghc-lib-parser,
+    directory,
+    filepath,
+    ghc-lib-parser >=9.14.1 && <9.15,
     prettyprinter,
     tasty,
     tasty-hunit,

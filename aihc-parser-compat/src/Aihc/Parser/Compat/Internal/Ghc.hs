@@ -3,7 +3,8 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Aihc.Parser.Compat.Internal.Ghc
-  ( compatGhcExtensions,
+  ( GhcParseError (..),
+    compatGhcExtensions,
     normalizeGhcAst,
     parseCompatDecl,
     parseCompatLocatedDecl,
@@ -11,6 +12,7 @@ module Aihc.Parser.Compat.Internal.Ghc
     parseCompatExpr,
     parseGhcLocatedDecl,
     parseGhcLocatedExpr,
+    parseGhcModule,
     unsafeParseCompatDecl,
     unsafeParseCompatLocatedDecl,
     unsafeParseCompatExpr,
@@ -20,16 +22,19 @@ where
 
 import Aihc.Parser.Syntax qualified as Syntax
 import Control.Exception (SomeException, catch, displayException, evaluate)
+import Data.Bifunctor (first)
 import Data.Data (Data (..), Typeable, cast)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
+import GHC.Data.Bag (bagToList)
 import GHC.Data.EnumSet qualified as EnumSet
 import GHC.Data.FastString (mkFastString)
 import GHC.Data.StringBuffer (stringToStringBuffer)
-import GHC.Hs (GhcPs, LHsDecl, LHsExpr)
+import GHC.Generics (C1, Constructor (..), D1, Generic (..), M1 (..), (:+:) (..))
+import GHC.Hs (GhcPs, HsModule, LHsDecl, LHsExpr)
 import GHC.LanguageExtensions.Type qualified as GHC
-import GHC.Parser (parseDeclaration, parseExpression)
+import GHC.Parser (parseDeclaration, parseExpression, parseModule)
 import GHC.Parser.Annotation
   ( EpAnnComments,
     EpaLocation,
@@ -48,7 +53,7 @@ import GHC.Parser.Lexer
     unP,
   )
 import GHC.Parser.PostProcess (ECP (..), runPV)
-import GHC.Types.Error (NoDiagnosticOpts (NoDiagnosticOpts), errorsFound)
+import GHC.Types.Error (MsgEnvelope (errMsgDiagnostic), NoDiagnosticOpts (NoDiagnosticOpts), errorsFound, getMessages)
 import GHC.Types.SrcLoc
   ( EpaLocation' (..),
     GenLocated (..),
@@ -165,26 +170,62 @@ parseGhcLocatedExpr exts input =
         Right result -> result
 
 parseGhcLocatedDecl :: [GHC.Extension] -> Text -> Either Text (LHsDecl GhcPs)
-parseGhcLocatedDecl = parseGhcLocatedWith parseDeclaration
+parseGhcLocatedDecl exts = first ghcErrorText . parseGhcLocatedWith parseDeclaration exts
 
-parseGhcLocatedWith :: P a -> [GHC.Extension] -> Text -> Either Text a
+-- | The errors of ghc-lib-parser.
+data GhcParseError = GhcParseError
+  { -- | The constructors of the messages, for example @PsErrParse@.
+    ghcErrorNames :: [String],
+    ghcErrorText :: Text
+  }
+  deriving (Eq, Show)
+
+-- | Parse a module with ghc-lib-parser. The list of extensions must be
+-- complete: the function does not add the implied extensions, and it does not
+-- read the @LANGUAGE@ pragmas of the module. It ignores an extension that GHC
+-- does not have.
+parseGhcModule :: [Syntax.Extension] -> Text -> Either GhcParseError (HsModule GhcPs)
+parseGhcModule exts input =
+  unLoc <$> parseGhcLocatedWith parseModule (mapMaybe toGhcExtension exts) input
+
+parseGhcLocatedWith :: P a -> [GHC.Extension] -> Text -> Either GhcParseError a
 parseGhcLocatedWith parser exts input =
-  let opts = mkParserOpts (EnumSet.fromList exts) emptyDiagOpts False False False True
-      buffer = stringToStringBuffer (T.unpack input)
-      start = mkRealSrcLoc (mkFastString "<aihc-parser-compat>") 1 1
-   in case catchPureExceptionText $ case unP parser (initParserState opts buffer start) of
-        POk st parsed ->
-          if parserStateHasErrors st
-            then Left (renderParserErrors st)
-            else case firstSignificantToken st of
-              Right tok ->
-                case unLoc tok of
-                  ITeof -> Right parsed
-                  _ -> Left ("GHC parser accepted prefix but left trailing token: " <> T.pack (show tok))
-              Left lexErr -> Left ("GHC lexer failed while checking for trailing tokens: " <> lexErr)
-        PFailed st -> Left (renderParserErrors st) of
-        Left err -> Left ("GHC parser exception: " <> err)
-        Right result -> result
+  case catchPureExceptionText $ case unP parser (initParserState opts buffer start) of
+    POk st parsed
+      | parserStateHasErrors st -> Left (stateError st)
+      | otherwise ->
+          case firstSignificantToken st of
+            Right tok ->
+              case unLoc tok of
+                ITeof -> Right parsed
+                _ -> Left (GhcParseError ["trailing token"] ("GHC parser accepted prefix but left trailing token: " <> T.pack (show tok)))
+            Left lexErr -> Left (GhcParseError ["trailing lexer error"] ("GHC lexer failed while checking for trailing tokens: " <> lexErr))
+    PFailed st -> Left (stateError st) of
+    Left err -> Left (GhcParseError ["exception"] ("GHC parser exception: " <> err))
+    Right result -> result
+  where
+    opts = mkParserOpts (EnumSet.fromList exts) emptyDiagOpts False False False True
+    buffer = stringToStringBuffer (T.unpack input)
+    start = mkRealSrcLoc (mkFastString "<aihc-parser-compat>") 1 1
+    stateError st = GhcParseError (parserErrorNames st) (renderParserErrors st)
+
+-- | The constructors of the errors. The constructors have no text of the input.
+parserErrorNames :: PState -> [String]
+parserErrorNames st =
+  [genericConstructor (from (errMsgDiagnostic message)) | message <- bagToList (getMessages (getPsErrorMessages st))]
+
+class GenericConstructor f where
+  genericConstructor :: f p -> String
+
+instance (GenericConstructor f) => GenericConstructor (D1 meta f) where
+  genericConstructor (M1 value) = genericConstructor value
+
+instance (GenericConstructor f, GenericConstructor g) => GenericConstructor (f :+: g) where
+  genericConstructor (L1 value) = genericConstructor value
+  genericConstructor (R1 value) = genericConstructor value
+
+instance (Constructor meta) => GenericConstructor (C1 meta f) where
+  genericConstructor = conName
 
 firstSignificantToken :: PState -> Either Text (GenLocated SrcSpan Token)
 firstSignificantToken = firstSignificantTokenWithFuel 10000

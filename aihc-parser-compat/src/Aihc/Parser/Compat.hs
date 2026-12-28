@@ -6,26 +6,34 @@
 module Aihc.Parser.Compat
   ( toGhcHsDecl,
     toGhcHsExpr,
+    toGhcHsModule,
     toGhcHsModuleDecls,
+    parseGhcModule,
+    GhcParseError (..),
+    AstDifference (..),
+    AstMismatch (..),
+    formatAstDifference,
+    ghcAstDifference,
     dumpGhcAst,
     renderGhcAst,
     sameGhcAst,
   )
 where
 
+import Aihc.Parser.Compat.Internal.Compare (AstDifference (..), AstMismatch (..), formatAstDifference, ghcAstDifference)
 import Aihc.Parser.Compat.Internal.Convert qualified as Convert
-import Aihc.Parser.Compat.Internal.Ghc (normalizeGhcAst)
+import Aihc.Parser.Compat.Internal.Ghc (GhcParseError (..), normalizeGhcAst, parseGhcModule)
 import Aihc.Parser.Syntax (Decl, Expr, Module, moduleDecls)
 import Data.ByteString (ByteString)
 import Data.Data (Data (..), cast, gmapQ, showConstr, toConstr)
 import Data.List (isPrefixOf)
+import Data.Maybe (isNothing)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import GHC.Data.FastString (FastString)
-import GHC.Hs (GhcPs, HsLocalBindsLR (..), HsValBindsLR (..), LHsCmd, LHsExpr, StmtLR (..))
+import GHC.Hs (GhcPs, HsModule)
 import GHC.Types.Name.Reader (RdrName, rdrNameOcc)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
-import Language.Haskell.Syntax.Basic (FieldLabelString)
 import Language.Haskell.Syntax.Decls (HsDecl)
 import Language.Haskell.Syntax.Expr (HsExpr)
 
@@ -43,80 +51,24 @@ toGhcHsDecl = Convert.toGhcHsDecl
 toGhcHsExpr :: Expr -> HsExpr GhcPs
 toGhcHsExpr = Convert.toGhcHsExpr
 
+-- | Convert an aihc-parser module into the matching ghc-lib-parser AST.
+--
+-- All locations and exact-print comments in the result are empty/default GHC
+-- values. The syntax tree of aihc-parser has only the raw text of some
+-- pragmas. See 'ghcAstDifference' for the parts that are not exact.
+toGhcHsModule :: Module -> HsModule GhcPs
+toGhcHsModule = Convert.toGhcHsModule
+
 -- | Convert every declaration in an aihc-parser module into ghc-lib-parser AST
 -- declarations.
---
--- Module headers and imports are intentionally outside the current
--- compatibility conversion surface.
 toGhcHsModuleDecls :: Module -> [HsDecl GhcPs]
 toGhcHsModuleDecls = map toGhcHsDecl . moduleDecls
 
--- | Compare GHC AST values after normalizing locations and exact-print
--- annotations.
-sameGhcAst :: (Data a, Data b) => a -> b -> Bool
-sameGhcAst left right =
-  structuralEq (normalizeGhcAst left) (normalizeGhcAst right)
+-- | 'True' if 'ghcAstDifference' finds no difference.
+sameGhcAst :: (Data a) => a -> a -> Bool
+sameGhcAst left right = isNothing (ghcAstDifference left right)
 
 data SomeData = forall a. (Data a) => SomeData a
-
-structuralEq :: (Data a, Data b) => a -> b -> Bool
-structuralEq left right =
-  primitiveEq left right
-    || emptyLocalBindsEq left right
-    || stmtEq left right
-    || (isIgnoredAnnotationPayload left && isIgnoredAnnotationPayload right)
-    || ( sameCon
-           && case (conName, leftChildren, rightChildren) of
-             ("L", [_, leftPayload], [_, rightPayload]) -> structuralEqSome leftPayload rightPayload
-             _ -> length leftChildren == length rightChildren && and (zipWith structuralEqSome leftChildren rightChildren)
-       )
-  where
-    conName = showConstr (toConstr left)
-    sameCon = conName == showConstr (toConstr right)
-    leftChildren = gmapQ SomeData left
-    rightChildren = gmapQ SomeData right
-
-structuralEqSome :: SomeData -> SomeData -> Bool
-structuralEqSome (SomeData left) (SomeData right) =
-  structuralEq left right
-
-emptyLocalBindsEq :: (Data a, Data b) => a -> b -> Bool
-emptyLocalBindsEq left right =
-  case (cast left, cast right) of
-    (Just (left' :: HsLocalBindsLR GhcPs GhcPs), Just (right' :: HsLocalBindsLR GhcPs GhcPs)) ->
-      emptyLocalBindsLike left' && emptyLocalBindsLike right'
-    _ -> False
-
-stmtEq :: (Data a, Data b) => a -> b -> Bool
-stmtEq left right =
-  exprStmtEq || cmdStmtEq
-  where
-    exprStmtEq =
-      case (cast left, cast right) of
-        (Just (left' :: StmtLR GhcPs GhcPs (LHsExpr GhcPs)), Just (right' :: StmtLR GhcPs GhcPs (LHsExpr GhcPs))) ->
-          eqStmtBodies structuralEq left' right'
-        _ -> False
-    cmdStmtEq =
-      case (cast left, cast right) of
-        (Just (left' :: StmtLR GhcPs GhcPs (LHsCmd GhcPs)), Just (right' :: StmtLR GhcPs GhcPs (LHsCmd GhcPs))) ->
-          eqStmtBodies structuralEq left' right'
-        _ -> False
-
-eqStmtBodies :: (body -> body -> Bool) -> StmtLR GhcPs GhcPs body -> StmtLR GhcPs GhcPs body -> Bool
-eqStmtBodies eqBody left right =
-  case (left, right) of
-    (LastStmt _ bodyA _ _, LastStmt _ bodyB _ _) -> eqBody bodyA bodyB
-    (LastStmt _ bodyA _ _, BodyStmt _ bodyB _ _) -> eqBody bodyA bodyB
-    (BodyStmt _ bodyA _ _, LastStmt _ bodyB _ _) -> eqBody bodyA bodyB
-    (BodyStmt _ bodyA _ _, BodyStmt _ bodyB _ _) -> eqBody bodyA bodyB
-    _ -> False
-
-emptyLocalBindsLike :: HsLocalBindsLR GhcPs GhcPs -> Bool
-emptyLocalBindsLike binds =
-  case binds of
-    EmptyLocalBinds _ -> True
-    HsValBinds _ (ValBinds _ [] []) -> True
-    _ -> False
 
 isIgnoredAnnotationPayload :: (Data a) => a -> Bool
 isIgnoredAnnotationPayload value =
@@ -147,31 +99,6 @@ isIgnoredAnnotationCon name =
 isIgnoredAnnotationSome :: SomeData -> Bool
 isIgnoredAnnotationSome (SomeData value) =
   isIgnoredAnnotationPayload value
-
-primitiveEq :: (Data a, Data b) => a -> b -> Bool
-primitiveEq left right =
-  primRdrName
-    || prim (Proxy @Bool)
-    || prim (Proxy @Char)
-    || prim (Proxy @Int)
-    || prim (Proxy @Integer)
-    || prim (Proxy @Rational)
-    || prim (Proxy @String)
-    || prim (Proxy @Text)
-    || prim (Proxy @ByteString)
-    || prim (Proxy @FastString)
-    || prim (Proxy @FieldLabelString)
-  where
-    primRdrName =
-      case (cast left, cast right) of
-        (Just (left' :: RdrName), Just (right' :: RdrName)) -> rdrNameOcc left' == rdrNameOcc right'
-        _ -> False
-
-    prim :: forall c. (Eq c, Data c) => Proxy c -> Bool
-    prim _ =
-      case (cast left, cast right) of
-        (Just (left' :: c), Just (right' :: c)) -> left' == right'
-        _ -> False
 
 -- | Render a normalized comparison tree for diagnostics.
 dumpGhcAst :: (Data a) => a -> String

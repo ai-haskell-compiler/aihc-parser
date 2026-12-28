@@ -4,6 +4,7 @@
 module Aihc.Parser.Compat.Internal.Convert
   ( toGhcHsDecl,
     toGhcHsExpr,
+    toGhcHsModule,
     toGhcLHsDecl,
     toGhcLHsExpr,
   )
@@ -11,23 +12,142 @@ where
 
 import Aihc.Parser.Syntax qualified as A
 import Data.ByteString.Char8 qualified as BS
-import Data.Char (GeneralCategory (..), generalCategory)
+import Data.Char (GeneralCategory (..), generalCategory, isSpace)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text qualified as T
 import Data.Text.Read qualified as TR
-import GHC.Builtin.Types (consDataCon, nilDataCon, sumDataCon, tupleDataCon, tupleTyCon, unrestrictedFunTyConName)
+import GHC.Builtin.Types (consDataCon, listTyCon, nilDataCon, sumDataCon, tupleDataCon, tupleTyCon, unrestrictedFunTyConName)
 import GHC.Data.FastString (mkFastString)
+import GHC.Data.OrdList (toOL)
 import GHC.Hs
+import GHC.Parser.PostProcess (cvTopDecls, parseCImport)
 import GHC.Types.Basic
 import GHC.Types.ForeignCall
 import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkTcOcc, mkVarOcc)
 import GHC.Types.Name.Reader (RdrName, getRdrName, mkRdrQual, mkRdrUnqual)
+import GHC.Types.PkgQual (RawPkgQual (..))
 import GHC.Types.SourceText
 import GHC.Types.SrcLoc (GenLocated (..), noSrcSpan, unLoc)
+import GHC.Unit.Module.Warnings (LWarningTxt, WarningTxt (..))
 import Language.Haskell.Syntax.Basic (FieldLabelString (..), LexicalFixity (..))
 import Language.Haskell.Syntax.Basic qualified as Hs
 import Language.Haskell.Syntax.Specificity (Specificity (..))
+
+toGhcHsModule :: A.Module -> HsModule GhcPs
+toGhcHsModule modu =
+  HsModule
+    { hsmodExt =
+        XModulePs
+          { hsmodAnn = noAnn,
+            hsmodLayout = EpNoLayout,
+            hsmodDeprecMessage = warningText =<< A.moduleWarningPragma modu,
+            hsmodHaddockModHeader = Nothing
+          },
+      hsmodName = lA . moduleNameFromText <$> A.moduleName modu,
+      hsmodExports = lA . map (lA . exportSpec) <$> A.moduleExports modu,
+      hsmodImports = map (lA . importDecl) (A.moduleImports modu),
+      hsmodDecls = declGroup (map toGhcLHsDecl (A.moduleDecls modu))
+    }
+
+moduleNameFromText :: T.Text -> ModuleName
+moduleNameFromText = mkModuleName . T.unpack
+
+-- | Convert a @WARNING@ or a @DEPRECATED@ pragma. The aihc-parser AST has only
+-- the raw text of the category and the messages.
+warningText :: A.Pragma -> Maybe (LWarningTxt GhcPs)
+warningText pragma =
+  case A.pragmaType pragma of
+    A.PragmaWarning message -> Just (lA (WarningTxt Nothing NoSourceText [warningMessage message]))
+    A.PragmaDeprecated message -> Just (lA (DeprecatedTxt NoSourceText [warningMessage message]))
+    _ -> Nothing
+  where
+    warningMessage message = lA (WithHsDocIdentifiers (stringLiteral message) [])
+
+exportSpec :: A.ExportSpec -> IE GhcPs
+exportSpec spec =
+  case spec of
+    A.ExportSourceSpan _ inner -> exportSpec inner
+    A.ExportModule pragma name -> IEModuleContents (warningText =<< pragma, noAnn) (lA (moduleNameFromText name))
+    A.ExportVar pragma namespace name -> ieItem pragma namespace name
+    A.ExportAbs pragma namespace name -> ieItem pragma namespace name
+    A.ExportAll pragma namespace name -> IEThingAll (warningText =<< pragma, noAnn) (wrappedName namespace name) Nothing
+    A.ExportWith pragma namespace name members -> ieThingWith pragma namespace name NoIEWildcard members
+    A.ExportWithAll pragma namespace name position members -> ieThingWith pragma namespace name (IEWildcard position) members
+
+importItem :: A.ImportItem -> IE GhcPs
+importItem item =
+  case item of
+    A.ImportSourceSpan _ inner -> importItem inner
+    A.ImportItemVar namespace name -> ieItem Nothing namespace (A.qualifyName Nothing name)
+    A.ImportItemAbs namespace name -> ieItem Nothing namespace (A.qualifyName Nothing name)
+    A.ImportItemAll namespace name -> IEThingAll (Nothing, noAnn) (wrappedName namespace (A.qualifyName Nothing name)) Nothing
+    A.ImportItemWith namespace name members -> ieThingWith Nothing namespace (A.qualifyName Nothing name) NoIEWildcard members
+    A.ImportItemAllWith namespace name position members -> ieThingWith Nothing namespace (A.qualifyName Nothing name) (IEWildcard position) members
+
+-- | Convert an item without a list of members. As in GHC, the name and the
+-- namespace select the constructor.
+ieItem :: Maybe A.Pragma -> Maybe A.IEEntityNamespace -> A.Name -> IE GhcPs
+ieItem pragma namespace name
+  | isVariable = IEVar warning (wrappedName namespace name) Nothing
+  | otherwise = IEThingAbs warning (wrappedName namespace name) Nothing
+  where
+    warning = warningText =<< pragma
+    isVariable =
+      case namespace of
+        Just A.IEEntityNamespacePattern -> True
+        Just A.IEEntityNamespaceType -> False
+        _ -> not (isConName name)
+
+ieThingWith :: Maybe A.Pragma -> Maybe A.IEEntityNamespace -> A.Name -> IEWildcard -> [A.IEBundledMember] -> IE GhcPs
+ieThingWith pragma namespace name wildcard members =
+  IEThingWith (warningText =<< pragma, noAnn) (wrappedName namespace name) wildcard (map member members) Nothing
+  where
+    member (A.IEBundledMember memberNamespace memberName) =
+      let rdrName = lA (toRdrName memberName)
+       in lA $
+            case memberNamespace of
+              Nothing -> IEName noExtField rdrName
+              Just A.IEBundledNamespaceType -> IEType noAnn rdrName
+              Just A.IEBundledNamespaceData -> IEData noAnn rdrName
+
+wrappedName :: Maybe A.IEEntityNamespace -> A.Name -> LIEWrappedName GhcPs
+wrappedName namespace name =
+  lA $
+    case namespace of
+      Nothing -> IEName noExtField rdrName
+      Just A.IEEntityNamespaceType -> IEType noAnn rdrName
+      Just A.IEEntityNamespacePattern -> IEPattern noAnn rdrName
+      Just A.IEEntityNamespaceData -> IEData noAnn rdrName
+  where
+    rdrName = lA (toRdrName name)
+
+importDecl :: A.ImportDecl -> ImportDecl GhcPs
+importDecl decl =
+  ImportDecl
+    { ideclExt = XImportDeclPass {ideclAnn = noAnn, ideclSourceText = NoSourceText, ideclImplicit = False},
+      ideclName = lA (moduleNameFromText (A.importDeclModule decl)),
+      ideclPkgQual = maybe NoRawPkgQual (RawPkgQual . stringLiteral) (A.importDeclPackage decl),
+      ideclSource = maybe NotBoot (const IsBoot) (A.importDeclSourcePragma decl),
+      ideclLevelSpec = maybe NotLevelled (LevelStylePre . importLevel) (A.importDeclLevel decl),
+      ideclSafe = A.importDeclSafe decl,
+      ideclQualified = qualifiedStyle,
+      ideclAs = lA . moduleNameFromText <$> A.importDeclAs decl,
+      ideclImportList = importList <$> A.importDeclSpec decl
+    }
+  where
+    importLevel level =
+      case level of
+        A.ImportLevelQuote -> ImportDeclQuote
+        A.ImportLevelSplice -> ImportDeclSplice
+    qualifiedStyle
+      | A.importDeclQualifiedPost decl = QualifiedPost
+      | A.importDeclQualified decl = QualifiedPre
+      | otherwise = NotQualified
+    importList spec =
+      ( if A.importSpecHiding spec then EverythingBut else Exactly,
+        lA (map (lA . importItem) (A.importSpecItems spec))
+      )
 
 toGhcHsDecl :: A.Decl -> HsDecl GhcPs
 toGhcHsDecl decl =
@@ -91,6 +211,11 @@ ruleActivation activation =
     Just (A.RuleActiveBefore phase) -> ActiveBefore NoSourceText phase
     Just A.RuleNeverActive -> NeverActive
 
+-- | Merge the adjacent equations of each function into one binding. The AST of
+-- aihc-parser has one declaration for each equation.
+declGroup :: [LHsDecl GhcPs] -> [LHsDecl GhcPs]
+declGroup = cvTopDecls . toOL
+
 toGhcLHsDecl :: A.Decl -> LHsDecl GhcPs
 toGhcLHsDecl = lA . toGhcHsDecl
 
@@ -153,7 +278,7 @@ dataTyClDecl flavor dd =
         (qTyVars params)
         fixity
         ( hsDataDefn
-            flavor
+            (A.dataDeclCTypePragma dd)
             (A.dataDeclContext dd)
             (A.dataDeclKind dd)
             (DataTypeCons (isTypeData flavor) (map toLConDecl (A.dataDeclConstructors dd)))
@@ -172,13 +297,33 @@ newtypeTyClDecl nd =
         (lA (toRdrName (A.qualifyName Nothing name)))
         (qTyVars params)
         fixity
-        (hsDataDefn OrdinaryData (A.newtypeDeclContext nd) (A.newtypeDeclKind nd) (NewTypeCon con) (A.newtypeDeclDeriving nd))
+        (hsDataDefn (A.newtypeDeclCTypePragma nd) (A.newtypeDeclContext nd) (A.newtypeDeclKind nd) (NewTypeCon con) (A.newtypeDeclDeriving nd))
 
-hsDataDefn :: DataFlavor -> [A.Type] -> Maybe A.Type -> DataDefnCons (LConDecl GhcPs) -> [A.DerivingClause] -> HsDataDefn GhcPs
-hsDataDefn flavor context kind cons derivingClauses =
-  HsDataDefn noAnn (toMaybeContext context) Nothing (toLHsType <$> kind) cons (map derivingClause derivingClauses)
+hsDataDefn :: Maybe A.Pragma -> [A.Type] -> Maybe A.Type -> DataDefnCons (LConDecl GhcPs) -> [A.DerivingClause] -> HsDataDefn GhcPs
+hsDataDefn ctype context kind cons derivingClauses =
+  HsDataDefn noAnn (toMaybeContext context) (cTypePragma =<< ctype) (toLHsType <$> kind) cons (map derivingClause derivingClauses)
+
+-- | Convert a @CTYPE@ pragma. The AST of aihc-parser has only its raw text.
+-- GHC ignores a pragma with an unknown keyword.
+cTypePragma :: A.Pragma -> Maybe (LocatedP CType)
+cTypePragma pragma
+  | T.toUpper keyword /= "CTYPE" = Nothing
+  | otherwise =
+      case stringLiterals arguments of
+        [ctype] -> Just (lA (CType NoSourceText Nothing (NoSourceText, mkFastString ctype)))
+        [header, ctype] -> Just (lA (CType NoSourceText (Just (Header NoSourceText (mkFastString header))) (NoSourceText, mkFastString ctype)))
+        _ -> Nothing
   where
-    _ = flavor
+    (keyword, arguments) = T.break (\char -> isSpace char || char == '"') (T.stripStart (T.drop 3 (A.pragmaRawText pragma)))
+
+-- | The values of the string literals at the start of the raw text of a pragma.
+stringLiterals :: T.Text -> [String]
+stringLiterals = go . T.unpack
+  where
+    go text =
+      case reads text of
+        [(value, rest)] -> value : go rest
+        _ -> []
 
 isTypeData :: DataFlavor -> Bool
 isTypeData flavor =
@@ -201,13 +346,21 @@ toConDecl ctor =
       ConDeclH98 noAnn (lA (toRdrName (A.qualifyName Nothing name))) (not (null foralls)) (map toInvisibleTyVarBndr foralls) (toMaybeContext context) (RecCon (lA (map fieldDecl fields))) Nothing
     A.GadtCon foralls context names body ->
       let (details, resultTy) = gadtDetailsAndResult body
-       in ConDeclGADT noAnn (nonEmpty (map (lA . toRdrName . A.qualifyName Nothing) names)) (lA (HsOuterImplicit noExtField)) (map forallTele foralls) (toMaybeContext context) details (toGadtResultType details resultTy) Nothing
+          (outer, inner) = gadtBinders foralls
+       in ConDeclGADT noAnn (nonEmpty (map (lA . toRdrName . A.qualifyName Nothing) names)) (lA outer) (map forallTele inner) (toMaybeContext context) details (toGadtResultType details resultTy) Nothing
     A.TupleCon foralls context flavor fields ->
       ConDeclH98 noAnn (lA (getRdrName (tupleDataCon (boxity flavor) (length fields)))) (not (null foralls)) (map toInvisibleTyVarBndr foralls) (toMaybeContext context) (PrefixCon (map conField fields)) Nothing
     A.UnboxedSumCon foralls context pos arity field ->
       ConDeclH98 noAnn (lA (getRdrName (sumDataCon pos arity))) (not (null foralls)) (map toInvisibleTyVarBndr foralls) (toMaybeContext context) (PrefixCon [conField field]) Nothing
     A.ListCon foralls context ->
       ConDeclH98 noAnn (lA (getRdrName nilDataCon)) (not (null foralls)) (map toInvisibleTyVarBndr foralls) (toMaybeContext context) (PrefixCon []) Nothing
+
+-- | Only an invisible @forall@ at the start of the type has the outer binders.
+gadtBinders :: [A.ForallTelescope] -> (HsOuterSigTyVarBndrs GhcPs, [A.ForallTelescope])
+gadtBinders foralls =
+  case foralls of
+    A.ForallTelescope A.ForallInvisible binders : rest -> (HsOuterExplicit noAnn (map toInvisibleTyVarBndr binders), rest)
+    _ -> (HsOuterImplicit noExtField, foralls)
 
 conField :: A.BangType -> HsConDeclField GhcPs
 conField bt =
@@ -314,50 +467,56 @@ unpackedness bt =
 classTyClDecl :: A.ClassDecl -> TyClDecl GhcPs
 classTyClDecl cd =
   let (name, params, fixity) = binderHeadParts (A.classDeclHead cd)
-      (sigs, binds, ats, atDefs) = classItems (A.classDeclItems cd)
+      (binds, sigs, ats, atDefs, _, _) = bindingGroup (map classItem (A.classDeclItems cd))
    in ClassDecl (noAnn, EpNoLayout, NoAnnSortKey) (toContext <$> A.classDeclContext cd) (lA (toRdrName (A.qualifyName Nothing name))) (qTyVars params) fixity (map funDep (A.classDeclFundeps cd)) sigs binds ats atDefs []
 
-classItems :: [A.ClassDeclItem] -> ([LSig GhcPs], LHsBinds GhcPs, [LFamilyDecl GhcPs], [LTyFamDefltDecl GhcPs])
-classItems = foldMap classItem
+-- | Merge the equations of each function, and sort the declarations by type.
+-- The merge comes first, because a signature between two equations prevents it.
+bindingGroup :: [LHsDecl GhcPs] -> (LHsBinds GhcPs, [LSig GhcPs], [LFamilyDecl GhcPs], [LTyFamInstDecl GhcPs], [LDataFamInstDecl GhcPs], [LDocDecl GhcPs])
+bindingGroup = partitionBindsAndSigs . declGroup
 
-classItem :: A.ClassDeclItem -> ([LSig GhcPs], LHsBinds GhcPs, [LFamilyDecl GhcPs], [LTyFamDefltDecl GhcPs])
+classItem :: A.ClassDeclItem -> LHsDecl GhcPs
 classItem item =
   case item of
     A.ClassItemSourceSpan _ inner -> classItem inner
-    A.ClassItemTypeSig names ty -> ([lA (ClassOpSig noAnn False (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigType ty))], [], [], [])
-    A.ClassItemDefaultSig name ty -> ([lA (ClassOpSig noAnn True [lA (toRdrName (A.qualifyName Nothing name))] (toSigType ty))], [], [], [])
-    A.ClassItemFixity assoc namespace prec ops -> ([lA (FixSig noAnn (fixitySig assoc namespace prec ops))], [], [], [])
-    A.ClassItemDefault value -> ([], [lA (valueBind value)], [], [])
-    A.ClassItemTypeFamilyDecl tf -> ([], [], [lA (typeFamilyDecl NotTopLevel tf)], [])
-    A.ClassItemDataFamilyDecl df -> ([], [], [lA (dataFamilyDecl NotTopLevel df)], [])
-    A.ClassItemDefaultTypeInst tfi -> ([], [], [], [lA (typeFamilyInstDecl tfi)])
-    A.ClassItemPragma pragma -> ([lA (pragmaSig pragma)], [], [], [])
+    A.ClassItemTypeSig names ty -> sigDecl (methodSig False names ty)
+    A.ClassItemDefaultSig name ty -> sigDecl (methodSig True [name] ty)
+    A.ClassItemFixity assoc namespace prec ops -> sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))
+    A.ClassItemDefault value -> lA (ValD noExtField (valueBind value))
+    A.ClassItemTypeFamilyDecl tf -> lA (TyClD noExtField (FamDecl noExtField (typeFamilyDecl NotTopLevel tf)))
+    A.ClassItemDataFamilyDecl df -> lA (TyClD noExtField (FamDecl noExtField (dataFamilyDecl NotTopLevel df)))
+    A.ClassItemDefaultTypeInst tfi -> lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))
+    A.ClassItemPragma pragma -> sigDecl (pragmaSig pragma)
+
+sigDecl :: Sig GhcPs -> LHsDecl GhcPs
+sigDecl = lA . SigD noExtField
+
+methodSig :: Bool -> [A.BinderName] -> A.Type -> Sig GhcPs
+methodSig isDefault names ty =
+  ClassOpSig noAnn isDefault (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigType ty)
 
 classInstDecl :: A.InstanceDecl -> ClsInstDecl GhcPs
 classInstDecl inst =
-  let (binds, sigs, tyFamInsts, dataFamInsts) = instanceItems (A.instanceDeclItems inst)
+  let (binds, sigs, _, tyFamInsts, dataFamInsts, _) = bindingGroup (map instanceItem (A.instanceDeclItems inst))
    in ClsInstDecl
-        (Nothing, noAnn, NoAnnSortKey)
+        (warningText =<< A.instanceDeclWarning inst, noAnn, NoAnnSortKey)
         (instanceSigType (A.instanceDeclForall inst) (A.instanceDeclContext inst) (A.instanceDeclHead inst))
         binds
         sigs
         tyFamInsts
         dataFamInsts
-        Nothing
+        (instanceOverlapMode (A.instanceDeclPragmas inst))
 
-instanceItems :: [A.InstanceDeclItem] -> (LHsBinds GhcPs, [LSig GhcPs], [LTyFamInstDecl GhcPs], [LDataFamInstDecl GhcPs])
-instanceItems = foldMap instanceItem
-
-instanceItem :: A.InstanceDeclItem -> (LHsBinds GhcPs, [LSig GhcPs], [LTyFamInstDecl GhcPs], [LDataFamInstDecl GhcPs])
+instanceItem :: A.InstanceDeclItem -> LHsDecl GhcPs
 instanceItem item =
   case item of
     A.InstanceItemSourceSpan _ inner -> instanceItem inner
-    A.InstanceItemBind value -> ([lA (valueBind value)], [], [], [])
-    A.InstanceItemTypeSig names ty -> ([], [lA (ClassOpSig noAnn False (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigType ty))], [], [])
-    A.InstanceItemFixity assoc namespace prec ops -> ([], [lA (FixSig noAnn (fixitySig assoc namespace prec ops))], [], [])
-    A.InstanceItemTypeFamilyInst tfi -> ([], [], [lA (typeFamilyInstDecl tfi)], [])
-    A.InstanceItemDataFamilyInst dfi -> ([], [], [], [lA (dataFamilyInstDecl dfi)])
-    A.InstanceItemPragma pragma -> ([], [lA (pragmaSig pragma)], [], [])
+    A.InstanceItemBind value -> lA (ValD noExtField (valueBind value))
+    A.InstanceItemTypeSig names ty -> sigDecl (methodSig False names ty)
+    A.InstanceItemFixity assoc namespace prec ops -> sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))
+    A.InstanceItemTypeFamilyInst tfi -> lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))
+    A.InstanceItemDataFamilyInst dfi -> lA (InstD noExtField (DataFamInstD noExtField (dataFamilyInstDecl dfi)))
+    A.InstanceItemPragma pragma -> sigDecl (pragmaSig pragma)
 
 instanceSigType :: [A.TyVarBinder] -> [A.Type] -> A.Type -> LHsSigType GhcPs
 instanceSigType binders context headTy =
@@ -370,7 +529,18 @@ instanceSigType binders context headTy =
 
 derivDecl :: A.StandaloneDerivingDecl -> DerivDecl GhcPs
 derivDecl sd =
-  DerivDecl (Nothing, (noAnn, noAnn)) (HsWC noExtField (instanceSigType (A.standaloneDerivingForall sd) (A.standaloneDerivingContext sd) (A.standaloneDerivingHead sd))) (toLDerivStrategy <$> A.standaloneDerivingStrategy sd) Nothing
+  DerivDecl (warningText =<< A.standaloneDerivingWarning sd, (noAnn, noAnn)) (HsWC noExtField (instanceSigType (A.standaloneDerivingForall sd) (A.standaloneDerivingContext sd) (A.standaloneDerivingHead sd))) (toLDerivStrategy <$> A.standaloneDerivingStrategy sd) (instanceOverlapMode (A.standaloneDerivingPragmas sd))
+
+instanceOverlapMode :: [A.Pragma] -> Maybe (LocatedP OverlapMode)
+instanceOverlapMode pragmas =
+  listToMaybe [lA (mode NoSourceText) | A.PragmaInstanceOverlap overlap <- map A.pragmaType pragmas, let mode = overlapConstructor overlap]
+  where
+    overlapConstructor overlap =
+      case overlap of
+        A.Overlapping -> Overlapping
+        A.Overlappable -> Overlappable
+        A.Overlaps -> Overlaps
+        A.Incoherent -> Incoherent
 
 typeFamilyDecl :: TopLevelFlag -> A.TypeFamilyDecl -> FamilyDecl GhcPs
 typeFamilyDecl topLevel tf =
@@ -408,7 +578,7 @@ dataFamilyInstDecl inst =
       (map typeArg args)
       fixity
       ( hsDataDefn
-          OrdinaryData
+          Nothing
           []
           (A.dataFamilyInstKind inst)
           cons
@@ -426,33 +596,54 @@ dataFamilyInstDecl inst =
 foreignDecl :: A.ForeignDecl -> ForeignDecl GhcPs
 foreignDecl fd =
   case A.foreignDirection fd of
-    A.ForeignImport -> ForeignImport (noAnn, noAnn, noAnn) name sig (CImport (lA NoSourceText) (lA cc) (lA safety) header importSpec)
-    A.ForeignExport -> ForeignExport (noAnn, noAnn, noAnn) name sig (CExport (lA NoSourceText) (lA (CExportStatic NoSourceText exportLabel cc)))
+    A.ForeignImport -> ForeignImport (noAnn, noAnn, noAnn) name sig (foreignImport fd)
+    A.ForeignExport -> ForeignExport (noAnn, noAnn, noAnn) name sig (CExport (lA NoSourceText) (lA (CExportStatic NoSourceText exportLabel (callConv (A.foreignCallConv fd)))))
   where
     name = lA (toRdrName (A.qualifyName Nothing (A.foreignName fd)))
     sig = toSigType (A.foreignType fd)
-    cc = callConv (A.foreignCallConv fd)
-    safety = maybe PlaySafe foreignSafety (A.foreignSafety fd)
-    (header, importSpec) = foreignImportSpec (A.foreignEntity fd)
-    exportLabel = mkFastString (T.unpack (A.unqualifiedNameText (A.foreignName fd)))
+    exportLabel = foreignLabel fd (foreignEntityText (A.foreignEntity fd))
+
+-- | An empty entity stands for the Haskell name.
+foreignLabel :: A.ForeignDecl -> T.Text -> CLabelString
+foreignLabel fd entity
+  | T.null entity = mkFastString (T.unpack (A.unqualifiedNameText (A.foreignName fd)))
+  | otherwise = mkFastString (T.unpack entity)
+
+-- | Only the C calling conventions give a structure to the entity.
+foreignImport :: A.ForeignDecl -> ForeignImport GhcPs
+foreignImport fd =
+  case A.foreignCallConv fd of
+    A.CPrim -> plain
+    A.JavaScript -> plain
+    _ -> fromMaybe plain (parseCImport cc safety (foreignLabel fd "") (T.unpack entity) (L noSrcSpan NoSourceText))
+  where
+    entity = foreignEntityText (A.foreignEntity fd)
+    cc = lA (callConv (A.foreignCallConv fd))
+    safety = lA (maybe PlaySafe foreignSafety (A.foreignSafety fd))
+    plain = CImport (lA NoSourceText) cc safety Nothing (CFunction (StaticTarget NoSourceText (foreignLabel fd entity) Nothing True))
+
+foreignEntityText :: A.ForeignEntitySpec -> T.Text
+foreignEntityText spec =
+  case spec of
+    A.ForeignEntityDynamic -> "dynamic"
+    A.ForeignEntityWrapper -> "wrapper"
+    A.ForeignEntityStatic name -> maybe "static" ("static " <>) name
+    A.ForeignEntityAddress name -> "&" <> fromMaybe "" name
+    A.ForeignEntityNamed name -> name
+    A.ForeignEntityOmitted -> ""
 
 spliceDecl :: A.Expr -> SpliceDecl GhcPs
 spliceDecl expr =
-  SpliceDecl noExtField (lA (HsUntypedSpliceExpr noAnn (declSpliceExpr expr))) (declSpliceDecoration expr)
-
-declSpliceDecoration :: A.Expr -> SpliceDecoration
-declSpliceDecoration expr =
   case A.peelExprSourceSpan expr of
-    A.ETHSplice {} -> DollarSplice
-    A.ETHTypedSplice {} -> DollarSplice
-    _ -> BareSplice
+    A.ETHSplice body -> splice (HsUntypedSpliceExpr noAnn (toGhcLHsExpr body)) DollarSplice
+    A.EQuasiQuote quoter body -> splice (quasiQuote quoter body) DollarSplice
+    _ -> splice (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr)) BareSplice
+  where
+    splice = SpliceDecl noExtField . lA
 
-declSpliceExpr :: A.Expr -> LHsExpr GhcPs
-declSpliceExpr expr =
-  case A.peelExprSourceSpan expr of
-    A.ETHSplice body -> toGhcLHsExpr body
-    A.ETHTypedSplice body -> toGhcLHsExpr body
-    _ -> toGhcLHsExpr expr
+quasiQuote :: T.Text -> T.Text -> HsUntypedSplice GhcPs
+quasiQuote quoter body =
+  HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body)))
 
 pragmaSig :: A.Pragma -> Sig GhcPs
 pragmaSig pragma =
@@ -483,7 +674,7 @@ patSynBind ps =
       (lA (toRdrName (A.qualifyName Nothing (A.patSynDeclName ps))))
       (patSynDetails (A.patSynDeclArgs ps))
       (toLPat (A.patSynDeclPat ps))
-      (patSynDir (A.patSynDeclDir ps))
+      (patSynDir (A.patSynDeclName ps) (A.patSynDeclDir ps))
 
 patSynDetails :: A.PatSynArgs -> HsPatSynDetails GhcPs
 patSynDetails args =
@@ -492,13 +683,13 @@ patSynDetails args =
     A.PatSynInfixArgs lhs rhs -> InfixCon (lA (mkRdrUnqual (mkVarOcc (T.unpack lhs)))) (lA (mkRdrUnqual (mkVarOcc (T.unpack rhs))))
     A.PatSynRecordArgs fields -> RecCon [RecordPatSynField (fieldOcc (A.qualifyName Nothing (A.mkUnqualifiedName A.NameVarId field))) (lA (mkRdrUnqual (mkVarOcc (T.unpack field)))) | field <- fields]
 
-patSynDir :: A.PatSynDir -> HsPatSynDir GhcPs
-patSynDir dir =
+patSynDir :: A.UnqualifiedName -> A.PatSynDir -> HsPatSynDir GhcPs
+patSynDir name dir =
   case dir of
     A.PatSynUnidirectional -> Unidirectional
     A.PatSynBidirectional -> ImplicitBidirectional
     A.PatSynExplicitBidirectional matches ->
-      ExplicitBidirectional (matchGroup (FunRhs (lA (mkRdrUnqual (mkVarOcc "pattern"))) Prefix NoSrcStrict noAnn) (map (functionMatch (A.mkUnqualifiedName A.NameVarId "pattern")) matches))
+      ExplicitBidirectional (matchGroup (map (functionMatch name) matches))
 
 derivingClause :: A.DerivingClause -> LHsDerivingClause GhcPs
 derivingClause clause =
@@ -614,8 +805,13 @@ toMaybeContext :: [A.Type] -> Maybe (LHsContext GhcPs)
 toMaybeContext [] = Nothing
 toMaybeContext context = Just (toContext context)
 
+-- | As in GHC, a context that is one tuple is the list of its elements.
 toContext :: [A.Type] -> LHsContext GhcPs
-toContext context = lA (map toLHsType context)
+toContext context =
+  lA . map toLHsType $
+    case context of
+      [single] | A.TTuple A.Boxed A.Unpromoted constraints <- A.peelTypeHead single -> constraints
+      _ -> context
 
 applyContext :: [A.Type] -> A.Type -> A.Type
 applyContext [] ty = ty
@@ -637,56 +833,33 @@ foreignSafety safety =
     A.Unsafe -> PlayRisky
     A.Interruptible -> PlayInterruptible
 
-foreignImportSpec :: A.ForeignEntitySpec -> (Maybe Header, CImportSpec)
-foreignImportSpec spec =
-  case spec of
-    A.ForeignEntityDynamic -> (Nothing, CFunction DynamicTarget)
-    A.ForeignEntityWrapper -> (Nothing, CWrapper)
-    A.ForeignEntityStatic name -> (Nothing, CFunction (staticTarget (fromMaybe "static" name)))
-    A.ForeignEntityAddress name -> (Nothing, CLabel (mkFastString (T.unpack (fromMaybe "&" name))))
-    A.ForeignEntityNamed name -> namedImportSpec name
-    A.ForeignEntityOmitted -> (Nothing, CFunction (staticTarget ""))
-
-namedImportSpec :: T.Text -> (Maybe Header, CImportSpec)
-namedImportSpec name =
-  case T.words name of
-    [headerName, symbol]
-      | ".h" `T.isSuffixOf` headerName ->
-          (Just (Header NoSourceText (mkFastString (T.unpack headerName))), CFunction (staticTarget symbol))
-    _ ->
-      (Nothing, CFunction (staticTarget name))
-
-staticTarget :: T.Text -> CCallTarget
-staticTarget name =
-  StaticTarget NoSourceText (mkFastString (T.unpack name)) Nothing True
-
 toGhcHsExpr :: A.Expr -> HsExpr GhcPs
 toGhcHsExpr expr =
   case expr of
     A.ESourceSpan _ inner -> toGhcHsExpr inner
-    A.EVar name -> HsVar noExtField (lA (toRdrName name))
+    A.EVar name -> variableExpr name
     A.EImplicitParam name -> HsIPVar noExtField (HsIPName (mkFastString (T.unpack (T.dropWhile (== '?') name))))
     A.ETypeSyntax _ ty -> HsEmbTy noAnn (toWcType ty)
     A.EInt value numeric raw -> integerExpr value numeric raw
     A.EFloat value floatTy raw -> floatExpr value floatTy raw
     A.EChar value _ -> HsLit noExtField (HsChar NoSourceText value)
     A.ECharHash value _ -> HsLit noExtField (HsCharPrim NoSourceText value)
-    A.EString value _ -> HsLit noExtField (HsString NoSourceText (mkFastString (T.unpack value)))
+    A.EString value raw -> HsLit noExtField (stringLit value raw)
     A.EStringHash value _ -> HsLit noExtField (HsStringPrim NoSourceText (BS.pack (T.unpack value)))
     A.EOverloadedLabel value _ -> HsOverLabel NoSourceText (mkFastString (T.unpack value))
-    A.EQuasiQuote quoter body -> HsUntypedSplice noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
+    A.EQuasiQuote quoter body -> HsUntypedSplice noExtField (quasiQuote quoter body)
     A.EIf cond yes no -> HsIf noAnn (toGhcLHsExpr cond) (toGhcLHsExpr yes) (toGhcLHsExpr no)
     A.EMultiWayIf rhss -> HsMultiIf noAnn (nonEmpty (map toGRHS rhss))
-    A.ELambdaPats pats body -> HsLam noAnn LamSingle (matchGroup (LamAlt LamSingle) [match (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
-    A.ELambdaCase alts -> HsLam noAnn LamCase (matchGroup (LamAlt LamCase) (map (caseAltMatchWith (LamAlt LamCase)) alts))
-    A.ELambdaCases alts -> HsLam noAnn LamCases (matchGroup (LamAlt LamCases) (map (lambdaCasesAltMatchWith (LamAlt LamCases)) alts))
+    A.ELambdaPats pats body -> HsLam noAnn LamSingle (matchGroup [match (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
+    A.ELambdaCase alts -> HsLam noAnn LamCase (matchGroup (map (caseAltMatchWith (LamAlt LamCase)) alts))
+    A.ELambdaCases alts -> HsLam noAnn LamCases (matchGroup (map (lambdaCasesAltMatchWith (LamAlt LamCases)) alts))
     A.EInfix lhs op rhs -> OpApp noExtField (toGhcLHsExpr lhs) (operatorExpr op) (toGhcLHsExpr rhs)
-    A.EViewPat viewExpr rhs -> OpApp noExtField (toGhcLHsExpr viewExpr) (operatorExpr viewArrowName) (toGhcLHsExpr rhs)
+    A.EViewPat viewExpr rhs -> HsFunArr noExtField (HsUnannotated (EpArrow noAnn)) (toGhcLHsExpr viewExpr) (toGhcLHsExpr rhs)
     A.ENegate inner -> NegApp noAnn (toGhcLHsExpr inner) noSyntaxExpr
     A.ESectionL lhs op -> SectionL noExtField (toGhcLHsExpr lhs) (operatorExpr op)
     A.ESectionR op rhs -> SectionR noExtField (operatorExpr op) (toGhcLHsExpr rhs)
     A.ELetDecls decls body -> HsLet noAnn (localBinds decls) (toGhcLHsExpr body)
-    A.ECase scrut alts -> HsCase noAnn (toGhcLHsExpr scrut) (matchGroup CaseAlt (map caseAltMatch alts))
+    A.ECase scrut alts -> HsCase noAnn (toGhcLHsExpr scrut) (matchGroup (map caseAltMatch alts))
     A.EDo stmts flavor -> HsDo noAnn (doFlavor flavor) (lA (doStmts stmts))
     A.EListComp body stmts -> HsDo noAnn ListComp (lA (compStmts body stmts))
     A.EListCompParallel body stmtss -> HsDo noAnn ListComp (lA (parCompStmts body stmtss))
@@ -708,7 +881,7 @@ toGhcHsExpr expr =
     A.EApp fun arg -> HsApp noExtField (toGhcLHsExpr fun) (toGhcLHsExpr arg)
     A.ETHExpQuote body -> HsUntypedBracket noExtField (ExpBr noAnn (toGhcLHsExpr body))
     A.ETHTypedQuote body -> HsTypedBracket noAnn (toGhcLHsExpr body)
-    A.ETHDeclQuote decls -> HsUntypedBracket noExtField (DecBrL noAnn (map toGhcLHsDecl decls))
+    A.ETHDeclQuote decls -> HsUntypedBracket noExtField (DecBrL noAnn (declGroup (map toGhcLHsDecl decls)))
     A.ETHTypeQuote ty -> HsUntypedBracket noExtField (TypBr noAnn (toLHsType ty))
     A.ETHPatQuote pat -> HsUntypedBracket noExtField (PatBr noAnn (toLPat pat))
     A.ETHNameQuote quoted -> HsUntypedBracket noExtField (VarBr noAnn True (quotedExprName quoted))
@@ -726,8 +899,16 @@ pragmaExpr :: A.Pragma -> A.Expr -> HsExpr GhcPs
 pragmaExpr pragma inner =
   case A.pragmaType pragma of
     A.PragmaSCC label ->
-      HsPragE noExtField (HsPragSCC noAnn (stringLiteral label)) (toGhcLHsExpr inner)
+      HsPragE noExtField (HsPragSCC noAnn (stringLiteral (maybe label T.pack (listToMaybe (stringLiterals label))))) (toGhcLHsExpr inner)
     _ -> toGhcHsExpr inner
+
+-- | The raw text of a literal shows if it is a multiline string.
+stringLit :: T.Text -> T.Text -> HsLit GhcPs
+stringLit value raw
+  | "\"\"\"" `T.isPrefixOf` raw = HsMultilineString NoSourceText string
+  | otherwise = HsString NoSourceText string
+  where
+    string = mkFastString (T.unpack value)
 
 stringLiteral :: T.Text -> StringLiteral
 stringLiteral label =
@@ -788,24 +969,30 @@ nullary Nothing = True
 nullary Just {} = False
 
 operatorExpr :: A.Name -> LHsExpr GhcPs
-operatorExpr = lA . HsVar noExtField . lA . toRdrName
+operatorExpr = lA . variableExpr
 
--- | GHC keeps the view-pattern arrow of a bare @expr -> expr@ as an operator
--- application until it reclassifies the expression as a pattern.
-viewArrowName :: A.Name
-viewArrowName = A.qualifyName Nothing (A.mkUnqualifiedName A.NameVarSym "->")
+-- | The parser of GHC has a special constructor for the name @_@ only. It has
+-- an ordinary variable for a name such as @_x@.
+variableExpr :: A.Name -> HsExpr GhcPs
+variableExpr name
+  | isNothing (A.nameQualifier name), A.nameText name == "_" = HsHole (HoleVar (lA (toRdrName name)))
+  | otherwise = HsVar noExtField (lA (toRdrName name))
 
 recordBinds :: [A.RecordField A.Expr] -> Bool -> HsRecordBinds GhcPs
 recordBinds fields wildcard =
-  HsRecFields noExtField (map recordField fields) (if wildcard then Just (lA (RecFieldsDotDot 0)) else Nothing)
+  HsRecFields noExtField (map recordField fields) (if wildcard then Just (lA (RecFieldsDotDot (length fields))) else Nothing)
 
 recordField :: A.RecordField A.Expr -> LHsRecField GhcPs (LHsExpr GhcPs)
 recordField (A.RecordField name value pun) =
-  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (toGhcLHsExpr value) pun)
+  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (if pun then lA (HsVar noExtField (lA punName)) else toGhcLHsExpr value) pun)
 
 recordUpdField :: A.RecordField A.Expr -> LHsRecUpdField GhcPs GhcPs
 recordUpdField (A.RecordField name value pun) =
-  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (toGhcLHsExpr value) pun)
+  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (if pun then lA (HsVar noExtField (lA punName)) else toGhcLHsExpr value) pun)
+
+-- | The parser of GHC puts this name in the place of the value of a pun.
+punName :: RdrName
+punName = mkRdrUnqual (mkVarOcc "pun-right-hand-side")
 
 recordConTarget :: A.Expr -> Maybe RdrName
 recordConTarget expr =
@@ -840,10 +1027,9 @@ doFlavor flavor =
     A.DoQualified modName -> DoExpr (Just (mkModuleName (T.unpack modName)))
     A.DoQualifiedMdo modName -> MDoExpr (Just (mkModuleName (T.unpack modName)))
 
+-- | The parser of GHC gives a 'BodyStmt' also for the last statement.
 doStmts :: [A.DoStmt A.Expr] -> [ExprLStmt GhcPs]
-doStmts [] = []
-doStmts [A.DoExpr expr] = [lA (LastStmt noExtField (toGhcLHsExpr expr) Nothing noSyntaxExpr)]
-doStmts (stmt : rest) = toDoStmt stmt : doStmts rest
+doStmts = map toDoStmt
 
 toDoStmt :: A.DoStmt A.Expr -> ExprLStmt GhcPs
 toDoStmt stmt =
@@ -926,19 +1112,18 @@ toPat pat =
   case pat of
     A.PSourceSpan _ inner -> toPat inner
     A.PVar name -> VarPat noExtField (lA (toRdrName (A.qualifyName Nothing name)))
-    A.PTypeBinder _ -> WildPat noExtField
+    A.PTypeBinder binder -> unLoc (typeArgPat (tyVarBinderType binder))
     A.PTypeSyntax _ ty -> EmbTyPat noAnn (HsTP noExtField (toLHsType ty))
     A.PWildcard -> WildPat noExtField
     A.PLit lit -> litPat lit
-    A.PQuasiQuote quoter body -> SplicePat noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
+    A.PQuasiQuote quoter body -> SplicePat noExtField (quasiQuote quoter body)
     A.PTuple flavor [] -> ConPat conPatAnn (lA (getRdrName (tupleDataCon (boxity flavor) 0))) (PrefixCon [])
     A.PTuple flavor pats -> TuplePat tupleAnn (map toLPat pats) (boxity flavor)
     A.PUnboxedSum altIdx arity inner -> SumPat noAnn (toLPat inner) (altIdx + 1) arity
     A.PList [] -> ConPat conPatAnn (lA (getRdrName nilDataCon)) (PrefixCon [])
     A.PList pats -> ListPat noAnn (map toLPat pats)
-    A.PCon con [] pats -> ConPat conPatAnn (lA (toRdrName con)) (PrefixCon (map toLPat pats))
-    A.PCon con _ pats -> ConPat conPatAnn (lA (toRdrName con)) (PrefixCon (map toLPat pats))
-    A.PBuiltinCon con _ pats -> ConPat conPatAnn (lA (builtinConRdrName con)) (PrefixCon (map toLPat pats))
+    A.PCon con tyArgs pats -> ConPat conPatAnn (lA (toRdrName con)) (PrefixCon (map typeArgPat tyArgs <> map toLPat pats))
+    A.PBuiltinCon con tyArgs pats -> ConPat conPatAnn (lA (builtinConRdrName con)) (PrefixCon (map typeArgPat tyArgs <> map toLPat pats))
     A.PInfix lhs op rhs -> ConPat conPatAnn (lA (toRdrName op)) (InfixCon (toLPat lhs) (toLPat rhs))
     A.PView expr inner -> ViewPat noAnn (toGhcLHsExpr expr) (toLPat inner)
     A.POr alts -> orPat alts
@@ -949,9 +1134,24 @@ toPat pat =
     A.PNPlusK name lit -> nPlusKPat name lit
     A.PParen inner -> ParPat parAnn (toLPat inner)
     A.PRecord con fields wildcard ->
-      ConPat conPatAnn (lA (toRdrName con)) (RecCon (HsRecFields noExtField (map patRecordField fields) (if wildcard then Just (lA (RecFieldsDotDot 0)) else Nothing)))
+      ConPat conPatAnn (lA (toRdrName con)) (RecCon (HsRecFields noExtField (map patRecordField fields) (if wildcard then Just (lA (RecFieldsDotDot (length fields))) else Nothing)))
     A.PTypeSig inner ty -> SigPat noAnn (toLPat inner) (HsPS noAnn (toLHsType ty))
     A.PSplice expr -> SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr))
+
+-- | Convert an invisible type argument of a pattern.
+typeArgPat :: A.Type -> LPat GhcPs
+typeArgPat ty = lA (InvisPat (noAnn, SpecifiedSpec) (HsTP noExtField (toLHsType ty)))
+
+-- | The type that has the same source text as the binder.
+tyVarBinderType :: A.TyVarBinder -> A.Type
+tyVarBinderType binder =
+  case A.tyVarBinderKind binder of
+    Nothing -> var
+    Just kind -> A.TParen (A.TKindSig var kind)
+  where
+    var
+      | A.tyVarBinderName binder == "_" = A.TWildcard
+      | otherwise = A.TVar (A.mkUnqualifiedName A.NameVarId (A.tyVarBinderName binder))
 
 -- | Convert an or-pattern.
 orPat :: [A.Pattern] -> Pat GhcPs
@@ -968,7 +1168,7 @@ litPat lit =
     A.LitFloat value floatTy raw -> floatLitPat value floatTy raw
     A.LitChar value _ -> LitPat noExtField (HsChar NoSourceText value)
     A.LitCharHash value _ -> LitPat noExtField (HsCharPrim NoSourceText value)
-    A.LitString value _ -> LitPat noExtField (HsString NoSourceText (mkFastString (T.unpack value)))
+    A.LitString value raw -> LitPat noExtField (stringLit value raw)
     A.LitStringHash value _ -> LitPat noExtField (HsStringPrim NoSourceText (BS.pack (T.unpack value)))
 
 negLitPat :: A.Literal -> Pat GhcPs
@@ -1002,7 +1202,7 @@ floatLitPat value floatTy raw =
 
 patRecordField :: A.RecordField A.Pattern -> LHsRecField GhcPs (LPat GhcPs)
 patRecordField (A.RecordField name value pun) =
-  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (toLPat value) pun)
+  lA (HsFieldBind (Just noAnn) (lA (fieldOcc name)) (if pun then lA (VarPat noExtField (lA punName)) else toLPat value) pun)
 
 toLHsType :: A.Type -> LHsType GhcPs
 toLHsType = lA . toHsType
@@ -1022,8 +1222,8 @@ toHsType ty =
     A.TBuiltinCon builtin promotion -> builtinType builtin promotion
     A.TImplicitParam name inner -> HsIParamTy noAnn (lA (HsIPName (mkFastString (T.unpack (T.dropWhile (== '?') name))))) (toLHsType inner)
     A.TTypeLit lit -> HsTyLit noExtField (typeLit lit)
-    A.TStar {} -> HsStarTy noExtField False
-    A.TQuasiQuote quoter body -> HsSpliceTy noExtField (HsQuasiQuote noExtField (lA (toRdrName (A.nameFromText quoter))) (lA (mkFastString (T.unpack body))))
+    A.TStar text -> HsStarTy noExtField (text == "★")
+    A.TQuasiQuote quoter body -> HsSpliceTy noExtField (quasiQuote quoter body)
     -- GHC has no syntax for the erased existential.
     A.TExists {} -> HsTyVar noAnn NotPromoted (lA (mkRdrUnqual (mkTcOcc "UnsupportedExists")))
     A.TForall telescope body ->
@@ -1048,8 +1248,8 @@ toHsType ty =
     A.TKindSig inner kind -> HsKindSig noAnn (toLHsType inner) (toLHsType kind)
     A.TContext context body ->
       case splitTrailingKindSig body of
-        Just (inner, kind) -> HsKindSig noAnn (lA (HsQualTy noExtField (lA (map toLHsType context)) (toLHsType inner))) (toLHsType kind)
-        _ -> HsQualTy noExtField (lA (map toLHsType context)) (toLHsType body)
+        Just (inner, kind) -> HsKindSig noAnn (lA (HsQualTy noExtField (toContext context) (toLHsType inner))) (toLHsType kind)
+        _ -> HsQualTy noExtField (toContext context) (toLHsType body)
     A.TSplice expr -> HsSpliceTy noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr))
     A.TWildcard -> HsWildCardTy noAnn
 
@@ -1074,7 +1274,7 @@ builtinType builtin promotion =
     A.BuiltinArrow -> HsTyVar noAnn (promotionFlag promotion) (lA (getRdrName unrestrictedFunTyConName))
     A.BuiltinList
       | promoted -> HsExplicitListTy (noAnn, noAnn, noAnn) IsPromoted []
-      | otherwise -> HsTyVar noAnn NotPromoted (lA (getRdrName nilDataCon))
+      | otherwise -> HsTyVar noAnn NotPromoted (lA (getRdrName listTyCon))
     A.BuiltinCons -> HsTyVar noAnn (promotionFlag promotion) (lA (mkRdrUnqual (mkDataOcc ":")))
   where
     promoted = promotion == A.Promoted
@@ -1200,23 +1400,22 @@ multAnn arrow =
 -- parameter bindings is represented by GHC as 'HsIPBinds' rather than
 -- 'HsValBinds' (implicit parameter bindings and ordinary bindings can never
 -- be mixed in the same group). A mixed group -- which 'aihc-parser' accepts
--- but GHC does not -- falls back to the ordinary 'declBindSig' conversion.
+-- but GHC does not -- falls back to the ordinary conversion.
 localBinds :: [A.Decl] -> HsLocalBinds GhcPs
 localBinds decls
   | not (null decls), all isImplicitParamDecl decls = ipLocalBinds decls
   | otherwise =
-      let (binds, sigs) = foldMap declBindSig decls
-       in if null binds && null sigs
-            then EmptyLocalBinds noExtField
-            else HsValBinds noAnn (ValBinds NoAnnSortKey binds sigs)
+      let (binds, sigs, _, _, _, _) = bindingGroup (filter isBindOrSig (map toGhcLHsDecl decls))
+       in HsValBinds noAnn (ValBinds NoAnnSortKey binds sigs)
+  where
+    isBindOrSig decl =
+      case unLoc decl of
+        ValD {} -> True
+        SigD {} -> True
+        _ -> False
 
 whereBinds :: Maybe [A.Decl] -> HsLocalBinds GhcPs
-whereBinds Nothing = EmptyLocalBinds noExtField
-whereBinds (Just decls)
-  | not (null decls), all isImplicitParamDecl decls = ipLocalBinds decls
-  | otherwise =
-      let (binds, sigs) = foldMap declBindSig decls
-       in HsValBinds noAnn (ValBinds NoAnnSortKey binds sigs)
+whereBinds = maybe (EmptyLocalBinds noExtField) localBinds
 
 isImplicitParamDecl :: A.Decl -> Bool
 isImplicitParamDecl decl =
@@ -1238,31 +1437,21 @@ toIPBind decl =
       lA (IPBind noAnn (lA (HsIPName (mkFastString (T.unpack (T.dropWhile (== '?') name))))) (toGhcLHsExpr expr))
     _ -> error "aihc-parser-compat: toIPBind: expected DeclImplicitParam"
 
-declBindSig :: A.Decl -> ([LHsBind GhcPs], [LSig GhcPs])
-declBindSig decl =
-  case decl of
-    A.DeclSourceSpan _ inner -> declBindSig inner
-    A.DeclValue value -> ([lA (valueBind value)], [])
-    A.DeclImplicitParam name expr whereDecls -> ([lA (implicitParamBind name expr whereDecls)], [])
-    A.DeclTypeSig names ty -> ([], [lA (TypeSig noAnn (map (lA . toRdrName . A.qualifyName Nothing) names) (toSigWcType ty))])
-    A.DeclSplice expr -> ([lA (PatBind noExtField (lA (SplicePat noExtField (HsUntypedSpliceExpr noAnn (toGhcLHsExpr expr)))) (HsUnannotated EpPatBind) (grhss (A.UnguardedRhs A.noSourceSpan (A.EVar "undefined") Nothing)))], [])
-    _ -> ([], [])
-
 valueBind :: A.ValueDecl -> HsBind GhcPs
 valueBind value =
   case value of
     A.FunctionBind name matches ->
-      FunBind noExtField (lA funName) (matchGroup (FunRhs (lA funName) Prefix NoSrcStrict noAnn) (map (functionMatch name) matches))
+      FunBind noExtField (lA funName) (matchGroup (map (functionMatch name) matches))
       where
         funName = toRdrName (A.qualifyName Nothing name)
     A.PatternBind A.NoMultiplicityTag pat rhs
       | Just name <- varPatName pat ->
           let funName = toRdrName (A.qualifyName Nothing name)
-           in FunBind noExtField (lA funName) (matchGroup (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [match (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [] rhs])
+           in FunBind noExtField (lA funName) (matchGroup [match (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [] rhs])
     A.PatternBind A.NoMultiplicityTag pat rhs
       | Just name <- strictVarPatName pat ->
           let funName = toRdrName (A.qualifyName Nothing name)
-           in FunBind noExtField (lA funName) (matchGroup (FunRhs (lA funName) Prefix SrcStrict noAnn) [match (FunRhs (lA funName) Prefix SrcStrict noAnn) [] rhs])
+           in FunBind noExtField (lA funName) (matchGroup [match (FunRhs (lA funName) Prefix SrcStrict noAnn) [] rhs])
     A.PatternBind multiplicity pat rhs ->
       PatBind noExtField (toLPat pat) (patMult multiplicity) (grhss rhs)
 
@@ -1278,7 +1467,6 @@ implicitParamBind name expr whereDecls =
         noExtField
         (lA funName)
         ( matchGroup
-            (FunRhs (lA funName) Prefix NoSrcStrict noAnn)
             [match (FunRhs (lA funName) Prefix NoSrcStrict noAnn) [] (A.UnguardedRhs A.noSourceSpan expr whereDecls)]
         )
 
@@ -1322,8 +1510,8 @@ match :: HsMatchContext (LIdP GhcPs) -> [A.Pattern] -> A.Rhs A.Expr -> Match Ghc
 match context pats rhs =
   Match noExtField context (lA (map toLPat pats)) (grhss rhs)
 
-matchGroup :: HsMatchContext (LIdP GhcPs) -> [Match GhcPs (LHsExpr GhcPs)] -> MatchGroup GhcPs (LHsExpr GhcPs)
-matchGroup _ matches =
+matchGroup :: [Match GhcPs (LHsExpr GhcPs)] -> MatchGroup GhcPs (LHsExpr GhcPs)
+matchGroup matches =
   MG FromSource (lA (map lA matches))
 
 grhss :: A.Rhs A.Expr -> GRHSs GhcPs (LHsExpr GhcPs)
@@ -1365,9 +1553,9 @@ toHsCmd cmd =
     A.CmdInfix lhs op rhs -> HsCmdArrForm noAnn (operatorExpr op) Infix [cmdTop lhs, cmdTop rhs]
     A.CmdDo stmts -> HsCmdDo noAnn (lA (cmdDoStmts stmts))
     A.CmdIf cond yes no -> HsCmdIf noAnn noSyntaxExpr (toGhcLHsExpr cond) (toLHsCmd yes) (toLHsCmd no)
-    A.CmdCase scrut alts -> HsCmdCase noAnn (toGhcLHsExpr scrut) (cmdMatchGroup CaseAlt (map cmdCaseAltMatch alts))
+    A.CmdCase scrut alts -> HsCmdCase noAnn (toGhcLHsExpr scrut) (cmdMatchGroup (map cmdCaseAltMatch alts))
     A.CmdLet decls body -> HsCmdLet noAnn (localBinds decls) (toLHsCmd body)
-    A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup (LamAlt LamSingle) [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
+    A.CmdLam pats body -> HsCmdLam noAnn LamSingle (cmdMatchGroup [cmdMatch (LamAlt LamSingle) pats (A.UnguardedRhs A.noSourceSpan body Nothing)])
     A.CmdApp fun arg -> HsCmdApp noExtField (toLHsCmd fun) (toGhcLHsExpr arg)
     A.CmdPar inner -> HsCmdPar parAnn (toLHsCmd inner)
     A.CmdArrForm op args -> HsCmdArrForm noAnn (toGhcLHsExpr op) Prefix (map cmdTop args)
@@ -1382,9 +1570,7 @@ arrAppType appTy =
     A.HsHigherOrderApp -> HsHigherOrderApp
 
 cmdDoStmts :: [A.DoStmt A.Cmd] -> [CmdLStmt GhcPs]
-cmdDoStmts [] = []
-cmdDoStmts [A.DoExpr cmd] = [lA (LastStmt noExtField (toLHsCmd cmd) Nothing noSyntaxExpr)]
-cmdDoStmts (stmt : rest) = toCmdDoStmt stmt : cmdDoStmts rest
+cmdDoStmts = map toCmdDoStmt
 
 toCmdDoStmt :: A.DoStmt A.Cmd -> CmdLStmt GhcPs
 toCmdDoStmt stmt =
@@ -1411,8 +1597,8 @@ cmdMatch :: HsMatchContext (LIdP GhcPs) -> [A.Pattern] -> A.Rhs A.Cmd -> Match G
 cmdMatch context pats rhs =
   Match noExtField context (lA (map toLPat pats)) (cmdGrhss rhs)
 
-cmdMatchGroup :: HsMatchContext (LIdP GhcPs) -> [Match GhcPs (LHsCmd GhcPs)] -> MatchGroup GhcPs (LHsCmd GhcPs)
-cmdMatchGroup _ matches =
+cmdMatchGroup :: [Match GhcPs (LHsCmd GhcPs)] -> MatchGroup GhcPs (LHsCmd GhcPs)
+cmdMatchGroup matches =
   MG FromSource (lA (map lA matches))
 
 cmdGrhss :: A.Rhs A.Cmd -> GRHSs GhcPs (LHsCmd GhcPs)
@@ -1439,7 +1625,13 @@ quotedTypeName :: A.Type -> LIdP GhcPs
 quotedTypeName ty =
   case A.peelTypeSourceSpan ty of
     A.TCon name _ -> lA (toRdrName name)
-    A.TBuiltinCon A.BuiltinList _ -> lA (getRdrName nilDataCon)
+    A.TBuiltinCon builtin _ ->
+      lA $
+        case builtin of
+          A.BuiltinTuple flavor arity -> getRdrName (tupleTyCon (boxity flavor) arity)
+          A.BuiltinArrow -> getRdrName unrestrictedFunTyConName
+          A.BuiltinList -> getRdrName listTyCon
+          A.BuiltinCons -> getRdrName consDataCon
     A.TTuple flavor _ elems -> lA (getRdrName (tupleTyCon (boxity flavor) (length elems)))
     _ -> lA (mkRdrUnqual (mkDataOcc "UnsupportedQuote"))
 
