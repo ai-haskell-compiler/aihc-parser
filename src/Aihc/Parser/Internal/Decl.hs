@@ -858,9 +858,10 @@ classFundepParser = withSpan $ do
 classWhereClauseParser :: TokParser [ClassDeclItem]
 classWhereClauseParser = discardIfEmpty $ do
   expectedTok TkKeywordWhere
-  bracedSemiSep classDeclItemParser
-    <|> plainSemiSep1 classDeclItemParser
-    <|> pure []
+  concat <$> (bracedSemiSep items <|> plainSemiSep1 items <|> pure [])
+  where
+    items = afterCommentPragmas pragmaItem classDeclItemParser
+    pragmaItem pragmaSpan = ClassItemSourceSpan pragmaSpan . ClassItemPragma
 
 -- An empty @where@ clause is not in the AST, so its tokens are discarded.
 whereClauseItemsParser :: TokParser a -> TokParser [a]
@@ -957,9 +958,10 @@ standaloneDerivingDeclParser = withSpanAnn DeclSourceSpan $ do
 instanceWhereClauseParser :: TokParser [InstanceDeclItem]
 instanceWhereClauseParser = discardIfEmpty $ do
   expectedTok TkKeywordWhere
-  bracedSemiSep instanceDeclItemParser
-    <|> plainSemiSep1 instanceDeclItemParser
-    <|> pure []
+  concat <$> (bracedSemiSep items <|> plainSemiSep1 items <|> pure [])
+  where
+    items = afterCommentPragmas pragmaItem instanceDeclItemParser
+    pragmaItem pragmaSpan = InstanceItemSourceSpan pragmaSpan . InstanceItemPragma
 
 -- | Report core:
 --

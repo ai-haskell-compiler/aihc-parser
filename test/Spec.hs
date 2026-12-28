@@ -297,6 +297,7 @@ buildTests = do
             testCase "source map gives the positions of tokens" test_sourceMapPositions,
             testCase "source map gives the positions of edge spans" test_sourceMapEdgeSpans,
             testCase "applies COLUMN pragmas in the middle of a line" test_inlineColumnPragmaUpdatesSpan,
+            testCase "a LINE pragma in the middle of a line keeps the column" test_inlineLinePragmaKeepsColumn,
             testCase "sets lexTokenAtLineStart correctly" test_tokenAtLineStartWithoutDirective,
             testCase "hash line directive sets lexTokenAtLineStart" test_hashLineDirectiveSetsAtLineStart,
             testCase "hash line directive preserves layout" test_hashLineDirectivePreservesLayout,
@@ -344,6 +345,10 @@ buildTests = do
             testCase "the span of a module does not contain the file-header pragmas" test_moduleSpanAfterPragmas,
             testCase "a bracket does not stop the layout rule" test_layoutInBrackets,
             testCase "a declaration pragma opens the block of a module without a header" test_moduleBlockAtPragma,
+            testCase "a pragma without a keyword is a block comment" test_pragmaWithoutKeyword,
+            testCase "a pragma with an unknown keyword is a nested block comment" test_unknownPragmaNests,
+            testCase "a comment pragma does not separate or join the items of a block" test_commentPragmaInBlock,
+            testCase "a LINE or COLUMN pragma keeps the layout" test_positionPragmaKeepsLayout,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
             testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
@@ -679,6 +684,17 @@ test_inlineColumnPragmaUpdatesSpan =
     other -> assertFailure ("expected inline COLUMN pragma to update same-line column, got: " <> show other)
   where
     source = "x{-# COLUMN 7 #-}y"
+
+test_inlineLinePragmaKeepsColumn :: Assertion
+test_inlineLinePragmaKeepsColumn =
+  case lexTokens source of
+    [ LexToken {lexTokenKind = TkVarId "x"},
+      LexToken {lexTokenKind = TkVarId "y", lexTokenSpan = ySpan, lexTokenStartCol = 18, lexTokenAtLineStart = False},
+      LexToken {lexTokenKind = TkEOF}
+      ] -> assertSourceSpan source "a" 3 18 3 19 17 18 ySpan
+    other -> assertFailure ("expected y at column 18 in the line of x, got: " <> show other)
+  where
+    source = "x{-#LINE 3 \"a\"#-}y"
 
 test_tokenAtLineStartWithoutDirective :: Assertion
 test_tokenAtLineStartWithoutDirective =
@@ -1219,6 +1235,99 @@ test_moduleBlockAtPragma = do
   where
     check valid = checkLayoutWithGhc valid []
 
+-- | GHC reads @{-#-}@ as a full block comment. The next @#-}@ is not a part
+-- of it.
+test_pragmaWithoutKeyword :: Assertion
+test_pragmaWithoutKeyword = do
+  mapM_
+    (uncurry checkDeclCountWithGhc)
+    [ (2, "d=1{-#-}\ne=2{-#-}"),
+      (3, "d=1{-#-}\ne=2\nf=3"),
+      (1, "newtype T=M{{-#-}($)::Int}"),
+      (1, "{-#-}module M where\nf=1{-#-}"),
+      (2, "f=1\n{-#-}g=2\n")
+    ]
+  -- A comment before a @LANGUAGE@ pragma does not hide the extension.
+  mapM_
+    (\readSettings -> assertEqual "header" [EnableExtension LambdaCase] (readSettings "{-#-}{-#LANGUAGE LambdaCase#-}"))
+    [readModuleHeaderExtensions, flatReadModuleHeaderExtensions]
+
+-- | GHC reads a pragma with an unknown keyword as a block comment. Block
+-- comments nest, and @-}@ closes them.
+test_unknownPragmaNests :: Assertion
+test_unknownPragmaNests = do
+  mapM_
+    (uncurry checkDeclCountWithGhc)
+    [ (1, "x=1{-#{-#-} foo -}"),
+      (1, "f=1{-#{-#-}\n0-}"),
+      (2, "f=1{-# FOO -}\ng=2{-# FOO #-}\n"),
+      (2, "f=1\n{-# FOO {- #-} -}g=2\n")
+    ]
+  mapM_
+    (checkLayoutWithGhc False [])
+    ["f=1{-# FOO {- #-}\n", "f=1{-# FOO\n"]
+
+-- | A pragma that is a comment to GHC can come before or after an item of a
+-- block, on the same line. The items after it stay in the block.
+test_commentPragmaInBlock :: Assertion
+test_commentPragmaInBlock =
+  mapM_
+    (uncurry checkDeclCountWithGhc)
+    [ (2, "f=c where\n  c=1{-#-}\n  d=2\ng=1"),
+      (2, "f=c where\n  c=1\n  {-#-}d=2\ng=1"),
+      (2, "f=c where\n  {-# FOO #-} {-#-} c=1; {-# FOO #-}; d=2\ng=1"),
+      (2, "f=c where\n  c=1\n  {-# INLINE d #-}{-#-}\n  d=2{-#-}\ng=1"),
+      (1, "f=let {-#-}y=1in y"),
+      (1, "f=let y=1{-#-}\n      z=2 in y"),
+      (2, "class C a where\n  f::a{-#-}\n  {-#-}g::a\nh=1"),
+      (2, "instance C T where\n  f=1{-#-}\n  {-#-}g=2\nh=1")
+    ]
+
+-- | A @LINE@ pragma does not change the column. GHC applies the layout rule at
+-- the start of a @COLUMN@ pragma, and not at the token after it.
+test_positionPragmaKeepsLayout :: Assertion
+test_positionPragmaKeepsLayout = do
+  mapM_
+    (uncurry checkDeclCountWithGhc)
+    [ (1, "t={-#LINE 3 \"\"#-}M"),
+      (1, "x=(1,{-#LINE 3 \"\"#-}2)"),
+      (1, "f=let y=1in{-#LINE 3 \"\"#-}y"),
+      (1, "f=let{-#LINE 3 \"\"#-}y=1\n                    z=2 in y"),
+      (2, "g=1\n{-#LINE 3 \"\"#-}\nf=d"),
+      (2, "g=1\n{-#COLUMN 7#-}f=d"),
+      (2, "f::a\n{-#COLUMN 7#-}f=d"),
+      (2, "g=1\n{-#COLUMN 7#-}{-c-}f=d"),
+      (2, "g=1\n{-#COLUMN 7#-}\n  f=d"),
+      (2, "g=1\n{-#COLUMN 7#-}-1=d"),
+      (1, "g=1{-#COLUMN 1#-}+d"),
+      (1, "  f=let y{-#COLUMN 1#-}=1in y"),
+      (1, "  f=if a then do b{-#COLUMN 1#-}else c"),
+      (2, "f=do {-# FOO\n#-}a{-#COLUMN 40#-}\n     b\ng=1"),
+      (1, "g=do{-#COLUMN 1#-}a\n    b"),
+      (2, "module M where\n{-#COLUMN 7#-}f=d\ng=1")
+    ]
+  mapM_
+    (checkLayoutWithGhc False [])
+    [ "g=1\n{-#LINE 3 \"\"#-}f=d",
+      -- The block of the module opens at the changed column.
+      "{-#COLUMN 7#-}f=d\ng=1"
+    ]
+
+-- | Make sure that GHC and the two parsers accept the input, and that the
+-- module has the given count of declarations. The count does not include
+-- pragmas.
+checkDeclCountWithGhc :: Int -> Text -> Assertion
+checkDeclCountWithGhc count input = do
+  checkLayoutWithGhc True [TraditionalRecordSyntax] input
+  checkFlatModule [TraditionalRecordSyntax] input
+  assertEqual ("declarations of " <> show input) count (length (filter (not . isPragma) (moduleDecls (snd (parseModule defaultConfig {parserExtensions = [TraditionalRecordSyntax]} input)))))
+  where
+    isPragma decl =
+      case decl of
+        DeclSourceSpan _ inner -> isPragma inner
+        DeclPragma _ -> True
+        _ -> False
+
 -- | Make sure that GHC and the two parsers accept the input, or that they all
 -- reject it.
 checkLayoutWithGhc :: Bool -> [Extension] -> Text -> Assertion
@@ -1691,7 +1800,7 @@ test_sourceMapPositions =
       ("a\r\nx", ("<input>", 2, 1)),
       -- Directives.
       ("{-# line 7 \"A.hs\" #-}\n\n x", ("A.hs", 8, 2)),
-      ("{-# LINE 7 #-} x", ("<input>", 7, 2)),
+      ("{-# LINE 7 #-} x", ("<input>", 7, 16)),
       ("#line 7 \"A.hs\"\n#line 9\nx", ("A.hs", 9, 1)),
       ("{-# LINE 7 #-}\n{-# COLUMN 20 #-}\tx", ("<input>", 7, 25)),
       ("{-# LINE 7 #-}\n-- a\n{- b\n-} x", ("<input>", 9, 4)),
@@ -1707,7 +1816,7 @@ test_sourceMapPositions =
       (T.replicate 1023 "a" <> "\tx", ("<input>", 1, 1025)),
       ("\"" <> T.replicate 500 "\120120" <> "\" x", ("<input>", 1, 504)),
       ("a\n" <> T.replicate 2500 " " <> "x", ("<input>", 2, 2501)),
-      ("{-# LINE 7 #-}" <> T.replicate 3000 " " <> "x", ("<input>", 7, 3001))
+      ("{-# LINE 7 #-}" <> T.replicate 3000 " " <> "x", ("<input>", 7, 3015))
     ]
   where
     check :: (Text, (Text, Int, Int)) -> Assertion

@@ -700,7 +700,7 @@ classDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordClass
   (context, classHead) <- declHeadWithOptionalContext classHeadParser
   classFundeps <- try classFundepsParser <|> pure []
-  items <- whereClauseItemsParser classDeclItemParser <|> pure []
+  items <- concat <$> whereClauseItemsParser (afterCommentPragmas classPragmaItem classDeclItemParser) <|> pure []
   pure $
     DeclClass
       ClassDecl
@@ -742,12 +742,15 @@ whereClauseItemsParser itemParser = do
   expectedTok TkKeywordWhere
   bracedSemiSep BlockStrict itemParser <|> plainSemiSep1 itemParser <|> pure []
 
+classPragmaItem :: SourceSpan -> Pragma -> ClassDeclItem
+classPragmaItem pragmaSpan = ClassItemSourceSpan pragmaSpan . ClassItemPragma
+
 -- | 'Aihc.Parser.Internal.Decl.classDeclItemParser'.
 classDeclItemParser :: P ClassDeclItem
 classDeclItemParser = do
   pending <- pendingPragmas
   case pending of
-    _ : _ -> uncurry ClassItemSourceSpan . fmap ClassItemPragma <$> pragmaWithSpanParser
+    _ : _ -> uncurry classPragmaItem <$> pragmaWithSpanParser
     [] -> classDeclOrdinaryItemParser
 
 classDeclOrdinaryItemParser :: P ClassDeclItem
@@ -795,7 +798,7 @@ instanceDeclParser = withSpanAnn DeclSourceSpan $ do
   (overlapPragmas, warningText) <- overlapAndWarningPragmas
   forallBinders <- optional explicitForallParser
   (context, instanceHead) <- declHeadWithOptionalContext typeInfixParser
-  items <- whereClauseItemsParser instanceDeclItemParser <|> pure []
+  items <- concat <$> whereClauseItemsParser (afterCommentPragmas instancePragmaItem instanceDeclItemParser) <|> pure []
   pure $
     DeclInstance
       InstanceDecl
@@ -807,12 +810,15 @@ instanceDeclParser = withSpanAnn DeclSourceSpan $ do
           instanceDeclItems = items
         }
 
+instancePragmaItem :: SourceSpan -> Pragma -> InstanceDeclItem
+instancePragmaItem pragmaSpan = InstanceItemSourceSpan pragmaSpan . InstanceItemPragma
+
 -- | 'Aihc.Parser.Internal.Decl.instanceDeclItemParser'.
 instanceDeclItemParser :: P InstanceDeclItem
 instanceDeclItemParser = do
   pending <- pendingPragmas
   case pending of
-    _ : _ -> uncurry InstanceItemSourceSpan . fmap InstanceItemPragma <$> pragmaWithSpanParser
+    _ : _ -> uncurry instancePragmaItem <$> pragmaWithSpanParser
     [] -> do
       tok <- peekToken
       typeSigPrefix <- startsWithTypeSig

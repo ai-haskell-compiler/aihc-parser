@@ -57,6 +57,7 @@ library
     Aihc.Parser.Internal.Pattern
     Aihc.Parser.Internal.Type
     Aihc.Parser.Lex
+    Aihc.Parser.Lex.Comments
     Aihc.Parser.Lex.Header
     Aihc.Parser.Lex.Layout
     Aihc.Parser.Lex.Numbers
@@ -200,6 +201,7 @@ test-suite spec
     Aihc.Parser.Internal.Type
     Aihc.Parser.Internal.Types
     Aihc.Parser.Lex
+    Aihc.Parser.Lex.Comments
     Aihc.Parser.Lex.Header
     Aihc.Parser.Lex.Layout
     Aihc.Parser.Lex.Numbers

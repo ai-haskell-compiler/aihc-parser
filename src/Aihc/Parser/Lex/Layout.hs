@@ -191,8 +191,9 @@ openImplicitLayout spec st tok =
           )
 
 -- | Close the implicit blocks that end before a closing bracket or a layout
--- keyword, whatever its line. The last result is 'True' if the layout rule
--- must not look at the token again: see 'startsItemOfBlock'.
+-- keyword. The position of a closing bracket is not important. The last result
+-- is 'True' if the layout rule must not look at the token again: see
+-- 'startsItemOfBlock'.
 {-# INLINE closeBeforeToken #-}
 closeBeforeToken :: LayoutState -> LexToken -> ([LexToken], LayoutState, Bool)
 closeBeforeToken st tok =
@@ -220,8 +221,10 @@ closeBeforeToken st tok =
               case closeImplicitLayouts anchor (shouldClose col) (layoutContexts st0) of
                 (inserted, ctxs') -> (pendingInserted <> inserted, st0 {layoutContexts = ctxs'}, False)
 
+    -- In the middle of a line, only a @COLUMN@ pragma can make the column
+    -- small. The layout rule does not look at the token there.
     shouldClose col indent kind =
-      col < indent || (col == indent && closesSameColumnLayout kind)
+      isBOL st tok && (col < indent || (col == indent && closesSameColumnLayout kind))
 
     closesSameColumnLayout kind =
       case (lexTokenKind tok, kind) of

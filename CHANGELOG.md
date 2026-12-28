@@ -20,6 +20,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   body before `F` and made the top-level binding `F = n`, or gave an error. GHC accepts this default in its parser and rejects it later.
 - Reject an associated family declaration with an argument that is not a variable, as in `class C where data T F = n`.
   The parsers made the top-level binding `F = n`.
+- Read a pragma without a keyword, such as `{-#-}`, as a full block comment. The parsers read up to the next `#-}`.
+  Thus they lost the declaration `e = 2` in `d = 1 {-#-}` followed by `e = 2 {-#-}`, without an error.
+- End a pragma with an unknown keyword at the `-}` that closes it as a block comment, and accept nested comments in it,
+  as in `{-# {-#-} foo -}`. The `PragmaUnknown` value of such a pragma can have a text without `#-}` at its end.
+- Accept such a pragma directly before or after an item of a `let`, `where`, `class` or `instance` block, as in `let {-# FOO #-} y = 1 in y`.
+  In a `where` block, the parsers moved the items after `c = 1 {-# FOO #-}` to the top level, without an error.
+- Keep the column after a `LINE` pragma that is not at the end of its line. The parsers changed the column to 1 and started a new line there.
+  Thus they gave an error for `x = (1, {-# LINE 3 "" #-} 2)`.
+- Apply the layout rule at the start of a `COLUMN` pragma, and not at the token after it. The parsers gave an error for `g = 1`
+  followed by `{-# COLUMN 7 #-}f = d` in column 1 of the next line. The field `lexTokenStartCol` of the token then has the column of the pragma.
 
 ## [12.0.0.0] - 2026-12-27
 

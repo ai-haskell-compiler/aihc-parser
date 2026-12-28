@@ -28,6 +28,7 @@ module Aihc.Parser.Lex.Types
     mkLexerEnv,
     mkInitialLexerState,
     mkInitialLayoutState,
+    layoutStart,
     mkToken,
     mkErrorToken,
     mkSpan,
@@ -209,9 +210,10 @@ data LexToken = LexToken
   { lexTokenKind :: !LexTokenKind,
     lexTokenText :: !Text,
     lexTokenSpan :: !SourceSpan,
-    -- | The start column, for the layout rule. The first column is 1. A
-    -- @LINE@ or @COLUMN@ directive can change it. A virtual token has the
-    -- column 0.
+    -- | The start column, for the layout rule. The first column is 1. For a
+    -- token after a @COLUMN@ pragma on the same line, this is the column of
+    -- the pragma, because GHC applies the layout rule there. A virtual token
+    -- has the column 0.
     lexTokenStartCol :: !Int,
     lexTokenOrigin :: !TokenOrigin,
     lexTokenAtLineStart :: !Bool
@@ -238,7 +240,11 @@ data LexerState = LexerState
     lexerHadTrivia :: !Bool,
     -- | Whether the lexer is inside a pragma opened by 'TkPragmaOpen', so
     -- that the next @#-}@ closes it.
-    lexerInPragma :: !Bool
+    lexerInPragma :: !Bool,
+    -- | The layout position of the first @COLUMN@ pragma since the last
+    -- token: its column, and whether it is at the start of a line. See
+    -- 'layoutStart'.
+    lexerLayoutStart :: !(Maybe (Int, Bool))
   }
   deriving (Eq, Show)
 
@@ -339,7 +345,8 @@ mkInitialLexerState sourceName exts input =
         lexerAtLineStart = True,
         lexerPrevTokenKind = Nothing,
         lexerHadTrivia = True,
-        lexerInPragma = False
+        lexerInPragma = False,
+        lexerLayoutStart = Nothing
       }
   )
 
@@ -359,16 +366,35 @@ mkInitialLayoutState enableModuleLayout exts =
       layoutLambdaCase = Syntax.LambdaCase `elem` exts
     }
 
+-- | The column that the layout rule uses for a token at the position, and
+-- whether the token is at the start of a line.
+--
+-- GHC applies the layout rule at a @COLUMN@ pragma, and not again at a token
+-- after it on the same line. If the token is on a later line, GHC applies the
+-- rule at the token too. If the pragma is also at the start of a line, this
+-- has the same effect as to apply the rule one time at the smaller column.
+layoutStart :: LexerState -> (Int, Bool)
+layoutStart st =
+  case lexerLayoutStart st of
+    Nothing -> (lexerCol st, lexerAtLineStart st)
+    Just (col, atLineStart)
+      | not (lexerAtLineStart st) -> (col, atLineStart)
+      | atLineStart -> (min col (lexerCol st), True)
+      | otherwise -> (lexerCol st, True)
+{-# INLINE layoutStart #-}
+
 mkToken :: LexerState -> LexerState -> Text -> LexTokenKind -> LexToken
 mkToken start end tokTxt kind =
-  LexToken
-    { lexTokenKind = kind,
-      lexTokenText = tokTxt,
-      lexTokenSpan = mkSpan start end,
-      lexTokenStartCol = lexerCol start,
-      lexTokenOrigin = FromSource,
-      lexTokenAtLineStart = lexerAtLineStart start
-    }
+  case layoutStart start of
+    (startCol, atLineStart) ->
+      LexToken
+        { lexTokenKind = kind,
+          lexTokenText = tokTxt,
+          lexTokenSpan = mkSpan start end,
+          lexTokenStartCol = startCol,
+          lexTokenOrigin = FromSource,
+          lexTokenAtLineStart = atLineStart
+        }
 
 mkErrorToken :: LexerState -> LexerState -> Text -> Text -> LexToken
 mkErrorToken start end rawTxt msg = mkToken start end rawTxt (TkError msg)

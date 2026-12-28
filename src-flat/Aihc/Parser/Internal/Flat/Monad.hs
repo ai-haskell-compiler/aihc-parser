@@ -685,9 +685,10 @@ bracketChange kind =
 closedByToken :: Env -> Int -> Maybe Int -> Bool -> Int -> Bool
 closedByToken env indent depth passed i
   | cls == classCloser = True
+  | not (atLineStartAt (envTokens env) i) = False
   | cls == classWhereIn = col <= indent
   | cls == classThenElse = col < indent || col == indent && depth == Just 0
-  | otherwise = atLineStartAt (envTokens env) i && col < indent && not passed
+  | otherwise = col < indent && not passed
   where
     cls = layoutClassAt (envTokens env) i
     col = colAtIndex env i
