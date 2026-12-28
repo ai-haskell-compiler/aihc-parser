@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module Aihc.Parser.Internal.Common
@@ -13,6 +14,7 @@ module Aihc.Parser.Internal.Common
     optionalTok,
     optionalInDelimiters,
     startsWithViewArrow,
+    tokenAhead,
     optionalTokThen,
     discardTok,
     discardLastToken,
@@ -105,7 +107,7 @@ where
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
 import Aihc.Parser.Lex.Pragmas (opensModuleBlock)
 import Aihc.Parser.Syntax.Core
-import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), arrowInDelimiters, discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, takeTokStreamPragma, tokStreamExtensionSet)
+import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), arrowInDelimiters, discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, streamTokenAhead, takeTokStreamPragma, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
 import Data.Functor (($>))
@@ -263,6 +265,12 @@ optionalInDelimiters parser =
 -- thus the parser examines nested delimiters only one time.
 startsWithViewArrow :: TokParser Bool
 startsWithViewArrow = arrowInDelimiters . MP.stateInput <$> MP.getParserState
+
+-- | Non-consuming lookahead for a token outside of nested delimiters: see
+-- 'streamTokenAhead'.
+tokenAhead :: (LexTokenKind -> Maybe Bool) -> TokParser Bool
+tokenAhead test = streamTokenAhead test . MP.stateInput <$> MP.getParserState
+{-# INLINE tokenAhead #-}
 
 -- | Consume the next token if it has the given kind, reporting whether it
 -- did.
@@ -875,7 +883,7 @@ layoutSemiSep1 parser = do
 contextItemParserWith :: TokParser Type -> TokParser Type -> TokParser Type
 contextItemParserWith typeParser typeAtomParser =
   withSpanAnn TSourceSpan $
-    MP.try parenthesizedContextItemParser <|> MP.try kindSigContextItemParser <|> bareContextItemParser
+    MP.try kindSigContextItemParser <|> bareContextItemParser
   where
     bareContextItemParser =
       do
@@ -886,21 +894,6 @@ contextItemParserWith typeParser typeAtomParser =
           expectedTok TkKeywordUnderscore
           pure TWildcard
         <|> constraintTypeParser
-    parenthesizedContextItemParser = do
-      expectedTok TkSpecialLParen
-      item <- contextItemParserWith typeParser typeAtomParser
-      expectedTok TkSpecialRParen
-      guardNotFollowedByConstraintInfixOp
-      pure (TParen item)
-      where
-        guardNotFollowedByConstraintInfixOp = do
-          isFollowed <-
-            fmap (either (const False) (const True))
-              . MP.observing
-              . MP.try
-              . MP.lookAhead
-              $ constraintTypeInfixOperatorParser
-          guard (not isFollowed)
     -- \| Parse a type followed by `::` and another type (kind annotation).
     -- This handles cases like `(c :: Type -> Constraint)` in superclass contexts,
     -- both as standalone parenthesized constraints and as items in comma-separated lists.
@@ -922,53 +915,31 @@ contextItemParserWith typeParser typeAtomParser =
     -- item. Without these stops, a context-less head such as
     -- @instance C T where ...@ scans through the whole instance body.
     hasKindSignatureAtTopLevel :: TokParser Bool
-    hasKindSignatureAtTopLevel = MP.lookAhead (go 0)
-      where
-        go :: Int -> TokParser Bool
-        go depth = do
-          tok <- anySingle
-          case lexTokenKind tok of
-            TkEOF -> pure False
-            TkReservedDoubleColon | depth == 0 -> pure True
-            TkReservedRightArrow | depth == 0 -> pure False
-            TkReservedDoubleArrow | depth == 0 -> pure False
-            TkSpecialComma | depth == 0 -> pure False
-            TkSpecialLParen -> go (depth + 1)
-            TkSpecialRParen
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialUnboxedLParen -> go (depth + 1)
-            TkSpecialUnboxedRParen
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialLBracket -> go (depth + 1)
-            TkSpecialRBracket
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialLBrace
-              | lexTokenOrigin tok == InsertedLayout -> pure False
-            TkSpecialRBrace
-              | lexTokenOrigin tok == InsertedLayout -> pure False
-            TkSpecialSemicolon -> pure False
-            TkReservedEquals -> pure False
-            TkReservedPipe -> pure False
-            TkReservedLeftArrow -> pure False
-            TkKeywordWhere -> pure False
-            TkKeywordDeriving -> pure False
-            TkKeywordInstance -> pure False
-            TkKeywordClass -> pure False
-            TkKeywordData -> pure False
-            TkKeywordNewtype -> pure False
-            TkKeywordType -> pure False
-            TkKeywordImport -> pure False
-            TkKeywordModule -> pure False
-            TkKeywordLet -> pure False
-            TkKeywordIn -> pure False
-            TkKeywordDo -> pure False
-            TkKeywordOf -> pure False
-            TkKeywordThen -> pure False
-            TkKeywordElse -> pure False
-            _ -> go depth
+    hasKindSignatureAtTopLevel = tokenAhead $ \case
+      TkReservedDoubleColon -> Just True
+      TkReservedRightArrow -> Just False
+      TkReservedDoubleArrow -> Just False
+      TkSpecialComma -> Just False
+      TkSpecialSemicolon -> Just False
+      TkReservedEquals -> Just False
+      TkReservedPipe -> Just False
+      TkReservedLeftArrow -> Just False
+      TkKeywordWhere -> Just False
+      TkKeywordDeriving -> Just False
+      TkKeywordInstance -> Just False
+      TkKeywordClass -> Just False
+      TkKeywordData -> Just False
+      TkKeywordNewtype -> Just False
+      TkKeywordType -> Just False
+      TkKeywordImport -> Just False
+      TkKeywordModule -> Just False
+      TkKeywordLet -> Just False
+      TkKeywordIn -> Just False
+      TkKeywordDo -> Just False
+      TkKeywordOf -> Just False
+      TkKeywordThen -> Just False
+      TkKeywordElse -> Just False
+      _ -> Nothing
     constraintTypeParser = do
       first <- constraintTypeAppParser
       rest <- MP.many ((,) <$> constraintTypeInfixOperatorParser <*> constraintTypeAppParser)
@@ -1038,7 +1009,11 @@ contextItemsParserWith typeParser typeAtomParser =
       guardNotFollowedByConstraintInfixOp
       case items of
         [] -> fail "empty constraint list in parens"
-        [item] -> pure [TParen item]
+        [item] -> do
+          -- @(C) a => t@ is not a list. The parentheses are a part of the item.
+          atArrow <- nextTokenIs TkReservedDoubleArrow
+          guard atArrow
+          pure [TParen item]
         _ -> pure items
     -- A single item keeps its parentheses as a node that spans the whole
     -- parenthesized list.
@@ -1063,36 +1038,15 @@ contextItemsParserWith typeParser typeAtomParser =
     -- The scan stops at the comma that ends the item and at the closing
     -- parenthesis of the list.
     startsQuantifiedConstraint :: TokParser Bool
-    startsQuantifiedConstraint = MP.lookAhead (go (0 :: Int))
-      where
-        go depth = do
-          tok <- anySingle
-          case lexTokenKind tok of
-            TkEOF -> pure False
-            TkKeywordForall | depth == 0 -> pure True
-            TkReservedDoubleArrow | depth == 0 -> pure True
-            TkSpecialComma | depth == 0 -> pure False
-            TkSpecialLParen -> go (depth + 1)
-            TkSpecialRParen
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialUnboxedLParen -> go (depth + 1)
-            TkSpecialUnboxedRParen
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialLBracket -> go (depth + 1)
-            TkSpecialRBracket
-              | depth > 0 -> go (depth - 1)
-              | otherwise -> pure False
-            TkSpecialLBrace
-              | lexTokenOrigin tok == InsertedLayout -> pure False
-            TkSpecialRBrace
-              | lexTokenOrigin tok == InsertedLayout -> pure False
-            TkSpecialSemicolon -> pure False
-            TkReservedEquals -> pure False
-            TkReservedPipe -> pure False
-            TkKeywordWhere -> pure False
-            _ -> go depth
+    startsQuantifiedConstraint = tokenAhead $ \case
+      TkKeywordForall -> Just True
+      TkReservedDoubleArrow -> Just True
+      TkSpecialComma -> Just False
+      TkSpecialSemicolon -> Just False
+      TkReservedEquals -> Just False
+      TkReservedPipe -> Just False
+      TkKeywordWhere -> Just False
+      _ -> Nothing
     guardNotFollowedByConstraintInfixOp = do
       isFollowed <-
         fmap (either (const False) (const True))
@@ -1437,68 +1391,28 @@ lazy parser = do
 -- Uses scanning to probe for @=>@ at top bracket depth.
 -- Returns 'True' when the input looks like a context.
 startsWithContextType :: TokParser Bool
-startsWithContextType = MP.lookAhead (go [])
-  where
-    go :: [LexTokenKind] -> TokParser Bool
-    go [] = do
-      tok <- anySingle
-      case lexTokenKind tok of
-        TkEOF -> pure False
-        TkReservedDoubleArrow -> pure True
-        TkReservedDoubleColon -> pure False
-        TkReservedRightArrow -> pure False
-        TkReservedEquals -> pure False
-        TkSpecialComma -> pure False
-        TkSpecialSemicolon -> pure False
-        TkReservedPipe -> pure False
-        TkSpecialRParen -> pure False
-        TkSpecialUnboxedRParen -> pure False
-        TkSpecialRBracket -> pure False
-        TkSpecialRBrace -> pure False
-        TkTHExpQuoteClose -> pure False
-        TkTHTypedQuoteClose -> pure False
-        TkSpecialLParen -> go [TkSpecialRParen]
-        TkSpecialUnboxedLParen -> go [TkSpecialUnboxedRParen]
-        TkSpecialLBracket -> go [TkSpecialRBracket]
-        TkTHExpQuoteOpen -> go [TkTHExpQuoteClose]
-        TkTHTypedQuoteOpen -> go [TkTHTypedQuoteClose]
-        TkTHDeclQuoteOpen -> go [TkTHExpQuoteClose]
-        TkTHTypeQuoteOpen -> go [TkTHExpQuoteClose]
-        TkTHPatQuoteOpen -> go [TkTHExpQuoteClose]
-        TkSpecialLBrace -> go [TkSpecialRBrace]
-        -- Keywords that cannot appear inside a type expression: stop scanning.
-        -- This also prevents an enclosing expression form (such as if/then/else)
-        -- from being mistaken for a later top-level context arrow.
-        TkKeywordThen -> pure False
-        TkKeywordElse -> pure False
-        TkKeywordOf -> pure False
-        TkKeywordIn -> pure False
-        TkKeywordInstance -> pure False
-        TkKeywordWhere -> pure False
-        TkKeywordDeriving -> pure False
-        TkKeywordClass -> pure False
-        TkKeywordData -> pure False
-        TkKeywordNewtype -> pure False
-        _ -> go []
-    go stack@(expectedClose : rest) = do
-      tok <- anySingle
-      case lexTokenKind tok of
-        TkEOF -> pure False
-        kind
-          | kind == expectedClose ->
-              case rest of
-                [] -> go []
-                _ -> go rest
-        TkSpecialLParen -> go (TkSpecialRParen : stack)
-        TkSpecialUnboxedLParen -> go (TkSpecialUnboxedRParen : stack)
-        TkSpecialLBracket -> go (TkSpecialRBracket : stack)
-        TkTHExpQuoteOpen -> go (TkTHExpQuoteClose : stack)
-        TkTHTypedQuoteOpen -> go (TkTHTypedQuoteClose : stack)
-        TkTHDeclQuoteOpen -> go (TkTHExpQuoteClose : stack)
-        TkTHTypeQuoteOpen -> go (TkTHExpQuoteClose : stack)
-        TkTHPatQuoteOpen -> go (TkTHExpQuoteClose : stack)
-        TkSpecialLBrace -> go (TkSpecialRBrace : stack)
-        _ -> go stack
+startsWithContextType = tokenAhead $ \case
+  TkReservedDoubleArrow -> Just True
+  TkReservedDoubleColon -> Just False
+  TkReservedRightArrow -> Just False
+  TkReservedEquals -> Just False
+  TkSpecialComma -> Just False
+  TkSpecialSemicolon -> Just False
+  TkReservedPipe -> Just False
+  -- Keywords that cannot appear inside a type expression: stop scanning.
+  -- This also prevents an enclosing expression form (such as if/then/else)
+  -- from being mistaken for a later top-level context arrow.
+  TkKeywordThen -> Just False
+  TkKeywordElse -> Just False
+  TkKeywordOf -> Just False
+  TkKeywordIn -> Just False
+  TkKeywordInstance -> Just False
+  TkKeywordWhere -> Just False
+  TkKeywordDeriving -> Just False
+  TkKeywordClass -> Just False
+  TkKeywordData -> Just False
+  TkKeywordNewtype -> Just False
+  _ -> Nothing
 
 -- | Non-consuming lookahead: does the input start with @name1, name2, ... ::@?
 -- Used by declaration parsers to dispatch to the type-signature path without

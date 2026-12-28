@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Make the parser faster for nested parentheses, brackets, and braces in a pattern, also when the closing delimiter is not correct.
   Before, each level read the rest of the pattern again two or more times. The heads of `class`, `instance`, `data`, and `newtype` declarations had
   the same problem. For example, a declaration with 400 open parentheses took more than one second.
+- Read nested types and contexts, such as `f :: (C, (C, (C, a))) => T a`, in linear time. Before, the parsers looked for a `=>` or a `::` again
+  in all nested levels at each level. A context such as `(((a, ))) => T a` took more than 0.3 seconds with 200 levels.
 - Read a nested negation such as `(-(-(-a, b), c), d)` in linear time. Before, each level doubled the time.
 - Give each constructor pattern with arguments a source span. Before, a pattern without parentheses, such as `Just x` in a case alternative,
   had no span. A literal pattern in parentheses now also has the span of the literal.
@@ -41,6 +43,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   followed by `{-# COLUMN 7 #-}f = d` in column 1 of the next line. The field `lexTokenStartCol` of the token then has the column of the pragma.
 - Read each type argument of a constructor pattern as a type, as in `case x of Con @"text" @a y -> y`. Without parentheses around the pattern,
   the parsers gave an error for `@"text"` and made a type binder for `@a`.
+- Accept a context that starts with a type in parentheses, as in `x :: (C) a => a` and `instance (C :: k) a => D a`. The parsers gave an error.
+  In a list, as in `(C a, (F a) a) => t`, they made one tuple constraint of the full list. Now the context has two constraints.
+- Read a kind signature after a splice with a `;` as a context item, as in `(C, $(do { a; b }) :: k) => t`. The parsers made one tuple constraint.
 - Keep an `SCC` pragma after a spaced `-` in a tuple, a view pattern, or a left section when `LexicalNegation` is on,
   as in `(- {-# SCC x #-} a, b)`. The parsers removed the pragma.
 

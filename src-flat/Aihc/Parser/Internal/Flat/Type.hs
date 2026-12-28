@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- |
@@ -34,7 +35,6 @@ import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexT
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
 import Data.Char (isLower)
-import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as T
 
@@ -485,74 +485,25 @@ markTypePromoted ty =
 -- | 'Aihc.Parser.Internal.Common.startsWithContextType': a scan for @=>@ at
 -- the bracket depth zero.
 startsWithContextType :: P Bool
-startsWithContextType = scanTokens go []
-  where
-    {-# INLINE go #-}
-    go :: [LexTokenKind] -> LexTokenKind -> Bool -> Scan [LexTokenKind]
-    go [] kind hidden
-      | hidden = ScanDone False
-      | otherwise =
-          case kind of
-            TkEOF -> ScanDone False
-            TkReservedDoubleArrow -> ScanDone True
-            TkReservedDoubleColon -> ScanDone False
-            TkReservedRightArrow -> ScanDone False
-            TkReservedEquals -> ScanDone False
-            TkSpecialComma -> ScanDone False
-            TkSpecialSemicolon -> ScanDone False
-            TkReservedPipe -> ScanDone False
-            TkSpecialRParen -> ScanDone False
-            TkSpecialUnboxedRParen -> ScanDone False
-            TkSpecialRBracket -> ScanDone False
-            TkSpecialRBrace -> ScanDone False
-            TkTHExpQuoteClose -> ScanDone False
-            TkTHTypedQuoteClose -> ScanDone False
-            TkKeywordThen -> ScanDone False
-            TkKeywordElse -> ScanDone False
-            TkKeywordOf -> ScanDone False
-            TkKeywordIn -> ScanDone False
-            TkKeywordInstance -> ScanDone False
-            TkKeywordWhere -> ScanDone False
-            TkKeywordDeriving -> ScanDone False
-            TkKeywordClass -> ScanDone False
-            TkKeywordData -> ScanDone False
-            TkKeywordNewtype -> ScanDone False
-            _ -> ScanNext (maybeToList (bracketCloser kind))
-    go stack@(expectedClose : outer) kind _
-      | kind == TkEOF = ScanDone False
-      | kind == expectedClose = ScanNext outer
-      | otherwise = ScanNext (maybe stack (: stack) (bracketCloser kind))
-
-    bracketCloser kind =
-      case kind of
-        TkSpecialLParen -> Just TkSpecialRParen
-        TkSpecialUnboxedLParen -> Just TkSpecialUnboxedRParen
-        TkSpecialLBracket -> Just TkSpecialRBracket
-        TkTHExpQuoteOpen -> Just TkTHExpQuoteClose
-        TkTHTypedQuoteOpen -> Just TkTHTypedQuoteClose
-        TkTHDeclQuoteOpen -> Just TkTHExpQuoteClose
-        TkTHTypeQuoteOpen -> Just TkTHExpQuoteClose
-        TkTHPatQuoteOpen -> Just TkTHExpQuoteClose
-        TkSpecialLBrace -> Just TkSpecialRBrace
-        _ -> Nothing
-
--- | The bracket depth change of a token in the scans of the context
--- parsers. They count only parentheses and brackets.
-depthChange :: LexTokenKind -> Int
-depthChange kind =
-  case kind of
-    TkSpecialLParen -> 1
-    TkSpecialUnboxedLParen -> 1
-    TkSpecialLBracket -> 1
-    _ -> 0
-
-isDepthCloser :: LexTokenKind -> Bool
-isDepthCloser kind =
-  case kind of
-    TkSpecialRParen -> True
-    TkSpecialUnboxedRParen -> True
-    TkSpecialRBracket -> True
-    _ -> False
+startsWithContextType = tokenAhead $ \case
+  TkReservedDoubleArrow -> Just True
+  TkReservedDoubleColon -> Just False
+  TkReservedRightArrow -> Just False
+  TkReservedEquals -> Just False
+  TkSpecialComma -> Just False
+  TkSpecialSemicolon -> Just False
+  TkReservedPipe -> Just False
+  TkKeywordThen -> Just False
+  TkKeywordElse -> Just False
+  TkKeywordOf -> Just False
+  TkKeywordIn -> Just False
+  TkKeywordInstance -> Just False
+  TkKeywordWhere -> Just False
+  TkKeywordDeriving -> Just False
+  TkKeywordClass -> Just False
+  TkKeywordData -> Just False
+  TkKeywordNewtype -> Just False
+  _ -> Nothing
 
 -- | The parsers of a context: see 'contextItemsParserWith'.
 data ContextMode
@@ -593,7 +544,11 @@ contextItemsParserWith mode =
       guardNotFollowedBy constraintInfixOpStart
       case items of
         [] -> failHere
-        [item] -> pure [TParen item]
+        [item] -> do
+          -- @(C) a => t@ is not a list. The parentheses are a part of the item.
+          next <- peekTokenKind
+          guardP (next == Just TkReservedDoubleArrow)
+          pure [TParen item]
         _ -> pure items
 
     annotateSingleItem sp items =
@@ -621,24 +576,15 @@ contextItemsParserWith mode =
 -- | The scan of 'contextItemsParserWith' for a @forall@ or a @=>@ of the
 -- list item.
 startsQuantifiedConstraint :: P Bool
-startsQuantifiedConstraint = scanTokens go (0 :: Int)
-  where
-    {-# INLINE go #-}
-    go depth kind hidden
-      | depth == 0 && hidden = ScanDone False
-      | otherwise =
-          case kind of
-            TkEOF -> ScanDone False
-            TkKeywordForall | depth == 0 -> ScanDone True
-            TkReservedDoubleArrow | depth == 0 -> ScanDone True
-            TkSpecialComma | depth == 0 -> ScanDone False
-            TkSpecialSemicolon -> ScanDone False
-            TkReservedEquals -> ScanDone False
-            TkReservedPipe -> ScanDone False
-            TkKeywordWhere -> ScanDone False
-            _
-              | isDepthCloser kind -> if depth > 0 then ScanNext (depth - 1) else ScanDone False
-              | otherwise -> ScanNext (depth + depthChange kind)
+startsQuantifiedConstraint = tokenAhead $ \case
+  TkKeywordForall -> Just True
+  TkReservedDoubleArrow -> Just True
+  TkSpecialComma -> Just False
+  TkSpecialSemicolon -> Just False
+  TkReservedEquals -> Just False
+  TkReservedPipe -> Just False
+  TkKeywordWhere -> Just False
+  _ -> Nothing
 
 -- | Fail if the next token satisfies the test. The layout rule can hide the
 -- next token.
@@ -651,7 +597,7 @@ guardNotFollowedBy test = do
 contextItemParserWith :: ContextMode -> P Type
 contextItemParserWith mode =
   withSpanAnn TSourceSpan $
-    try parenthesizedContextItemParser <|> try kindSigContextItemParser <|> bareContextItemParser
+    try kindSigContextItemParser <|> bareContextItemParser
   where
     bareContextItemParser =
       implicitParamItem
@@ -662,12 +608,6 @@ contextItemParserWith mode =
       name <- implicitParamNameParser
       expectedTok TkReservedDoubleColon
       TImplicitParam name <$> contextItemTypeParser mode
-
-    parenthesizedContextItemParser = do
-      item <- parens (contextItemParserWith mode)
-      followed <- optional (try (lookAhead constraintTypeInfixOperatorParser))
-      guardP (null followed)
-      pure (TParen item)
 
     kindSigContextItemParser = do
       found <- hasKindSignatureAtTopLevel
@@ -728,37 +668,28 @@ contextItemParserWith mode =
 -- | The scan of 'contextItemParserWith' for a @::@ at the bracket depth
 -- zero.
 hasKindSignatureAtTopLevel :: P Bool
-hasKindSignatureAtTopLevel = scanTokens go (0 :: Int)
-  where
-    {-# INLINE go #-}
-    go depth kind hidden
-      | depth == 0 && hidden = ScanDone False
-      | otherwise =
-          case kind of
-            TkEOF -> ScanDone False
-            TkReservedDoubleColon | depth == 0 -> ScanDone True
-            TkReservedRightArrow | depth == 0 -> ScanDone False
-            TkReservedDoubleArrow | depth == 0 -> ScanDone False
-            TkSpecialComma | depth == 0 -> ScanDone False
-            TkSpecialSemicolon -> ScanDone False
-            TkReservedEquals -> ScanDone False
-            TkReservedPipe -> ScanDone False
-            TkReservedLeftArrow -> ScanDone False
-            TkKeywordWhere -> ScanDone False
-            TkKeywordDeriving -> ScanDone False
-            TkKeywordInstance -> ScanDone False
-            TkKeywordClass -> ScanDone False
-            TkKeywordData -> ScanDone False
-            TkKeywordNewtype -> ScanDone False
-            TkKeywordType -> ScanDone False
-            TkKeywordImport -> ScanDone False
-            TkKeywordModule -> ScanDone False
-            TkKeywordLet -> ScanDone False
-            TkKeywordIn -> ScanDone False
-            TkKeywordDo -> ScanDone False
-            TkKeywordOf -> ScanDone False
-            TkKeywordThen -> ScanDone False
-            TkKeywordElse -> ScanDone False
-            _
-              | isDepthCloser kind -> if depth > 0 then ScanNext (depth - 1) else ScanDone False
-              | otherwise -> ScanNext (depth + depthChange kind)
+hasKindSignatureAtTopLevel = tokenAhead $ \case
+  TkReservedDoubleColon -> Just True
+  TkReservedRightArrow -> Just False
+  TkReservedDoubleArrow -> Just False
+  TkSpecialComma -> Just False
+  TkSpecialSemicolon -> Just False
+  TkReservedEquals -> Just False
+  TkReservedPipe -> Just False
+  TkReservedLeftArrow -> Just False
+  TkKeywordWhere -> Just False
+  TkKeywordDeriving -> Just False
+  TkKeywordInstance -> Just False
+  TkKeywordClass -> Just False
+  TkKeywordData -> Just False
+  TkKeywordNewtype -> Just False
+  TkKeywordType -> Just False
+  TkKeywordImport -> Just False
+  TkKeywordModule -> Just False
+  TkKeywordLet -> Just False
+  TkKeywordIn -> Just False
+  TkKeywordDo -> Just False
+  TkKeywordOf -> Just False
+  TkKeywordThen -> Just False
+  TkKeywordElse -> Just False
+  _ -> Nothing

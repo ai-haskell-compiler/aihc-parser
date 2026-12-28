@@ -124,8 +124,6 @@ module Aihc.Parser.Internal.Flat.Monad
     takePragmaWithSpan,
     takeTwoPragmas,
     withPragma,
-    Scan (..),
-    scanTokens,
     tokenAhead,
     tokenAheadWith,
     prevTokenKind,
@@ -152,7 +150,7 @@ where
 
 import Aihc.Parser.Internal.Flat.Parser (Expected (..), label, lookAhead, region, try, tryUnless, (<|>), (<||>))
 import Aihc.Parser.Internal.Flat.Parser qualified as P
-import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, atLineStartAt, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
+import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, afterBracketAt, atLineStartAt, bracketChange, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
 import Aihc.Parser.Internal.Testing (LexTokenKind (..))
 import Aihc.Parser.Syntax
@@ -591,45 +589,6 @@ streamIndexFrom env grant = go
       | otherwise = j
 {-# INLINE streamIndexFrom #-}
 
--- | The result of one step of a 'scanTokens' scan.
-data Scan s
-  = -- | Stop the scan with this result.
-    ScanDone !Bool
-  | -- | Go to the next token with this scan state.
-    ScanNext !s
-
--- | A scan in a lookahead over the tokens from the next token to the end of
--- the input. The step function gets the scan state, the token kind, and
--- 'True' if the layout rule hides the token in the current context. The
--- megaparsec parser sees a virtual @;@ or @}@ before such a token. The scan
--- gives 'False' at the end of the input.
---
--- The flag is correct only outside the brackets that the scan opened: the
--- scan does not know the blocks in these brackets. Thus a scan must use the
--- flag only at its bracket depth zero.
---
--- The scan steps over a pragma token if the layout rule does not hide it.
---
--- The scan reads the token arrays directly and makes no list.
-scanTokens :: (s -> LexTokenKind -> Bool -> Scan s) -> s -> P Bool
-scanTokens step s0 = do
-  i <- tokIndex
-  env <- P.ask
-  grant <- P.get
-  let go !j s
-        | j >= envCount env = False
-        | otherwise =
-            -- The check is cheap. A lazy value costs more.
-            let !hidden = hiddenFromGrant env grant j
-             in if isPragmaAt env j && not hidden
-                  then go (j + 1) s
-                  else case kindAtIndex env j of
-                    !kind -> case step s kind hidden of
-                      ScanDone result -> result
-                      ScanNext s' -> go (j + 1) s'
-  pure $! go (max i (grantIndex grant)) s0
-{-# INLINE scanTokens #-}
-
 -- | Find a token outside brackets. The function gets the kind of each token
 -- that is outside the brackets that the scan opened. It gives 'Just' to
 -- stop the scan with a result. The scan gives 'False' at a token that the
@@ -645,48 +604,35 @@ tokenAhead test = tokenAheadWith (\() -> maybe (Right ()) Left . test) ()
 
 -- | 'tokenAhead' with a state. The function gives 'Left' to stop the scan with
 -- a result, or 'Right' to continue with a new state.
+--
+-- The scan steps over a pragma token if the layout rule does not hide it. It
+-- jumps over the tokens in nested brackets. Thus a scan at each level of nested
+-- brackets takes linear time. The scan does not know the layout blocks in these
+-- brackets, but it does not need them.
+--
+-- The scan reads the token arrays directly and makes no list.
 tokenAheadWith :: (s -> LexTokenKind -> Either Bool s) -> s -> P Bool
-tokenAheadWith step s0 = scanTokens go (0 :: Int, s0)
-  where
-    {-# INLINE go #-}
-    go (!depth, s) kind hidden
-      | depth == 0 && hidden = ScanDone False
-      | depth == 0 = either ScanDone (next kind depth) (step s kind)
-      | otherwise = next kind depth s
-    {-# INLINE next #-}
-    next kind depth s =
-      case bracketChange kind of
-        0
-          | TkEOF <- kind -> ScanDone False
-          | otherwise -> ScanNext (depth, s)
-        change
-          | depth + change < 0 -> ScanDone False
-          | otherwise -> ScanNext (depth + change, s)
+tokenAheadWith step s0 = do
+  i <- tokIndex
+  env <- P.ask
+  grant <- P.get
+  let go !j s
+        | j >= envCount env = False
+        | hiddenFromGrant env grant j = False
+        | isPragmaAt env j = go (j + 1) s
+        | otherwise =
+            case kindAtIndex env j of
+              TkEOF -> False
+              kind ->
+                case step s kind of
+                  Left result -> result
+                  Right s' ->
+                    case bracketChange kind of
+                      0 -> go (j + 1) s'
+                      1 -> go (afterBracketAt (envTokens env) j) s'
+                      _ -> False
+  pure $! go (max i (grantIndex grant)) s0
 {-# INLINE tokenAheadWith #-}
-
--- | 1 for an opening bracket, -1 for a closing bracket, and 0 for each
--- other token.
-bracketChange :: LexTokenKind -> Int
-bracketChange kind =
-  case kind of
-    TkSpecialLParen -> 1
-    TkSpecialUnboxedLParen -> 1
-    TkSpecialLBracket -> 1
-    TkSpecialLBrace -> 1
-    TkBananaOpen -> 1
-    TkTHExpQuoteOpen -> 1
-    TkTHTypedQuoteOpen -> 1
-    TkTHDeclQuoteOpen -> 1
-    TkTHTypeQuoteOpen -> 1
-    TkTHPatQuoteOpen -> 1
-    TkSpecialRParen -> -1
-    TkSpecialUnboxedRParen -> -1
-    TkSpecialRBracket -> -1
-    TkSpecialRBrace -> -1
-    TkBananaClose -> -1
-    TkTHExpQuoteClose -> -1
-    TkTHTypedQuoteClose -> -1
-    _ -> 0
 
 -- | 'True' if the layout algorithm closes the implicit context before the
 -- token at the index. The arguments are the fields of 'CtxImplicit', and
