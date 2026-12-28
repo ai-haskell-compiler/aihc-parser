@@ -29,6 +29,7 @@ moduleCompatTests = do
   pure $
     testGroup "module" $
       comparisonTests
+        : conversionTests
         : [ testCase name (checkModule name source)
           | (file, source) <- zip files sources,
             let name = makeRelative fixtureRoot file,
@@ -61,6 +62,26 @@ comparisonTests =
     differenceOf left right =
       formatAstDifference "left" "right" <$> ghcAstDifference (parsed left) (parsed right)
     parsed source = either (error . show) id (parseGhcModule [] source)
+
+-- | Modules that the oracle fixtures do not contain. The fuzzer found them.
+conversionTests :: TestTree
+conversionTests =
+  testGroup
+    "conversion"
+    [ same "negative Double#" "{-# LANGUAGE MagicHash #-}\nx = -1.5##",
+      same "negative zero Float#" "{-# LANGUAGE MagicHash #-}\nx = -0.0#",
+      same "negative float with NegativeLiterals" "{-# LANGUAGE NegativeLiterals #-}\nx = -1.5",
+      same "negative float pattern" "{-# LANGUAGE NegativeLiterals #-}\nf -1.5 = x",
+      same "wildcard binder of a type synonym" "type F _ = ()",
+      same "wildcard binder with a kind" "{-# LANGUAGE KindSignatures, TypeFamilies #-}\ntype family F (_ :: k)",
+      same "unknown pragma between equations" "f 0 = 1\n{-# FOO #-}\nf _ = 2",
+      same "unknown pragma between local equations" "x = f where\n  f 0 = 1\n  {-# FOO #-}\n  f _ = 2",
+      same "unknown pragma between equations of a class" "class C a where\n  f 0 = 1\n  {-# FOO #-}\n  f _ = 2",
+      same "unknown pragma between equations of an instance" "instance C a where\n  f 0 = 1\n  {-# FOO #-}\n  f _ = 2",
+      same "INLINE pragma between equations" "f 0 = 1\n{-# INLINE f #-}\nf _ = 2"
+    ]
+  where
+    same name source = testCase name (checkModule name source)
 
 -- | The fixtures for which aihc-parser gives an incorrect syntax tree. The
 -- pretty-printer hides these defects from the oracle tests. Remove a fixture

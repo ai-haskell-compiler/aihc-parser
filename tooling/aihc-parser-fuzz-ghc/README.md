@@ -18,10 +18,9 @@ The two parsers use the same extensions.
 
 The [README of `aihc-parser-fuzz`](../aihc-parser-fuzz/README.md) tells how to
 build `aihc`.
-At this time, build it from the commit `69af3ffb1`.
-The commit `2d8f6ea2c` of AIHC (pull request 4840) and the commits up to
-`e62870647` cannot compile `ghc-lib-parser` 9.14.1.
-The type checker reports an unsolved constraint in `GHC/Parser.y`.
+The commits of AIHC from `2d8f6ea2c` to `e62870647` cannot compile
+`ghc-lib-parser` 9.14.1.
+Use a later commit, for example `c61670215`.
 Then, run this command in the root of this repository:
 
 ```bash
