@@ -59,6 +59,12 @@ Thus, the fuzzer keeps one input for each type of defect.
 A failure is not always a defect of `aihc-parser`.
 It can also be a defect of the conversion in `aihc-parser-compat`.
 
+Examine the message `only aihc-parser gives an error` with special care.
+The parser of GHC accepts many inputs that a later stage of GHC rejects, for
+example `x = [1, :3]` and `data M.A`.
+`aihc-parser` is correct when it rejects such an input.
+Compile the input with `ghc` to find out.
+
 ## Limits
 
 The comparison ignores these parts:
