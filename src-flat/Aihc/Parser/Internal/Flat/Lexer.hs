@@ -138,6 +138,7 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
     hasMagicHash = has MagicHash
     -- A @#@ after a number is a suffix with these extensions.
     hasNumberHash = hasMagicHash || has ExtendedLiterals
+    hasBinaryLiterals = has BinaryLiterals
     hasArrows = has Arrows
     hasUnicode = has UnicodeSyntax
     hasRecordDot = has OverloadedRecordDot
@@ -657,10 +658,12 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
           k = digitsEnd j
        in if k == j then -1 else k
 
-    -- A hexadecimal, octal or binary integer.
+    -- A hexadecimal, octal or binary integer. Without BinaryLiterals, the
+    -- old lexer reads @0b1@ as the integer @0@.
     baseNumberAt :: Int -> Step
     baseNumberAt p
       | d == s = needOldLexer p
+      | base == 2 && not hasBinaryLiterals = needOldLexer p
       | base == 16 && (b == 46 || b == 112 || b == 80) = needOldLexer p
       | b == 95 = needOldLexer p
       | b == 35 && hasNumberHash = needOldLexer p

@@ -1,5 +1,6 @@
 # Negative binary integer with NegativeLiterals extension
 extensions:
+  - BinaryLiterals
   - NegativeLiterals
 input: "-0b101"
 tokens:

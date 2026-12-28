@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  0x_a
+ast: |-
+status: fail
+reason: underscores in a number need NumericUnderscores

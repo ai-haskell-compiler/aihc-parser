@@ -1,4 +1,4 @@
-extensions: []
+extensions: [HexFloatLiterals]
 input: |
   0x5e.a
 ast: |-

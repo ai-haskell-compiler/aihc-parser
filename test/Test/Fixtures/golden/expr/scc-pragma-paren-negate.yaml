@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  ({-# SCC x #-} - y + z)
+ast: |-
+  EParen (EPragma (PragmaSCC "x") (EInfix (ENegate (EVar "y")) "+" (EVar "z")))
+status: pass

@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  0b1
+ast: |-
+  EApp (EInt 0 TInteger) (EVar "b1")
+status: pass

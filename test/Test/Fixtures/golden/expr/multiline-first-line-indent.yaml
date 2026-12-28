@@ -1,0 +1,8 @@
+extensions: [MultilineStrings]
+input: |
+  """  a
+      b
+      c"""
+ast: |-
+  EString "  a\nb\nc"
+status: pass

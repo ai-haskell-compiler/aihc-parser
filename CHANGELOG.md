@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Apply an `SCC` pragma at the start of an expression to the full expression. In `{-# SCC x #-} f $ y` and `{-# SCC x #-} y :: T`,
+  the pragma applied to the first operand only. The pretty-printer adds the parentheses that this rule makes necessary.
+- Make a constructor pattern for the constructor in a binding with a type signature, as in `C :: T = e`. The parsers made a variable pattern.
+  The pretty-printer writes this binding without parentheses around `C :: T`.
+- Read `0b1` as the application `0 b1` when `BinaryLiterals` is off, and `0x1p4` as the application `0x1 p4` when `HexFloatLiterals` is off.
+- Accept underscores in a hexadecimal float, as in `0x1_0p4`, when `HexFloatLiterals` and `NumericUnderscores` are on.
+- Reject a number with underscores, such as `0x_a` or `1_000`, when `NumericUnderscores` is off.
+- Keep the white space of the first line of a multiline string. The value of `""" """` is one space.
+
 ## [12.0.0.0] - 2026-12-27
 
 ### Added

@@ -8,11 +8,7 @@ where
 
 import Aihc.Parser qualified as Aihc
 import Aihc.Parser.Compat (toGhcHsDecl)
-import Aihc.Parser.Compat.Internal.Testing
-  ( compatGhcExtensions,
-    normalizeGhcAst,
-    parseGhcLocatedDecl,
-  )
+import Aihc.Parser.Compat.Internal.Testing (compatGhcExtensions, parseGhcLocatedDecl)
 import Aihc.Parser.Parens (addDeclParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Syntax
@@ -21,12 +17,10 @@ import Aihc.Parser.Syntax
   )
 import Data.Text (Text)
 import Data.Text qualified as T
-import GHC.Hs (GhcPs)
 import GHC.Types.SrcLoc (unLoc)
-import Language.Haskell.Syntax.Decls (HsDecl)
 import Prettyprinter (Pretty (..), defaultLayoutOptions, layoutPretty)
 import Prettyprinter.Render.Text (renderStrict)
-import Test.Compat.Expr (comparisonDump, renderGhc, sameStructural)
+import Test.Compat.Expr (assertSameGhcAst, sameGhcAstProperty)
 import Test.Properties.Arb.Decl ()
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -84,10 +78,7 @@ prop_declCompat decl0 =
    in QC.counterexample (T.unpack source) $
         case (Aihc.parseDecl compatParserConfig source, parseGhcLocatedDecl compatGhcExtensions source) of
           (Aihc.ParseOk aihcDecl, Right parsed) ->
-            let expected = normalizeGhcAst (unLoc parsed)
-                actual = toGhcHsDecl aihcDecl
-             in QC.counterexample (declMismatch expected actual) $
-                  sameStructural expected actual
+            sameGhcAstProperty source (unLoc parsed) (toGhcHsDecl aihcDecl)
           _ -> QC.discard
 
 example :: TestName -> Text -> TestTree
@@ -100,21 +91,8 @@ example label source =
     ghcDecl <-
       case parseGhcLocatedDecl compatGhcExtensions source of
         Left err -> assertFailure (T.unpack err <> "\nsource:\n" <> T.unpack source)
-        Right parsed -> pure (normalizeGhcAst (unLoc parsed))
-    let convertedDecl = toGhcHsDecl aihcDecl
-    assertBool (T.unpack source <> "\n" <> declMismatch ghcDecl convertedDecl) $
-      sameStructural ghcDecl convertedDecl
-
-declMismatch :: HsDecl GhcPs -> HsDecl GhcPs -> String
-declMismatch expected actual =
-  unlines
-    [ "expected pretty: " <> renderGhc expected,
-      "actual pretty: " <> renderGhc actual,
-      "expected comparison tree:",
-      comparisonDump expected,
-      "actual comparison tree:",
-      comparisonDump actual
-    ]
+        Right parsed -> pure (unLoc parsed)
+    assertSameGhcAst source ghcDecl (toGhcHsDecl aihcDecl)
 
 renderDecl :: Decl -> Text
 renderDecl = renderStrict . layoutPretty defaultLayoutOptions . pretty

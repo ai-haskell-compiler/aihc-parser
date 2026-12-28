@@ -5,6 +5,7 @@ module ExtensionSupport
     Outcome (..),
     CaseMeta (..),
     oracleFixtureRoot,
+    caseEdition,
     caseSourcePath,
     caseEnabledExtensionNames,
     loadOracleCases,
@@ -21,6 +22,7 @@ import Aihc.Parser.Syntax qualified as Syntax
 import CppSupport (moduleHeaderExtensionSettings, preprocessForParserWithoutIncludesIfEnabled)
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd, sort, sortOn)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -49,6 +51,12 @@ oracleFixtureRoot = "test/Test/Fixtures/oracle"
 
 caseSourcePath :: CaseMeta -> FilePath
 caseSourcePath meta = oracleFixtureRoot </> casePath meta
+
+-- | The language edition from the header of the case. The default is
+-- Haskell2010.
+caseEdition :: CaseMeta -> Syntax.LanguageEdition
+caseEdition meta =
+  fromMaybe Syntax.Haskell2010Edition (Syntax.editionFromExtensionSettings (caseExtensions meta))
 
 caseEnabledExtensionNames :: CaseMeta -> [Text]
 caseEnabledExtensionNames meta =
@@ -83,8 +91,8 @@ evaluateCaseText :: CaseMeta -> Text -> (CaseMeta, Outcome, String)
 evaluateCaseText meta source =
   let exts = caseExtensions meta
       source' = preprocessCaseSource meta source
-      oracleOk = either Just (const Nothing) (oracleModuleAstFingerprint (casePath meta) Syntax.Haskell2010Edition exts source')
-      validationOk = fmap show (validateParser (casePath meta) Syntax.Haskell2010Edition exts source')
+      oracleOk = either Just (const Nothing) (oracleModuleAstFingerprint (casePath meta) (caseEdition meta) exts source')
+      validationOk = fmap show (validateParser (casePath meta) (caseEdition meta) exts source')
    in finalizeOutcome meta oracleOk validationOk
 
 -- | Run CPP on the source of a case when the case enables it.
