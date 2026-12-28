@@ -31,6 +31,9 @@ module Aihc.Parser.Internal.Flat.Tokens
     emptySpanAfter,
     textAt,
     atLineStartAt,
+    bracketChange,
+    bracketEnds,
+    afterBracketAt,
     LayoutClass,
     layoutClassAt,
     layoutClassOf,
@@ -57,7 +60,8 @@ where
 import Aihc.Parser.Internal.Testing (LexToken (LexToken), LexTokenKind (..), TokenOrigin (..))
 import Aihc.Parser.Internal.Testing qualified as Lex
 import Aihc.Parser.Internal.Types (SourceSpan (PackedSourceSpan))
-import Data.Array.Base (UArray, unsafeAt)
+import Data.Array.Base (UArray, newArray, unsafeAt, unsafeWrite)
+import Data.Array.ST (runSTUArray)
 import Data.Bits (shiftL, shiftR, testBit, (.&.), (.|.))
 import Data.Text (Text)
 import Data.Text.Internal (Text (..))
@@ -74,7 +78,10 @@ data Tokens = Tokens
     -- | 'wordsPerToken' words for each token.
     tokensWords :: !(UArray Int Word64),
     -- | The input. The byte offsets of the tokens are relative to its start.
-    tokensInput :: !Text
+    tokensInput :: !Text,
+    -- | The result of 'bracketEnds'. The value is lazy, because the lexer
+    -- makes the tokens also for callers that do not parse them.
+    tokensBracketEnds :: UArray Int Int
   }
 
 -- | The count of words for each token in 'tokensWords'.
@@ -136,6 +143,54 @@ textAt toks i =
 atLineStartAt :: Tokens -> Int -> Bool
 atLineStartAt toks i = testBit (wordAt toks i 1) 0
 {-# INLINE atLineStartAt #-}
+
+-- | 1 for an opening bracket, -1 for a closing bracket, and 0 for each
+-- other token.
+bracketChange :: LexTokenKind -> Int
+bracketChange kind =
+  case kind of
+    TkSpecialLParen -> 1
+    TkSpecialUnboxedLParen -> 1
+    TkSpecialLBracket -> 1
+    TkSpecialLBrace -> 1
+    TkBananaOpen -> 1
+    TkTHExpQuoteOpen -> 1
+    TkTHTypedQuoteOpen -> 1
+    TkTHDeclQuoteOpen -> 1
+    TkTHTypeQuoteOpen -> 1
+    TkTHPatQuoteOpen -> 1
+    TkSpecialRParen -> -1
+    TkSpecialUnboxedRParen -> -1
+    TkSpecialRBracket -> -1
+    TkSpecialRBrace -> -1
+    TkBananaClose -> -1
+    TkTHExpQuoteClose -> -1
+    TkTHTypedQuoteClose -> -1
+    _ -> 0
+
+-- | For each opening bracket, the index after the bracket that closes it. The
+-- index is the token count if no bracket closes it. The scan does not compare
+-- the kinds of the two brackets. The values for other tokens have no meaning.
+bracketEnds :: Int -> Array Int LexTokenKind -> UArray Int Int
+bracketEnds count kinds = runSTUArray $ do
+  ends <- newArray (0, count - 1) count
+  let go !i open
+        | i >= count = pure ()
+        | otherwise =
+            case bracketChange (Arr.unsafeAt kinds i) of
+              0 -> go (i + 1) open
+              1 -> go (i + 1) (i : open)
+              _ ->
+                case open of
+                  [] -> go (i + 1) []
+                  start : outer -> unsafeWrite ends start (i + 1) *> go (i + 1) outer
+  go 0 []
+  pure ends
+
+-- | The index after the bracket that closes the opening bracket at an index.
+afterBracketAt :: Tokens -> Int -> Int
+afterBracketAt toks = unsafeAt (tokensBracketEnds toks)
+{-# INLINE afterBracketAt #-}
 
 -- | The class of a token for the layout rule.
 type LayoutClass = Word64

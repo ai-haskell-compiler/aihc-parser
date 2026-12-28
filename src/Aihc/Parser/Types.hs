@@ -8,6 +8,7 @@ module Aihc.Parser.Types
   ( TokStream (..),
     arrowInDelimiters,
     commaCanFollow,
+    streamTokenAhead,
     TraceEntry (..),
     Trace (..),
     mkTokStream,
@@ -148,6 +149,32 @@ arrowInDelimiters :: TokStream -> Bool
 arrowInDelimiters stream =
   delimiterHasArrow $
     fromMaybe (scanDelimiters False stream) (tokStreamDelimiterScan stream)
+
+-- | Find a token outside of nested delimiters. The function gets the kind of
+-- each token that is not in delimiters that open after this position. It gives
+-- 'Just' to stop the scan with a result. The scan gives 'False' at a virtual
+-- token, at a delimiter that closes outer delimiters, and at the end of the
+-- input.
+--
+-- The scan jumps over nested delimiters with their memoized scans. Thus a scan
+-- at each level of nested delimiters takes linear time.
+streamTokenAhead :: (LexTokenKind -> Maybe Bool) -> TokStream -> Bool
+streamTokenAhead test = go
+  where
+    go stream =
+      case tokStreamNext stream of
+        Nothing -> False
+        Just (tok, next)
+          | lexTokenOrigin tok == InsertedLayout -> False
+          | otherwise ->
+              case lexTokenKind tok of
+                TkEOF -> False
+                kind
+                  | Just result <- test kind -> result
+                  | opensDelimiters kind -> maybe False go (tokStreamDelimiterScan next >>= delimiterRest)
+                  | closesDelimiters kind -> False
+                  | otherwise -> go next
+{-# INLINE streamTokenAhead #-}
 
 -- | Scan from a position in delimiters. The scan examines only the kinds of
 -- the tokens. If @toEnd@ is 'False', the scan stops when it knows

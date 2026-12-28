@@ -269,6 +269,7 @@ startsWithDeclContext = tokenAhead test >>= guardP
     test kind =
       case kind of
         TkReservedDoubleArrow -> Just True
+        TkReservedDoubleColon -> Just False
         TkReservedEquals -> Just False
         TkReservedPipe -> Just False
         TkSpecialSemicolon -> Just False

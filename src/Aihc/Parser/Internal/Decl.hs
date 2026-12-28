@@ -370,19 +370,13 @@ startsWithDeclContext = do
   where
     startsWithList = do
       tok <- anySingle
-      if lexTokenKind tok == TkSpecialLParen then hasComma (0 :: Int) else pure False
+      if lexTokenKind tok == TkSpecialLParen then tokenAhead isComma else pure False
 
-    hasComma depth = do
-      tok <- anySingle
-      case lexTokenKind tok of
-        TkEOF -> pure False
-        TkSpecialSemicolon -> pure False
-        TkSpecialComma | depth == 0 -> pure True
-        kind
-          | kind `elem` [TkSpecialLParen, TkSpecialUnboxedLParen, TkSpecialLBracket] -> hasComma (depth + 1)
-          | kind `elem` [TkSpecialRParen, TkSpecialUnboxedRParen, TkSpecialRBracket] ->
-              if depth == 0 then pure False else hasComma (depth - 1)
-          | otherwise -> hasComma depth
+    isComma kind =
+      case kind of
+        TkSpecialComma -> Just True
+        TkSpecialSemicolon -> Just False
+        _ -> Nothing
 
 -- | Parse an optional declaration context, returning @[]@ on absence.
 -- Uses 'MP.try' so inputs like @data T :: C => ()@ can backtrack from a

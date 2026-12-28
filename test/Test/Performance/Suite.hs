@@ -7,7 +7,7 @@ where
 
 import Aihc.Parser
 import Aihc.Parser.Instances.NFData ()
-import Aihc.Parser.Syntax (Extension (Arrows, BangPatterns, LexicalNegation, PatternSynonyms, RecursiveDo, ViewPatterns), Module (..), parseExtensionName)
+import Aihc.Parser.Syntax (Extension (Arrows, BangPatterns, FlexibleContexts, LexicalNegation, PatternSynonyms, QuantifiedConstraints, RecursiveDo, ViewPatterns), Module (..), parseExtensionName)
 import Control.DeepSeq (force)
 import Control.Exception (evaluate)
 import Data.Aeson ((.!=), (.:), (.:?))
@@ -67,6 +67,19 @@ mkNestedParenCase label start inner end status =
     (T.unlines ["module Generated where", start <> T.replicate nestedParenSize "(" <> inner <> end])
     status
     ""
+
+-- | A type signature and an instance with a nested context.
+mkNestedContextCase :: String -> Text -> Text -> Text -> ExpectedStatus -> PerfCase
+mkNestedContextCase label open inner close status =
+  mkGeneratedPerfCaseFull
+    ("nested-context-" <> label)
+    nestedParenSize
+    [FlexibleContexts, QuantifiedConstraints]
+    (T.unlines ["module Generated where", "f :: " <> context <> " => T a", "instance " <> context <> " => T a"])
+    status
+    ""
+  where
+    context = T.replicate nestedParenSize open <> inner <> T.replicate nestedParenSize close
 
 -- | Depth for nested list-pattern cases. Keep the source below 10KiB.
 listPatternSize :: Int
@@ -360,6 +373,14 @@ generatedPerfCases =
     mkNestedParenCase "data" "data T = " "a]" "" StatusFail,
     mkNestedParenCase "strict" "f " "!a" (nestedParenClose <> " = a") StatusPass,
     mkNestedParenCase "view" "f " "g -> !a" (nestedParenClose <> " = a") StatusPass,
+    -- The scans for a context must not read nested types again at each level.
+    mkNestedContextCase "tuple" "(C, " "a" ")" StatusPass,
+    mkNestedContextCase "list-item" "(C a, forall a. " "D" ")" StatusPass,
+    mkNestedContextCase "application" "(C (" "a" "))" StatusPass,
+    mkNestedContextCase "quantified" "(C => " "D" ")" StatusPass,
+    mkNestedContextCase "list" "[" "a" "]" StatusPass,
+    mkNestedContextCase "trailing-comma" "(" "a, " ")" StatusFail,
+    mkNestedContextCase "open" "(a, " "-" "" StatusFail,
     -- Each level of a negation must read its operand only one time.
     mkGeneratedPerfCaseWithStatus "nested-paren-negate" (mkExprModule (T.replicate nestedParenSize "(-" <> "a]")) StatusFail "",
     mkGeneratedPerfCaseFull

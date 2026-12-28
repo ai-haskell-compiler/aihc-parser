@@ -36,7 +36,7 @@ module Aihc.Parser.Internal.Flat.Lexer
   )
 where
 
-import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), classCloser, flagsWord, layoutClassOf, wordsPerToken)
+import Aihc.Parser.Internal.Flat.Tokens (Tokens (..), bracketEnds, classCloser, flagsWord, layoutClassOf, wordsPerToken)
 import Aihc.Parser.Internal.Testing
   ( LexToken (..),
     LexTokenKind (..),
@@ -130,7 +130,8 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
       { tokensCount = count,
         tokensKinds = frozenKinds,
         tokensWords = frozenWords,
-        tokensInput = input
+        tokensInput = input,
+        tokensBracketEnds = bracketEnds count frozenKinds
       }
   where
     end = off0 + len0
