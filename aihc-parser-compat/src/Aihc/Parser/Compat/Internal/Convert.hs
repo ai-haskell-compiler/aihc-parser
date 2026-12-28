@@ -10,6 +10,7 @@ module Aihc.Parser.Compat.Internal.Convert
   )
 where
 
+import Aihc.Parser.Internal.Testing (opensModuleBlock)
 import Aihc.Parser.Syntax qualified as A
 import Data.ByteString.Char8 qualified as BS
 import Data.Char (GeneralCategory (..), generalCategory, isSpace)
@@ -47,7 +48,7 @@ toGhcHsModule modu =
       hsmodName = lA . moduleNameFromText <$> A.moduleName modu,
       hsmodExports = lA . map (lA . exportSpec) <$> A.moduleExports modu,
       hsmodImports = map (lA . importDecl) (A.moduleImports modu),
-      hsmodDecls = declGroup (map toGhcLHsDecl (A.moduleDecls modu))
+      hsmodDecls = declGroup (toGhcLHsDecls (A.moduleDecls modu))
     }
 
 moduleNameFromText :: T.Text -> ModuleName
@@ -215,6 +216,21 @@ ruleActivation activation =
 -- aihc-parser has one declaration for each equation.
 declGroup :: [LHsDecl GhcPs] -> [LHsDecl GhcPs]
 declGroup = cvTopDecls . toOL
+
+-- | Convert the declarations of a group. The result has no declaration for a
+-- pragma that is a comment to GHC, because such a pragma does not prevent the
+-- merge of the equations before and after it.
+toGhcLHsDecls :: [A.Decl] -> [LHsDecl GhcPs]
+toGhcLHsDecls = concatMap convert
+  where
+    convert decl =
+      case decl of
+        A.DeclSourceSpan _ inner -> convert inner
+        A.DeclPragma pragma -> pragmaDecl pragma
+        _ -> [toGhcLHsDecl decl]
+
+pragmaDecl :: A.Pragma -> [LHsDecl GhcPs]
+pragmaDecl pragma = [sigDecl (pragmaSig pragma) | opensModuleBlock pragma]
 
 toGhcLHsDecl :: A.Decl -> LHsDecl GhcPs
 toGhcLHsDecl = lA . toGhcHsDecl
@@ -467,7 +483,7 @@ unpackedness bt =
 classTyClDecl :: A.ClassDecl -> TyClDecl GhcPs
 classTyClDecl cd =
   let (name, params, fixity) = binderHeadParts (A.classDeclHead cd)
-      (binds, sigs, ats, atDefs, _, _) = bindingGroup (map classItem (A.classDeclItems cd))
+      (binds, sigs, ats, atDefs, _, _) = bindingGroup (concatMap classItem (A.classDeclItems cd))
    in ClassDecl (noAnn, EpNoLayout, NoAnnSortKey) (toContext <$> A.classDeclContext cd) (lA (toRdrName (A.qualifyName Nothing name))) (qTyVars params) fixity (map funDep (A.classDeclFundeps cd)) sigs binds ats atDefs []
 
 -- | Merge the equations of each function, and sort the declarations by type.
@@ -475,18 +491,18 @@ classTyClDecl cd =
 bindingGroup :: [LHsDecl GhcPs] -> (LHsBinds GhcPs, [LSig GhcPs], [LFamilyDecl GhcPs], [LTyFamInstDecl GhcPs], [LDataFamInstDecl GhcPs], [LDocDecl GhcPs])
 bindingGroup = partitionBindsAndSigs . declGroup
 
-classItem :: A.ClassDeclItem -> LHsDecl GhcPs
+classItem :: A.ClassDeclItem -> [LHsDecl GhcPs]
 classItem item =
   case item of
     A.ClassItemSourceSpan _ inner -> classItem inner
-    A.ClassItemTypeSig names ty -> sigDecl (methodSig False names ty)
-    A.ClassItemDefaultSig name ty -> sigDecl (methodSig True [name] ty)
-    A.ClassItemFixity assoc namespace prec ops -> sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))
-    A.ClassItemDefault value -> lA (ValD noExtField (valueBind value))
-    A.ClassItemTypeFamilyDecl tf -> lA (TyClD noExtField (FamDecl noExtField (typeFamilyDecl NotTopLevel tf)))
-    A.ClassItemDataFamilyDecl df -> lA (TyClD noExtField (FamDecl noExtField (dataFamilyDecl NotTopLevel df)))
-    A.ClassItemDefaultTypeInst tfi -> lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))
-    A.ClassItemPragma pragma -> sigDecl (pragmaSig pragma)
+    A.ClassItemTypeSig names ty -> [sigDecl (methodSig False names ty)]
+    A.ClassItemDefaultSig name ty -> [sigDecl (methodSig True [name] ty)]
+    A.ClassItemFixity assoc namespace prec ops -> [sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))]
+    A.ClassItemDefault value -> [lA (ValD noExtField (valueBind value))]
+    A.ClassItemTypeFamilyDecl tf -> [lA (TyClD noExtField (FamDecl noExtField (typeFamilyDecl NotTopLevel tf)))]
+    A.ClassItemDataFamilyDecl df -> [lA (TyClD noExtField (FamDecl noExtField (dataFamilyDecl NotTopLevel df)))]
+    A.ClassItemDefaultTypeInst tfi -> [lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))]
+    A.ClassItemPragma pragma -> pragmaDecl pragma
 
 sigDecl :: Sig GhcPs -> LHsDecl GhcPs
 sigDecl = lA . SigD noExtField
@@ -497,7 +513,7 @@ methodSig isDefault names ty =
 
 classInstDecl :: A.InstanceDecl -> ClsInstDecl GhcPs
 classInstDecl inst =
-  let (binds, sigs, _, tyFamInsts, dataFamInsts, _) = bindingGroup (map instanceItem (A.instanceDeclItems inst))
+  let (binds, sigs, _, tyFamInsts, dataFamInsts, _) = bindingGroup (concatMap instanceItem (A.instanceDeclItems inst))
    in ClsInstDecl
         (warningText =<< A.instanceDeclWarning inst, noAnn, NoAnnSortKey)
         (instanceSigType (A.instanceDeclForall inst) (A.instanceDeclContext inst) (A.instanceDeclHead inst))
@@ -507,16 +523,16 @@ classInstDecl inst =
         dataFamInsts
         (instanceOverlapMode (A.instanceDeclPragmas inst))
 
-instanceItem :: A.InstanceDeclItem -> LHsDecl GhcPs
+instanceItem :: A.InstanceDeclItem -> [LHsDecl GhcPs]
 instanceItem item =
   case item of
     A.InstanceItemSourceSpan _ inner -> instanceItem inner
-    A.InstanceItemBind value -> lA (ValD noExtField (valueBind value))
-    A.InstanceItemTypeSig names ty -> sigDecl (methodSig False names ty)
-    A.InstanceItemFixity assoc namespace prec ops -> sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))
-    A.InstanceItemTypeFamilyInst tfi -> lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))
-    A.InstanceItemDataFamilyInst dfi -> lA (InstD noExtField (DataFamInstD noExtField (dataFamilyInstDecl dfi)))
-    A.InstanceItemPragma pragma -> sigDecl (pragmaSig pragma)
+    A.InstanceItemBind value -> [lA (ValD noExtField (valueBind value))]
+    A.InstanceItemTypeSig names ty -> [sigDecl (methodSig False names ty)]
+    A.InstanceItemFixity assoc namespace prec ops -> [sigDecl (FixSig noAnn (fixitySig assoc namespace prec ops))]
+    A.InstanceItemTypeFamilyInst tfi -> [lA (InstD noExtField (TyFamInstD noExtField (typeFamilyInstDecl tfi)))]
+    A.InstanceItemDataFamilyInst dfi -> [lA (InstD noExtField (DataFamInstD noExtField (dataFamilyInstDecl dfi)))]
+    A.InstanceItemPragma pragma -> pragmaDecl pragma
 
 instanceSigType :: [A.TyVarBinder] -> [A.Type] -> A.Type -> LHsSigType GhcPs
 instanceSigType binders context headTy =
@@ -881,7 +897,7 @@ toGhcHsExpr expr =
     A.EApp fun arg -> HsApp noExtField (toGhcLHsExpr fun) (toGhcLHsExpr arg)
     A.ETHExpQuote body -> HsUntypedBracket noExtField (ExpBr noAnn (toGhcLHsExpr body))
     A.ETHTypedQuote body -> HsTypedBracket noAnn (toGhcLHsExpr body)
-    A.ETHDeclQuote decls -> HsUntypedBracket noExtField (DecBrL noAnn (declGroup (map toGhcLHsDecl decls)))
+    A.ETHDeclQuote decls -> HsUntypedBracket noExtField (DecBrL noAnn (declGroup (toGhcLHsDecls decls)))
     A.ETHTypeQuote ty -> HsUntypedBracket noExtField (TypBr noAnn (toLHsType ty))
     A.ETHPatQuote pat -> HsUntypedBracket noExtField (PatBr noAnn (toLPat pat))
     A.ETHNameQuote quoted -> HsUntypedBracket noExtField (VarBr noAnn True (quotedExprName quoted))
@@ -942,12 +958,13 @@ floatExpr value floatTy raw =
         A.TDoubleHash -> HsLit noExtField (HsDoublePrim noExtField lit)
 
 -- | For a 'A.FloatRational', the number is the significand and the exponent is
--- 0. GHC does the same for a rational number of Template Haskell.
+-- 0. GHC does the same for a rational number of Template Haskell. The sign of
+-- a 'A.FloatValue' comes from the text, because @-0.0@ has the mantissa 0.
 fractionalLit :: A.FloatValue -> T.Text -> FractionalLit
 fractionalLit (A.FloatRational number) raw =
   FL (sourceText raw) (number < 0) number 0 Base10
 fractionalLit (A.FloatValue mantissa expo base) raw =
-  FL (sourceText raw) False (fromInteger mantissa) expo $
+  FL (sourceText raw) ("-" `T.isPrefixOf` raw) (fromInteger mantissa) expo $
     case base of
       A.FloatBase2 -> Base2
       A.FloatBase10 -> Base10
@@ -1385,8 +1402,11 @@ toInvisibleTyVarBndr binder =
 
 toTyVarBndr :: flag -> A.TyVarBinder -> LHsTyVarBndr flag GhcPs
 toTyVarBndr flag binder =
-  lA (HsTvb noAnn flag (HsBndrVar noExtField (lA (mkRdrUnqual (mkVarOcc (T.unpack (A.tyVarBinderName binder)))))) kind)
+  lA (HsTvb noAnn flag variable kind)
   where
+    variable
+      | A.tyVarBinderName binder == "_" = HsBndrWildCard noAnn
+      | otherwise = HsBndrVar noExtField (lA (mkRdrUnqual (mkVarOcc (T.unpack (A.tyVarBinderName binder)))))
     kind = maybe (HsBndrNoKind noExtField) (HsBndrKind noExtField . toLHsType) (A.tyVarBinderKind binder)
 
 multAnn :: A.ArrowKind -> HsMultAnn GhcPs
@@ -1405,7 +1425,7 @@ localBinds :: [A.Decl] -> HsLocalBinds GhcPs
 localBinds decls
   | not (null decls), all isImplicitParamDecl decls = ipLocalBinds decls
   | otherwise =
-      let (binds, sigs, _, _, _, _) = bindingGroup (filter isBindOrSig (map toGhcLHsDecl decls))
+      let (binds, sigs, _, _, _, _) = bindingGroup (filter isBindOrSig (toGhcLHsDecls decls))
        in HsValBinds noAnn (ValBinds NoAnnSortKey binds sigs)
   where
     isBindOrSig decl =
