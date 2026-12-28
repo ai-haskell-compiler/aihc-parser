@@ -603,7 +603,21 @@ newtypeFamilyInstBodyParser = gadtStyle <|> traditionalStyle
 classTypeFamilyDeclParser :: TokParser ClassDeclItem
 classTypeFamilyDeclParser =
   withSpanAnn ClassItemSourceSpan $
-    ClassItemTypeFamilyDecl <$> typeFamilyDeclBodyParser FamilyKeywordOptional
+    ClassItemTypeFamilyDecl <$> typeFamilyDeclBodyParser FamilyKeywordOptional <* classFamilyDeclEnd
+
+-- | Fail if the next token cannot follow an associated family declaration.
+--
+-- The head of the declaration stops at the first argument that is not a
+-- binder. Without this test, the parse-error rule closes the class body
+-- there, and the remaining tokens become a top-level declaration. For
+-- example, @type T F = n@ would give the declaration @type T@ and the
+-- top-level binding @F = n@.
+classFamilyDeclEnd :: TokParser ()
+classFamilyDeclEnd =
+  lookAhead $
+    expectedTok TkSpecialSemicolon
+      <|> expectedTok TkSpecialRBrace
+      <|> MP.hidden (expectedTok TkTHExpQuoteClose <|> eofTok)
 
 -- | Parse @data Name params [:: Kind]@ as an associated data family in a class.
 classDataFamilyDeclParser :: TokParser ClassDeclItem
@@ -611,6 +625,7 @@ classDataFamilyDeclParser = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkKeywordData
   head' <- typeDeclHeadParser
   kind <- familyResultKindParser
+  classFamilyDeclEnd
   pure
     ( ClassItemDataFamilyDecl
         DataFamilyDecl
@@ -871,6 +886,7 @@ classDeclItemParser =
         TkKeywordDefault -> classDefaultSigItemParser
         TkKeywordType
           | lexTokenKind nextTok == TkKeywordInstance -> classDefaultTypeInstParser
+          | lexTokenKind nextTok == TkVarFamily -> classTypeFamilyDeclParser
         TkKeywordType -> MP.try classTypeFamilyDeclParser <|> classDefaultTypeInstShorthandParser
         _ -> (if typeSigPrefix then classTypeSigItemParser else classDefaultItemParser)
 

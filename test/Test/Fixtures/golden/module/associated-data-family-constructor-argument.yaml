@@ -1,0 +1,5 @@
+extensions: []
+input: |
+  class C where data T F = n
+status: fail
+reason: GHC rejects the declaration, and the class body must not end before the constructor argument

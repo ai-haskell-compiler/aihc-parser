@@ -1,0 +1,6 @@
+extensions: [TypeFamilies, TypeOperators]
+input: |
+  class C a where type a + F = n
+ast: |-
+  Module {[DeclClass (ClassDecl {Prefix "C" [TyVarBinder {"a"}], [ClassItemDefaultTypeInst (TypeFamilyInst {TypeHeadInfix, TInfix (TVar "a") "+" (TCon "F"), TVar "n"})]})]}
+status: pass

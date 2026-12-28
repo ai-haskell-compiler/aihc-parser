@@ -9,7 +9,7 @@ aihc: |
   3 | class C a where { type F a type G a }
     |                            ^^^^
   unexpected type
-  expecting operator '::', operator '=', symbol '(', symbol ';', symbol '}', type application '@', or type parameter binder
+  expecting TH name quote ''', identifier, operator '"'"', operator '::', operator '=', symbol '(', symbol ';', symbol '`', symbol '}', type application '@', type infix operator, or type parameter binder
   
   test.hs:3:37:
   3 | class C a where { type F a type G a }

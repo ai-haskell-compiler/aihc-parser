@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Accept underscores in a hexadecimal float, as in `0x1_0p4`, when `HexFloatLiterals` and `NumericUnderscores` are on.
 - Reject a number with underscores, such as `0x_a` or `1_000`, when `NumericUnderscores` is off.
 - Keep the white space of the first line of a multiline string. The value of `""" """` is one space.
+- Accept an associated type default with an argument that is not a variable, as in `class C where type T F = n`. The parsers ended the class
+  body before `F` and made the top-level binding `F = n`, or gave an error. GHC accepts this default in its parser and rejects it later.
+- Reject an associated family declaration with an argument that is not a variable, as in `class C where data T F = n`.
+  The parsers made the top-level binding `F = n`.
 
 ## [12.0.0.0] - 2026-12-27
 

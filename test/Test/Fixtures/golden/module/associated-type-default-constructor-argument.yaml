@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  class C where type T F=n
+ast: |-
+  Module {[DeclClass (ClassDecl {Prefix "C", [ClassItemDefaultTypeInst (TypeFamilyInst {TypeHeadPrefix, TApp (TCon "T") (TCon "F"), TVar "n"})]})]}
+status: pass

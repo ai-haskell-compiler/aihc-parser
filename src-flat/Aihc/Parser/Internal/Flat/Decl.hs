@@ -762,6 +762,7 @@ classDeclOrdinaryItemParser = do
     TkKeywordDefault -> classDefaultSigItemParser
     TkKeywordType
       | nextTokKind == TkKeywordInstance -> classDefaultTypeInstParser True
+      | nextTokKind == TkVarId "family" -> classTypeFamilyDeclParser
       | otherwise -> try classTypeFamilyDeclParser <|> classDefaultTypeInstParser False
     _
       | typeSigPrefix -> typeSigItemParser ClassItemSourceSpan ClassItemTypeSig
@@ -1348,7 +1349,20 @@ newtypeFamilyInstBodyParser = gadtStyle <|> traditionalStyle
 classTypeFamilyDeclParser :: P ClassDeclItem
 classTypeFamilyDeclParser =
   withSpanAnn ClassItemSourceSpan $
-    ClassItemTypeFamilyDecl <$> typeFamilyDeclBodyParser False
+    ClassItemTypeFamilyDecl <$> typeFamilyDeclBodyParser False <* classFamilyDeclEnd
+
+-- | 'Aihc.Parser.Internal.Decl.classFamilyDeclEnd'.
+classFamilyDeclEnd :: P ()
+classFamilyDeclEnd = do
+  next <- peekTokenKind
+  guardP $
+    case next of
+      Nothing -> True
+      Just TkSpecialSemicolon -> True
+      Just TkSpecialRBrace -> True
+      Just TkTHExpQuoteClose -> True
+      Just TkEOF -> True
+      Just _ -> False
 
 -- | 'Aihc.Parser.Internal.Decl.classDataFamilyDeclParser'.
 classDataFamilyDeclParser :: P ClassDeclItem
@@ -1356,6 +1370,7 @@ classDataFamilyDeclParser = withSpanAnn ClassItemSourceSpan $ do
   expectedTok TkKeywordData
   head' <- typeDeclHeadParser
   kind <- optionalTokThen TkReservedDoubleColon typeParser
+  classFamilyDeclEnd
   pure (ClassItemDataFamilyDecl DataFamilyDecl {dataFamilyDeclHead = head', dataFamilyDeclKind = kind})
 
 -- | 'Aihc.Parser.Internal.Decl.classDefaultTypeInstParser''. The argument
