@@ -25,7 +25,7 @@ import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), mkFoundToken)
 import Control.Monad (guard)
 import Data.Functor (($>))
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Text.Megaparsec (anySingle, lookAhead, (<|>))
 import Text.Megaparsec qualified as MP
@@ -921,7 +921,7 @@ parenExprParser = withSpanAnn ESourceSpan $ do
     then pure (ETuple tupleFlavor [])
     else
       if tupleFlavor == Boxed
-        then parsePragmaExpr closeTok <|> MP.try (parseNegateParen closeTok) <|> parseBoxedContent closeTok
+        then parsePragmaExpr closeTok <|> parseNegateParen closeTok <|> parseBoxedContent closeTok
         else MP.try (parseUnboxedSumExprLeadingBars closeTok) <|> parseTupleOrParen tupleFlavor closeTok
   where
     -- An SCC pragma applies to the full expression up to the comma or the
@@ -931,100 +931,50 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       expr <- texprParser
       finishBoxed closeTok (Just (EPragma sccPragma expr))
 
+    -- Parse only the application-level expression as the negation's
+    -- immediate operand, plus the block forms GHC permits after prefix
+    -- negation.  Negation still binds tighter than any infix operator, so
+    -- @(-l - 1)@ is @((negate l) - 1)@, not @(negate (l - 1))@.
+    --
+    -- The parser does not go back after the operand starts. Thus it reads
+    -- nested negations such as @(-(-(-a)))@ only one time.
     parseNegateParen closeTok = do
-      minusTok <- minusTokenValueParser
-      guard (parenNegateAllowed minusTok)
-      -- Parse only the application-level expression as the negation's
-      -- immediate operand, plus the block forms GHC permits after prefix
-      -- negation.  Negation still binds tighter than any infix operator, so
-      -- @(-l - 1)@ is @((negate l) - 1)@, not @(negate (l - 1))@.
-      negOperand <- negateOperandParser
-      let negBase = ENegate negOperand
-      -- Continue with any infix operator chain, type signature, and view
-      -- pattern that may follow the negated expression inside the parens.
-      rest <-
-        MP.many
-          ( MP.try
-              ( (,)
-                  <$> infixOperatorParser
-                  <*> region "after infix operator" lexpParser
-              )
-          )
-      let withInfix = foldInfixL buildInfix negBase rest
-      mTypeSig <- optionalTokThen TkReservedDoubleColon typeSignatureParser
-      let typed = case mTypeSig of
-            Just ty -> ETypeSig withInfix ty
-            Nothing -> withInfix
-      finalExpr <- maybeViewPattern typed
-      expectedTok closeTok
-      -- The negation is already embedded in finalExpr (as negBase).
-      -- With TkPrefixMinus (LexicalNegation), the surrounding parens are
-      -- just grouping — no EParen wrapper.  Otherwise the parens are part
-      -- of the negation-section syntax and need an EParen wrapper.
-      pure $
-        case lexTokenKind minusTok of
-          TkPrefixMinus -> finalExpr
-          _ -> EParen finalExpr
-
-    parenNegateAllowed minusTok =
-      case lexTokenKind minusTok of
-        TkPrefixMinus -> True
-        TkVarSym "-" -> True
-        TkMinusOperator -> False
-        _ -> False
+      minusTok <- lookAhead minusTokenValueParser
+      -- @(- -1)@ is a section.
+      isSection <- lookAhead (anySingle *> MP.option False (True <$ minusTokenValueParser))
+      guard (not isSection)
+      -- With TkMinusOperator (LexicalNegation), @(- a)@ is a section.
+      let isMinusOperator = lexTokenKind minusTok == TkMinusOperator
+      negated <-
+        withSpanAnn ESourceSpan $
+          minusTokenValueParser *> (ENegate <$> if isMinusOperator then lexpParser else negateOperandParser)
+      -- The parentheses give the span of the negation, unless the negation
+      -- is in a section or in a tuple.
+      let negBase = case negated of
+            ESourceSpan _ expr -> expr
+            expr -> expr
+          -- With TkPrefixMinus (LexicalNegation), the surrounding parens are
+          -- just grouping — no EParen wrapper.  Otherwise the parens are part
+          -- of the negation-section syntax and need an EParen wrapper.
+          group hasView complete =
+            case (lexTokenKind minusTok, negBase) of
+              (TkPrefixMinus, _) -> complete negBase
+              (TkMinusOperator, ENegate operand)
+                | hasView -> EParen (complete negated)
+                | otherwise -> EParen (ESectionR (mkNameAt minusTok Nothing NameVarSym "-") (complete operand))
+              _ -> EParen (complete negBase)
+      infixOrSectionL closeTok group negated []
 
     parseBoxedContent closeTok =
       MP.try (parseProjectionSection closeTok)
         <|> MP.try parseSectionR
         <|> do
-          mBase <- MP.optional (MP.try negateExprParser <|> lexpParser)
+          mBase <- MP.optional lexpParser
           case mBase of
             Nothing ->
               finishBoxed closeTok Nothing
-            Just base -> do
-              mOp <- MP.optional infixOperatorParser
-              case mOp of
-                Nothing -> do
-                  mArrowSection <- MP.optional (MP.try (arrowSectionOperatorParser <* expectedTok closeTok))
-                  case mArrowSection of
-                    Just op ->
-                      pure (EParen (ESectionL base op))
-                    Nothing -> do
-                      mTypeSig <- optionalTokThen TkReservedDoubleColon typeSignatureParser
-                      let typed = case mTypeSig of
-                            Just ty -> ETypeSig base ty
-                            Nothing -> base
-                      -- View pattern arrow: expr -> expr (inside parentheses)
-                      finalExpr <- maybeViewPattern typed
-                      finishBoxed closeTok (Just finalExpr)
-                Just op -> do
-                  closedAfterOperator <- optionalTok closeTok
-                  if closedAfterOperator
-                    then pure (EParen (ESectionL base op))
-                    else do
-                      rhs <- region "after infix operator" lexpParser
-                      more <-
-                        MP.many
-                          ( MP.try
-                              ( (,)
-                                  <$> infixOperatorParser
-                                  <*> region "after infix operator" lexpParser
-                              )
-                          )
-                      let fullInfix = foldInfixL buildInfix base ((op, rhs) : more)
-                      mTrailingOp <- MP.optional infixOperatorParser
-                      case mTrailingOp of
-                        Just trailOp -> do
-                          expectedTok closeTok
-                          pure (EParen (ESectionL fullInfix trailOp))
-                        Nothing -> do
-                          mTypeSig <- optionalTokThen TkReservedDoubleColon typeSignatureParser
-                          let typed = case mTypeSig of
-                                Just ty -> ETypeSig fullInfix ty
-                                Nothing -> fullInfix
-                          -- View pattern arrow: expr -> expr (inside parentheses)
-                          finalExpr <- maybeViewPattern typed
-                          finishBoxed closeTok (Just finalExpr)
+            Just base ->
+              infixOrSectionL closeTok (\_ complete -> EParen (complete base)) base []
       where
         parseProjectionSection tok = do
           recordDotEnabled <- isExtensionEnabled OverloadedRecordDot
@@ -1045,12 +995,50 @@ parenExprParser = withSpanAnn ESourceSpan $ do
               TkReservedAt -> Just (mkNameAt tok Nothing NameVarSym "@")
               _ -> Nothing
 
-        arrowSectionOperatorParser =
-          tokenSatisfy "operator" $ \tok ->
-            case lexTokenKind tok of
-              TkArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<")
-              TkDoubleArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<<")
-              _ -> Nothing
+    -- Parse the operators and the operands after the first operand. Only the
+    -- closing parenthesis can come after the operator of a section. Thus the
+    -- parser does not go back to the operator if the next operand is not
+    -- correct, and the error is in the operand.
+    --
+    -- @group@ makes the expression if there is no comma. It gets 'True' if
+    -- there is a view pattern arrow, and a function that adds the operators
+    -- and the suffixes to the first operand.
+    infixOrSectionL closeTok group base operands = do
+      let withOperands expr = foldInfixL buildInfix expr (reverse operands)
+      mOp <- MP.optional infixOperatorParser
+      case mOp of
+        Just op -> do
+          closedAfterOperator <- optionalTok closeTok
+          if closedAfterOperator
+            then pure (EParen (ESectionL (withOperands base) op))
+            else do
+              operand <- region "after infix operator" lexpParser
+              infixOrSectionL closeTok group base ((op, operand) : operands)
+        Nothing -> do
+          mArrowSection <-
+            if null operands
+              then MP.optional (MP.try (arrowSectionOperatorParser <* expectedTok closeTok))
+              else pure Nothing
+          case mArrowSection of
+            Just op -> pure (EParen (ESectionL base op))
+            Nothing -> do
+              mTypeSig <- optionalTokThen TkReservedDoubleColon typeSignatureParser
+              -- View pattern arrow: expr -> expr (inside parentheses)
+              mView <- optionalTokThen TkReservedRightArrow texprParser
+              let withTypeSig expr = maybe expr (ETypeSig expr) mTypeSig
+                  withView expr = maybe expr (EViewPat expr) mView
+                  complete = withView . withTypeSig . withOperands
+              hasComma <- optionalTok TkSpecialComma
+              if hasComma
+                then ETuple Boxed . (Just (complete base) :) <$> parseTupleElems closeTok
+                else group (isJust mView) complete <$ expectedTok closeTok
+
+    arrowSectionOperatorParser =
+      tokenSatisfy "operator" $ \tok ->
+        case lexTokenKind tok of
+          TkArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<")
+          TkDoubleArrowTail -> Just (mkNameAt tok Nothing NameVarSym "-<<")
+          _ -> Nothing
 
     finishBoxed closeTok mFirst = do
       hasComma <- optionalTok TkSpecialComma

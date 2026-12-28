@@ -1327,56 +1327,65 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       closedImmediately <- optionalTok TkSpecialRParen
       if closedImmediately
         then pure (ETuple Boxed [])
-        else parsePragmaExpr <|> try parseNegateParen <|> parseBoxedContent
+        else parsePragmaExpr <|> parseNegateParen <|> parseBoxedContent
 
     parsePragmaExpr =
       withPragma sccPragma $ \case
         Just pragma -> texprParser >>= finishBoxed . Just . EPragma pragma
         Nothing -> failHere
 
+    -- The parser does not go back after the operand starts. Thus it reads
+    -- nested negations such as @(-(-(-a)))@ only one time.
     parseNegateParen = do
-      minusTok <- minusTokenValueParser
-      guardP (parenNegateAllowed minusTok)
-      negOperand <- negateOperandParser
-      let negBase = ENegate negOperand
-      rest <- many (try ((,) <$> infixOperatorParser <*> lexpParser))
-      finalExpr <- withTypeSig (foldInfixL buildInfix negBase rest) >>= maybeViewPattern
-      expectedTok TkSpecialRParen
-      pure $
-        case lexTokenKind minusTok of
-          TkPrefixMinus -> finalExpr
-          _ -> EParen finalExpr
-
-    parenNegateAllowed minusTok =
-      case lexTokenKind minusTok of
-        TkPrefixMinus -> True
-        TkVarSym "-" -> True
-        _ -> False
+      minusTok <- lookAhead minusTokenValueParser
+      -- @(- -1)@ is a section.
+      isSection <- lookAhead (anySingle *> ((True <$ minusTokenValueParser) <|> pure False))
+      guardP (not isSection)
+      -- With TkMinusOperator (LexicalNegation), @(- a)@ is a section.
+      let isMinusOperator = lexTokenKind minusTok == TkMinusOperator
+      negated <-
+        withSpanAnn ESourceSpan $
+          minusTokenValueParser *> (ENegate <$> if isMinusOperator then lexpParser else negateOperandParser)
+      let negBase = case negated of
+            ESourceSpan _ expr -> expr
+            expr -> expr
+          group hasView complete =
+            case (lexTokenKind minusTok, negBase) of
+              (TkPrefixMinus, _) -> complete negBase
+              (TkMinusOperator, ENegate operand)
+                | hasView -> EParen (complete negated)
+                | otherwise -> EParen (ESectionR (mkNameAt minusTok Nothing NameVarSym "-") (complete operand))
+              _ -> EParen (complete negBase)
+      infixOrSectionL group negated []
 
     parseBoxedContent =
       try parseProjectionSection
         <|> try parseSectionR
         <|> do
-          mBase <- optional (try negateExprParser <|> lexpParser)
+          mBase <- optional lexpParser
           case mBase of
             Nothing -> finishBoxed Nothing
-            Just base -> infixOrSectionL base []
+            Just base -> infixOrSectionL (\_ complete -> EParen (complete base)) base []
 
     -- The operands and operators after the first operand. Only the
     -- parenthesis can come after the operator of a section. Thus the parser
     -- does not go back to the operator if the next operand is not correct,
     -- and the error is in the operand.
-    infixOrSectionL base operands = do
-      let fullInfix = foldInfixL buildInfix base (reverse operands)
+    --
+    -- @group@ makes the expression if there is no comma. It gets 'True' if
+    -- there is a view pattern arrow, and a function that adds the operators
+    -- and the suffixes to the first operand.
+    infixOrSectionL group base operands = do
+      let withOperands expr = foldInfixL buildInfix expr (reverse operands)
       mOp <- optional infixOperatorParser
       case mOp of
         Just op -> do
           closedAfterOperator <- optionalTok TkSpecialRParen
           if closedAfterOperator
-            then pure (EParen (ESectionL fullInfix op))
+            then pure (EParen (ESectionL (withOperands base) op))
             else do
               operand <- region "after infix operator" lexpParser
-              infixOrSectionL base ((op, operand) : operands)
+              infixOrSectionL group base ((op, operand) : operands)
         Nothing -> do
           mArrowSection <-
             if null operands
@@ -1385,8 +1394,15 @@ parenExprParser = withSpanAnn ESourceSpan $ do
           case mArrowSection of
             Just op -> pure (EParen (ESectionL base op))
             Nothing -> do
-              finalExpr <- withTypeSig fullInfix >>= maybeViewPattern
-              finishBoxed (Just finalExpr)
+              mTypeSig <- optionalTokThen TkReservedDoubleColon typeSignatureParser
+              mView <- optionalTokThen TkReservedRightArrow texprParser
+              let withTypeSig expr = maybe expr (ETypeSig expr) mTypeSig
+                  withView expr = maybe expr (EViewPat expr) mView
+                  complete = withView . withTypeSig . withOperands
+              hasComma <- optionalTok TkSpecialComma
+              if hasComma
+                then ETuple Boxed . (Just (complete base) :) <$> parseTupleElems
+                else group (isJust mView) complete <$ label "',' or ')'" (expectedTok TkSpecialRParen)
 
     parseProjectionSection = do
       recordDotEnabled <- isExtensionEnabled OverloadedRecordDot
@@ -1400,10 +1416,6 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       rhs <- exprParser
       expectedTok TkSpecialRParen
       pure (EParen (ESectionR op rhs))
-
-    withTypeSig e = do
-      mType <- optionalTokThen TkReservedDoubleColon typeSignatureParser
-      pure (maybe e (ETypeSig e) mType)
 
     reservedAtSectionOperatorParser =
       tokenSatisfy $ \tok ->

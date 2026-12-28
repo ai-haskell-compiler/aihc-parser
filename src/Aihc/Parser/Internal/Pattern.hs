@@ -15,7 +15,7 @@ where
 import Aihc.Parser.Internal.CheckPattern (checkPattern)
 import Aihc.Parser.Internal.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Expr (atomExprParser, exprParser)
-import Aihc.Parser.Internal.Type (typeParser)
+import Aihc.Parser.Internal.Type (typeAtomParser, typeParser)
 import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexTokenKind, lexTokenSpan, lexTokenText)
 import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), mkFoundToken)
@@ -150,18 +150,33 @@ conOperatorParser =
 -- @Con (-0)@ — the @-@ is not valid inside an @apat@.
 lpatParser :: TokParser Pattern
 lpatParser =
-  negativeLiteralPatternParser <|> do
-    first <- apatParser
-    if isPatternAppHead first
-      then foldl buildPatternApp first <$> MP.many apatParser
-      else pure first
+  negativeLiteralPatternParser <|> withSpanAnn applySpan applicationParser
+  where
+    applicationParser = do
+      first <- apatParser
+      args <- if isPatternAppHead first then MP.many argParser else pure []
+      pure (first, args)
 
-buildPatternApp :: Pattern -> Pattern -> Pattern
-buildPatternApp lhs rhs =
+    argParser = (Left <$> typeArgParser) <|> (Right <$> apatParser)
+
+    -- A constructor can have type arguments, as in @Con \@ty pat@.
+    typeArgParser = MP.try (expectedTok TkTypeApp *> typeAtomParser)
+
+    -- An atomic pattern already has its span.
+    applySpan _ (first, []) = first
+    applySpan sp (first, args) = PSourceSpan sp (foldl buildPatternApp first args)
+
+buildPatternApp :: Pattern -> Either Type Pattern -> Pattern
+buildPatternApp lhs arg =
   case peelPatternSourceSpan lhs of
-    PCon name typeArgs args -> PCon name typeArgs (args <> [rhs])
-    PBuiltinCon con typeArgs args -> PBuiltinCon con typeArgs (args <> [rhs])
+    PCon name typeArgs args -> applyTo (PCon name) typeArgs args
+    PBuiltinCon con typeArgs args -> applyTo (PBuiltinCon con) typeArgs args
     _ -> lhs
+  where
+    applyTo con typeArgs args =
+      case arg of
+        Left ty -> con (typeArgs <> [ty]) args
+        Right pat -> con typeArgs (args <> [pat])
 
 -- | Parse an atomic pattern (@apat@ in the Haskell Report).
 --
@@ -400,33 +415,41 @@ listPatternParser = withSpanAnn PSourceSpan $ do
 -- fields, where there is no surrounding pair of parens to disambiguate the
 -- view-pattern arrow from the enclosing syntax.
 --
--- Reuse a complete expression as a pattern when there is no view arrow.
--- This avoids parsing each nested list or record again.
+-- Without a @->@ in the element, there is no view pattern, and the pattern
+-- parser reads the position directly. Thus the parser does not read nested
+-- delimiters as an expression first, at each level.
+--
+-- With a @->@, reuse a complete expression as a pattern when there is no view
+-- arrow. This avoids parsing each nested list or record again.
 --
 -- This parser is recursive so that deeply nested view patterns such as
 -- @expr1 -> expr2 -> pat@ are accepted without requiring explicit parentheses
 -- around each intermediate view pattern.
 subpatternWithBareViewParser :: TokParser Pattern
 subpatternWithBareViewParser = do
-  mResult <- optionalInDelimiters $ do
-    expr <- exprParser
-    tok <- peekToken
-    case lexTokenKind tok of
-      TkReservedRightArrow -> pure (Left expr)
-      TkSpecialComma -> Right <$> checkPattern expr
-      TkSpecialRBracket -> Right <$> checkPattern expr
-      TkSpecialRBrace -> Right <$> checkPattern expr
-      TkSpecialRParen -> Right <$> checkPattern expr
-      TkSpecialUnboxedRParen -> Right <$> checkPattern expr
-      TkReservedPipe -> Right <$> checkPattern expr
-      TkSpecialSemicolon -> Right <$> checkPattern expr
-      _ -> fail "incomplete element parse"
-  case mResult of
-    Just (Left expr) -> do
-      expectedTok TkReservedRightArrow
-      PView expr <$> subpatternWithBareViewParser
-    Just (Right pat) -> pure pat
-    Nothing -> patternParser
+  hasArrow <- startsWithViewArrow
+  if hasArrow then exprOrViewPatternParser else patternParser
+  where
+    exprOrViewPatternParser = do
+      mResult <- optionalInDelimiters $ do
+        expr <- exprParser
+        tok <- peekToken
+        case lexTokenKind tok of
+          TkReservedRightArrow -> pure (Left expr)
+          TkSpecialComma -> Right <$> checkPattern expr
+          TkSpecialRBracket -> Right <$> checkPattern expr
+          TkSpecialRBrace -> Right <$> checkPattern expr
+          TkSpecialRParen -> Right <$> checkPattern expr
+          TkSpecialUnboxedRParen -> Right <$> checkPattern expr
+          TkReservedPipe -> Right <$> checkPattern expr
+          TkSpecialSemicolon -> Right <$> checkPattern expr
+          _ -> fail "incomplete element parse"
+      case mResult of
+        Just (Left expr) -> do
+          expectedTok TkReservedRightArrow
+          PView expr <$> subpatternWithBareViewParser
+        Just (Right pat) -> pure pat
+        Nothing -> patternParser
 
 parenOrTuplePatternParser :: TokParser Pattern
 parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
@@ -437,17 +460,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
       | nextKind == closeTok -> unitPatternParser tupleFlavor closeTok
       | nextKind == TkSpecialComma -> tupleConstructorPatternParser tupleFlavor closeTok
       | tupleFlavor == Unboxed && nextKind == TkReservedPipe -> parseUnboxedSumPatLeadingBars closeTok
-    _ -> do
-      -- For boxed parens, try parsing as a top-level view pattern first.
-      -- View patterns like (expr -> pat) produce PParen(PView(...)) so that
-      -- the explicit source parens are faithfully represented in the AST.
-      mView <-
-        if tupleFlavor == Boxed
-          then viewPatternParser closeTok
-          else pure Nothing
-      case mView of
-        Just mkView -> pure mkView
-        Nothing -> tupleOrParenPatternParser tupleFlavor closeTok
+    _ -> tupleOrParenPatternParser tupleFlavor closeTok
   where
     -- When a bare operator like + or :+ appears directly inside parens, the
     -- parens serve as prefix notation (e.g. (+), (:+)), not grouping.
@@ -491,23 +504,10 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
       expectedTok closeTok
       pure (PBuiltinCon (BuiltinTuple tupleFlavor (length commas + 1)) [] [])
 
-    -- Try to parse the paren content as a view pattern: expr -> pat.
-    -- Uses exprParser which stops before '->', then checks for the arrow.
-    -- Returns Nothing if the content is not a view pattern.
-    viewPatternParser :: LexTokenKind -> TokParser (Maybe Pattern)
-    viewPatternParser closeTok = optionalInDelimiters $ do
-      expr <- exprParser <* lookAhead (expectedTok TkReservedRightArrow)
-      expectedTok TkReservedRightArrow
-      inner <- subpatternWithBareViewParser
-      expectedTok closeTok
-      pure (PParen (PView expr inner))
-
     -- Parse a single element inside a paren/tuple/unboxed-sum pattern.
-    -- Uses "parse as expression, then reclassify" to avoid backtracking
-    -- for the common case. Pattern-only prefixes (!, ~, @) are dispatched
-    -- to patternParser directly. When exprParser fails (e.g., nested parens
-    -- containing pattern-only syntax like as-patterns or view patterns),
-    -- we fall back to patternParser.
+    -- Pattern-only prefixes (!, ~, @) are dispatched to patternParser
+    -- directly. The other elements can be a view pattern, thus
+    -- subpatternWithBareViewParser reads them.
     --
     -- Operator tokens (TkVarSym, TkConSym, etc.) are handled directly here
     -- because they are valid patterns (binding the operator as a variable or

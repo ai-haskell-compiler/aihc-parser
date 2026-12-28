@@ -12,6 +12,7 @@ module Aihc.Parser.Internal.Common
     tokenKindDispatch,
     optionalTok,
     optionalInDelimiters,
+    startsWithViewArrow,
     optionalTokThen,
     discardTok,
     discardLastToken,
@@ -104,7 +105,7 @@ where
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
 import Aihc.Parser.Lex.Pragmas (opensModuleBlock)
 import Aihc.Parser.Syntax.Core
-import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, takeTokStreamPragma, tokStreamExtensionSet)
+import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), arrowInDelimiters, discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, takeTokStreamPragma, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
 import Data.Functor (($>))
@@ -256,6 +257,12 @@ optionalInDelimiters parser =
                   not (memberExtension OrPatterns (tokStreamExtensionSet (MP.stateInput errState)))
             _ -> lexTokenOrigin tok == InsertedLayout
         Nothing -> True
+
+-- | Non-consuming lookahead: can the current element of the open delimiters
+-- have a view arrow @->@? The stream keeps the scan of each opening delimiter,
+-- thus the parser examines nested delimiters only one time.
+startsWithViewArrow :: TokParser Bool
+startsWithViewArrow = arrowInDelimiters . MP.stateInput <$> MP.getParserState
 
 -- | Consume the next token if it has the given kind, reporting whether it
 -- did.

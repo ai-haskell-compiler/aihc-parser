@@ -41,7 +41,13 @@ checkPattern expr = do
 -- interpreted as a valid pattern.
 checkPatternWith :: Bool -> Expr -> Either Text Pattern
 checkPatternWith nPlusK expr = case expr of
-  ESourceSpan ann sub -> PSourceSpan ann <$!> checkPattern' sub
+  -- The span of a literal expression is also the span of the literal, as in
+  -- the pattern parser.
+  ESourceSpan ann sub -> do
+    pat <- checkPattern' sub
+    Right $! PSourceSpan ann $ case pat of
+      PLit lit -> PLit (LitSourceSpan ann lit)
+      _ -> pat
   EPragma pragma _ -> checkPragmaPattern pragma
   -- Variables and constructors
   EVar name
@@ -178,7 +184,11 @@ checkNegLitPattern :: Expr -> Either Text Pattern
 checkNegLitPattern inner = case inner of
   EInt n nt repr -> Right (PNegLit (LitInt n nt repr))
   EFloat x ft repr -> Right (PNegLit (LitFloat x ft repr))
-  ESourceSpan ann sub -> PSourceSpan ann <$!> checkNegLitPattern sub
+  ESourceSpan ann sub -> do
+    pat <- checkNegLitPattern sub
+    pure $ case pat of
+      PNegLit lit -> PNegLit (LitSourceSpan ann lit)
+      _ -> pat
   _ -> Left "negation in pattern requires a numeric literal"
 
 -- | Try to interpret @l op r@ as an n+k pattern such as @n+1@.
@@ -191,9 +201,14 @@ nPlusKPattern l op r
     nameText op == "+",
     Just var <- nPlusKVar l,
     Just lit <- nPlusKLiteral r =
-      Just (PNPlusK var lit)
+      Just (withOperandSpan (PNPlusK var lit))
   | otherwise = Nothing
   where
+    -- As in the pattern parser, the pattern has a span.
+    withOperandSpan pat =
+      case (l, r) of
+        (ESourceSpan start _, ESourceSpan end _) -> PSourceSpan (mergeSourceSpans start end) pat
+        _ -> pat
     nPlusKVar e =
       case e of
         ESourceSpan _ sub -> nPlusKVar sub

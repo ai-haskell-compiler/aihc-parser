@@ -26,8 +26,8 @@ import Aihc.Parser.Internal.Flat.Common
 import {-# SOURCE #-} Aihc.Parser.Internal.Flat.Expr (atomExprParser, exprParser)
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan, lexTokenText)
-import Aihc.Parser.Internal.Flat.Type (tyVarNameParser, typeParser)
-import Aihc.Parser.Internal.Testing (LexTokenKind (..), checkPatternWith)
+import Aihc.Parser.Internal.Flat.Type (tyVarNameParser, typeAtomParser, typeParser)
+import Aihc.Parser.Internal.Testing (LexTokenKind (..), checkPatternWith, commaCanFollow)
 import Aihc.Parser.Syntax
 
 -- | 'Aihc.Parser.Internal.CheckPattern.checkPattern': convert an expression
@@ -131,18 +131,31 @@ constructorNameParser =
 -- | 'Aihc.Parser.Internal.Pattern.lpatParser'.
 lpatParser :: P Pattern
 lpatParser =
-  negativeLiteralPatternParser <||> do
-    first <- apatParser
-    if isPatternAppHead first
-      then foldl buildPatternApp first <$> many apatParser
-      else pure first
+  negativeLiteralPatternParser <||> withSpanAnn applySpan applicationParser
+  where
+    applicationParser = do
+      first <- apatParser
+      args <- if isPatternAppHead first then many argParser else pure []
+      pure (first, args)
 
-buildPatternApp :: Pattern -> Pattern -> Pattern
-buildPatternApp lhs rhs =
+    argParser = (Left <$> typeArgParser) <|> (Right <$> apatParser)
+
+    typeArgParser = try (expectedTok TkTypeApp *> typeAtomParser)
+
+    applySpan _ (first, []) = first
+    applySpan sp (first, args) = PSourceSpan sp (foldl buildPatternApp first args)
+
+buildPatternApp :: Pattern -> Either Type Pattern -> Pattern
+buildPatternApp lhs arg =
   case peelPatternSourceSpan lhs of
-    PCon name typeArgs args -> PCon name typeArgs (args <> [rhs])
-    PBuiltinCon con typeArgs args -> PBuiltinCon con typeArgs (args <> [rhs])
+    PCon name typeArgs args -> applyTo (PCon name) typeArgs args
+    PBuiltinCon con typeArgs args -> applyTo (PBuiltinCon con) typeArgs args
     _ -> lhs
+  where
+    applyTo con typeArgs args =
+      case arg of
+        Left ty -> con (typeArgs <> [ty]) args
+        Right pat -> con typeArgs (args <> [pat])
 
 -- | 'Aihc.Parser.Internal.Pattern.apatParser'.
 --
@@ -370,31 +383,47 @@ sepBy p sep = ((:) <$> p <*> many (sep *> p)) <|> pure []
 -- | 'Aihc.Parser.Internal.Pattern.subpatternWithBareViewParser'.
 subpatternWithBareViewParser :: P Pattern
 subpatternWithBareViewParser = do
-  mResult <- optional . try $ do
-    expr <- exprParser
-    next <- peekTokenKind
-    case next of
-      Just TkReservedRightArrow -> pure (Left expr)
-      Just TkSpecialComma -> Right <$> checkPattern expr
-      Just TkSpecialRBracket -> Right <$> checkPattern expr
-      Just TkSpecialRBrace -> Right <$> checkPattern expr
-      Just TkSpecialRParen -> Right <$> checkPattern expr
-      Just TkSpecialUnboxedRParen -> Right <$> checkPattern expr
-      Just TkReservedPipe -> Right <$> checkPattern expr
-      Just TkSpecialSemicolon -> Right <$> checkPattern expr
-      Just _ -> failHere
-      Nothing -> do
-        -- A virtual @;@ can also end an alternative of an or-pattern.
-        orPatterns <- isExtensionEnabled OrPatterns
-        guardP orPatterns
-        lookAhead orPatternSemicolon
-        Right <$> checkPattern expr
-  case mResult of
-    Just (Left expr) -> do
-      expectedTok TkReservedRightArrow
-      PView expr <$> subpatternWithBareViewParser
-    Just (Right pat) -> pure pat
-    Nothing -> patternParser
+  hasArrow <- startsWithViewArrow
+  if hasArrow then exprOrViewPatternParser else patternParser
+  where
+    exprOrViewPatternParser = do
+      mResult <- optional . try $ do
+        expr <- exprParser
+        next <- peekTokenKind
+        case next of
+          Just TkReservedRightArrow -> pure (Left expr)
+          Just TkSpecialComma -> Right <$> checkPattern expr
+          Just TkSpecialRBracket -> Right <$> checkPattern expr
+          Just TkSpecialRBrace -> Right <$> checkPattern expr
+          Just TkSpecialRParen -> Right <$> checkPattern expr
+          Just TkSpecialUnboxedRParen -> Right <$> checkPattern expr
+          Just TkReservedPipe -> Right <$> checkPattern expr
+          Just TkSpecialSemicolon -> Right <$> checkPattern expr
+          Just _ -> failHere
+          Nothing -> do
+            -- A virtual @;@ can also end an alternative of an or-pattern.
+            orPatterns <- isExtensionEnabled OrPatterns
+            guardP orPatterns
+            lookAhead orPatternSemicolon
+            Right <$> checkPattern expr
+      case mResult of
+        Just (Left expr) -> do
+          expectedTok TkReservedRightArrow
+          PView expr <$> subpatternWithBareViewParser
+        Just (Right pat) -> pure pat
+        Nothing -> patternParser
+
+-- | 'Aihc.Parser.Internal.Common.startsWithViewArrow'. The scan must give the
+-- same result as the scan in "Aihc.Parser.Types", because the two pattern
+-- parsers can give different spans.
+startsWithViewArrow :: P Bool
+startsWithViewArrow = tokenAheadWith step False
+  where
+    step hasCommas kind =
+      case kind of
+        TkReservedRightArrow -> Left True
+        TkSpecialComma | not hasCommas -> Left False
+        _ -> Right (hasCommas || commaCanFollow kind)
 
 -- | 'Aihc.Parser.Internal.Pattern.parenOrTuplePatternParser', for boxed
 -- parentheses. 'unboxedParenPatternParser' is for unboxed parentheses.
@@ -411,9 +440,7 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
         commas <- some (expectedTok TkSpecialComma)
         expectedTok TkSpecialRParen
         pure (Right (PBuiltinCon (BuiltinTuple Boxed (length commas + 1)) [] []))
-      _ -> do
-        mView <- viewPatternParser
-        maybe tupleOrParenPatternParser (pure . Right) mView
+      _ -> tupleOrParenPatternParser
   -- A constructor operator in parentheses can have record braces after the
   -- closing parenthesis. The braces are outside the parentheses, thus the
   -- check is here.
@@ -438,19 +465,6 @@ parenOrTuplePatternParser = withSpanAnn PSourceSpan $ do
             nameType con == NameConSym ->
               Left (con, inner)
         _ -> Right (PParen inner)
-
-    -- Most patterns in parentheses are not view patterns. Without this
-    -- check, the parser would parse each pattern as an expression first.
-    viewPatternParser = do
-      hasArrow <- tokenAhead (\kind -> if kind == TkReservedRightArrow then Just True else Nothing)
-      if hasArrow then optional (try viewPattern) else pure Nothing
-
-    viewPattern = do
-      expr <- exprParser <* lookAhead (expectedTok TkReservedRightArrow)
-      expectedTok TkReservedRightArrow
-      inner <- subpatternWithBareViewParser
-      expectedTok TkSpecialRParen
-      pure (PParen (PView expr inner))
 
     tupleOrParenPatternParser = do
       (isBareOp, first) <- parenPatElementParser

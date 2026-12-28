@@ -1,0 +1,6 @@
+extensions: [TypeApplications, TypeAbstractions, DataKinds]
+input: |
+  Con @"text" @Int @a b
+ast: |-
+  PCon "Con" {[TTypeLit TypeLitSymbol "text", TCon "Int", TVar "a"], [PVar "b"]}
+status: pass

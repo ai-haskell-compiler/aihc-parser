@@ -6,6 +6,8 @@
 
 module Aihc.Parser.Types
   ( TokStream (..),
+    arrowInDelimiters,
+    commaCanFollow,
     TraceEntry (..),
     Trace (..),
     mkTokStream,
@@ -46,7 +48,7 @@ import Aihc.Parser.Lex
 import Aihc.Parser.Syntax.Core (Extension (..), ExtensionSet, Pragma (..), SourceSpan, applyExtensionSettings, applyImpliedExtensions, memberExtension, mkExtensionSet, sourceSpanEndOffset, sourceSpanStartOffset, pattern SourceSpan)
 import Control.Applicative ((<|>))
 import Data.Char (isAlphaNum)
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Text.Megaparsec qualified as MP
@@ -121,8 +123,130 @@ data TokStream = TokStream
     --
     -- Never update the other fields with record syntax: build streams with
     -- 'buildTokStream' so this field stays consistent.
-    tokStreamNext :: Maybe (LexToken, TokStream)
+    tokStreamNext :: Maybe (LexToken, TokStream),
+    -- | Memoized scan of the delimiters, if the previous token opened them. The
+    -- scan of the outer delimiters uses the scans of the nested ones. Thus the
+    -- scan of nested delimiters takes linear time. Other positions have no
+    -- memoized scan, because most positions never need it.
+    tokStreamDelimiterScan :: !(Maybe DelimiterScan)
   }
+
+-- | The result of a scan from a position to the end of the open delimiters.
+data DelimiterScan = DelimiterScan
+  { -- | Whether the first element can have a @->@ outside of nested
+    -- delimiters. The value can be 'True' for a @->@ that is not a view arrow,
+    -- for example in a case alternative.
+    delimiterHasArrow :: !Bool,
+    -- | The stream after the closing delimiter, or 'Nothing' if the delimiters
+    -- do not close.
+    delimiterRest :: !(Maybe TokStream)
+  }
+
+-- | Whether the element that starts at this position of the open delimiters
+-- can have a @->@ outside of nested delimiters.
+arrowInDelimiters :: TokStream -> Bool
+arrowInDelimiters stream =
+  delimiterHasArrow $
+    fromMaybe (scanDelimiters False stream) (tokStreamDelimiterScan stream)
+
+-- | Scan from a position in delimiters. The scan examines only the kinds of
+-- the tokens. If @toEnd@ is 'False', the scan stops when it knows
+-- 'delimiterHasArrow', and 'delimiterRest' is not correct. Thus the parser does
+-- not scan to the end of a long list from each element.
+--
+-- The scan does not know where the parser closes a layout block, for example at
+-- @in@. Thus the layout of the stream can be wrong after a block in the
+-- delimiters. A virtual token can end the element, but it must not end the
+-- search for the closing delimiter.
+scanDelimiters :: Bool -> TokStream -> DelimiterScan
+scanDelimiters toEnd = go 0 FirstElement False
+  where
+    -- @blocks@ is the number of open layout blocks.
+    go :: Int -> ScanElement -> Bool -> TokStream -> DelimiterScan
+    go !blocks !element !hasArrow stream =
+      case tokStreamNext stream of
+        Nothing -> unclosed
+        Just (tok, next)
+          | lexTokenOrigin tok == InsertedLayout ->
+              case lexTokenKind tok of
+                TkSpecialLBrace -> go (blocks + 1) element hasArrow next
+                TkSpecialRBrace | blocks > 0 -> go (blocks - 1) element hasArrow next
+                _
+                  | blocks > 0 -> continue
+                  | otherwise -> endElement next
+          | otherwise ->
+              case lexTokenKind tok of
+                TkEOF -> unclosed
+                TkReservedRightArrow
+                  | element == LaterElement -> continue
+                  | toEnd -> go blocks element True next
+                  | otherwise -> DelimiterScan True Nothing
+                TkSpecialComma | element == FirstElement -> endElement next
+                kind
+                  | opensDelimiters kind -> maybe unclosed (go blocks element hasArrow) (tokStreamDelimiterScan next >>= delimiterRest)
+                  | closesDelimiters kind -> DelimiterScan hasArrow (Just next)
+                  | element == FirstElement, commaCanFollow kind -> go blocks FirstElementWithCommas hasArrow next
+                  | otherwise -> continue
+          where
+            continue = go blocks element hasArrow next
+      where
+        unclosed = DelimiterScan hasArrow Nothing
+        endElement next
+          | toEnd = go blocks LaterElement hasArrow next
+          | otherwise = unclosed
+
+-- | The part of the delimiters that a scan is in.
+data ScanElement
+  = -- | The first element. A comma ends it.
+    FirstElement
+  | -- | The first element after a token for which 'commaCanFollow' is 'True'.
+    -- It is not known which comma ends the element.
+    FirstElementWithCommas
+  | LaterElement
+  deriving (Eq)
+
+-- | Whether an expression that starts with this token can have a comma outside
+-- of delimiters, as in @if | a, b -> c@ and @let a, b :: Int in a@.
+commaCanFollow :: LexTokenKind -> Bool
+commaCanFollow kind =
+  case kind of
+    TkKeywordCase -> True
+    TkKeywordDo -> True
+    TkKeywordIf -> True
+    TkKeywordLet -> True
+    TkKeywordMdo -> True
+    TkKeywordOf -> True
+    TkKeywordRec -> True
+    TkKeywordWhere -> True
+    TkReservedBackslash -> True
+    _ -> False
+
+opensDelimiters :: LexTokenKind -> Bool
+opensDelimiters kind =
+  case kind of
+    TkSpecialLParen -> True
+    TkSpecialUnboxedLParen -> True
+    TkSpecialLBracket -> True
+    TkSpecialLBrace -> True
+    TkBananaOpen -> True
+    TkTHExpQuoteOpen -> True
+    TkTHTypedQuoteOpen -> True
+    TkTHDeclQuoteOpen -> True
+    TkTHTypeQuoteOpen -> True
+    TkTHPatQuoteOpen -> True
+    _ -> False
+
+closesDelimiters :: LexTokenKind -> Bool
+closesDelimiters kind =
+  case kind of
+    TkSpecialRParen -> True
+    TkSpecialUnboxedRParen -> True
+    TkSpecialRBracket -> True
+    TkSpecialRBrace -> True
+    TkBananaClose -> True
+    TkTHExpQuoteClose -> True
+    TkTHTypedQuoteClose -> True
+    _ -> False
 
 -- | One token that the parser took from the stream. The token can be real or
 -- virtual. A discarded token is a token that the parser took but did not keep
@@ -341,7 +465,14 @@ buildTokStream rawTokens layoutState buffer pendingPragmas prevToken extensionSe
             tokStreamEOFEmitted = eofEmitted,
             tokStreamTrace = trace,
             tokStreamWarnings = warnings,
-            tokStreamNext = stepOne ts
+            tokStreamNext = stepOne ts,
+            tokStreamDelimiterScan =
+              case prevToken of
+                Just tok
+                  | lexTokenOrigin tok == FromSource,
+                    opensDelimiters (lexTokenKind tok) ->
+                      Just (scanDelimiters True ts)
+                _ -> Nothing
           }
    in ts
 
