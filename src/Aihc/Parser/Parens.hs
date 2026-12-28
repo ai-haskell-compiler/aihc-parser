@@ -1129,7 +1129,7 @@ addExprParensPrec prec expr =
   case expr of
     EApp {} -> addAppsChainPrec prec expr
     ETypeApp fn ty ->
-      let fn' = wrapExpr (isGreedyExpr fn) (addExprParensIn CtxAppFun fn)
+      let fn' = wrapExpr (isGreedyExpr fn && not (blockFunCanStayBare fn)) (addAppFunParens fn)
        in wrapExpr (prec > 2) (ETypeApp fn' (addTypeIn CtxTypeAppVisibleArg ty))
     ETypeSyntax form ty -> wrapExpr (prec > 2) (ETypeSyntax form (addSignatureTypeParens ty))
     EVar {} -> expr
@@ -1246,7 +1246,7 @@ addExprParensPrec prec expr =
 addAppsChainPrec :: Int -> Expr -> Expr
 addAppsChainPrec prec expr =
   let (root, args) = flattenApps expr
-      rebuilt = withStaticRoot root args (addExprParensIn CtxAppFun) addArgs
+      rebuilt = withStaticRoot root args addAppFunParens addArgs
    in wrapExpr (prec > 2) rebuilt
   where
     addArgs args =
@@ -1261,6 +1261,24 @@ addAppsChainPrec prec expr =
              in addExprParensIn ctx a
           | (i, a) <- Prelude.zip [0 :: Int ..] args
           ]
+
+-- | Add parentheses to the function of an application.
+addAppFunParens :: Expr -> Expr
+addAppFunParens fn
+  | blockFunCanStayBare fn = addExprParensIn CtxAppArgNoParens fn
+  | otherwise = addExprParensIn CtxAppFun fn
+
+-- | 'True' for a block form that ends before the next argument. With
+-- BlockArguments, such a form can be a function without parentheses.
+blockFunCanStayBare :: Expr -> Bool
+blockFunCanStayBare fn =
+  case peelExprSourceSpan fn of
+    ECase {} -> True
+    EDo {} -> True
+    ELambdaCase {} -> True
+    ELambdaCases {} -> True
+    EMultiWayIf {} -> not (endsWithTypeSig fn)
+    _ -> False
 
 -- | Rebuild an application chain from its root and its arguments.
 --
@@ -1973,7 +1991,7 @@ addViewExprParensWith allowLayoutTypeSig expr =
     addViewExprAppChainParens e =
       let (root, args) = flattenApps e
           addArgs = map (\(isLast, arg) -> addExprParensIn (viewExprAppArgCtx isLast arg) arg) . markLast
-       in withStaticRoot root args (addExprParensIn CtxAppFun) addArgs
+       in withStaticRoot root args addAppFunParens addArgs
 
     viewExprAppArgCtx isLast arg
       | viewExprAppArgCanStayBare isLast arg = CtxAppArgNoParens

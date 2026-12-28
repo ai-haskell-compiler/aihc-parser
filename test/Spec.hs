@@ -815,18 +815,18 @@ test_flatSemicolonAfterPragma =
   mapM_
     (checkFlatModule [])
     [ "module M where\nf :: Int\n{-# INLINE f #-}; f = 1\n",
-      "module M where\ng = 2 {-# INLINE g #-} ; {-# RULES \"r\" g = g #-} ; h = 3\n",
+      "module M where\ng = 2 {-# FOO #-} ; {-# RULES \"r\" g = g #-} ; h = 3\n",
       "module M where\n{-# INLINE f #-} ; ; f = 1\n",
       "module M where\ninstance C T where\n  {-# INLINE f #-}; f = x\n  g = y\n",
       "module M where\ninstance C T where {-# INLINE f #-}; f = x\n",
       "module M where\nf = x\n  where\n    x = 1\n{-# INLINE g #-}; g = 2\n",
       "module M where\nf = do\n  x\n  {-# SCC \"s\" #-}; y\n",
       "{-# INLINE f #-}; f = 1\n",
-      "{-# INLINE f #-}; f = 1; {-# INLINE g #-} g = 2\n",
+      "{-# INLINE f #-}; f = 1; {-# INLINE g #-}; g = 2\n",
       "{-# LANGUAGE CPP #-} {-# INLINE f #-} ; ; {-# INLINE g #-} ; f = 1\n",
       "{-# LANGUAGE CPP #-}\n; f = 1\n; g = 2\n",
-      "{-# INLINE f #-}; import A\n                ; f = 1\n",
-      "{-# INLINE f #-}; {-# INLINE g #-} import A; f = 1\n",
+      "{-# FOO #-} import A\n            ; f = 1\n",
+      "{-# FOO #-} import A; {-# INLINE f #-}; f = 1\n",
       "{-# INLINE f #-};\n",
       "; import A; import B\n; f = 1\n",
       "; f = 1\n",
@@ -864,8 +864,8 @@ test_flatRarePragmas = do
       -- A pragma at the end of a block.
       "f = do x {-# FOO #-}\ng = 1\n",
       "f = [case x of A -> do y {-# FOO #-} {-# BAR #-}, z]\n",
-      "class C a where\n  {-# INLINE f #-} f = g\n",
-      "f = a\n  where\n    x = 1\n    {-# INLINE y #-} y = 2\n",
+      "class C a where\n  {-# FOO #-} f = g\n",
+      "f = a\n  where\n    x = 1\n    {-# FOO #-} y = 2\n",
       -- A pragma after a backslash.
       "f = \\ {-# FOO #-} case { A -> b }\n",
       "f = \\ {-# FOO #-} cases { A -> b }\n"
@@ -877,7 +877,27 @@ test_flatRarePragmas = do
       "f = \\ {-# FOO #-} cases A -> b\n",
       -- The parse-error rule does not close a block before a bracket.
       "f = a where [| b |]\n",
-      "f = a\n  where\n   [| b |]\n"
+      "f = a\n  where\n   [| b |]\n",
+      -- A pragma that is a token for GHC, without a separator.
+      "class C a where\n  {-# INLINE f #-} f = g\n",
+      "f = a\n  where\n    x = 1\n    {-# INLINE y #-} y = 2\n",
+      "{-# INLINE f #-} f = 1\n",
+      "f = 1\n{-# INLINE f #-} {-# INLINE g #-}\ng = 1\n",
+      "f = 1 {-# INLINE f #-}\n",
+      "f = 1 {-# INLINE f #-}\ng = 1\n",
+      "f = 1; {-# INLINE f #-} g = 1\n",
+      "module M where { f = 1 {-# INLINE f #-} }\n",
+      "import A {-# INLINE f #-}\n",
+      "f = do\n  a {-# INLINE f #-}\ng = 1\n",
+      -- An import after such a pragma.
+      "{-# INLINE f #-}; import A\n                ; f = 1\n",
+      "{-# INLINE f #-}; {-# INLINE g #-} import A; f = 1\n",
+      "{-# INLINE f #-} import A\n",
+      "module M where { import B; {-# INLINE f #-} import A }\n",
+      -- A part of a declaration is not a splice.
+      "data T = A (f . 1)\n",
+      "f = do { a } b\n",
+      "infixl 5 + x = 1\n"
     ]
   where
     checkFlatFails input = do

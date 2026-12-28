@@ -1,0 +1,7 @@
+extensions: []
+input: |
+  module M where
+  infixl 5 + x = 1
+ast: |-
+status: fail
+reason: a declaration and the next item must have a separator between them

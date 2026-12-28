@@ -1,0 +1,7 @@
+extensions: [TemplateHaskell]
+input: |
+  module M where
+  data T = A 1.5
+ast: |-
+status: fail
+reason: a declaration and the next item must have a separator between them

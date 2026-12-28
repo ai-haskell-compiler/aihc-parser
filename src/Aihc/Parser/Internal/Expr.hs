@@ -315,7 +315,7 @@ lexpBaseParserWith atomContext appParser = do
   tok <- peekToken
   case lexTokenKind tok of
     kind
-      | Just blockParser <- lexpBlockParserForToken atomContext kind -> blockParser
+      | Just blockParser <- lexpBlockParserForToken atomContext kind -> blockOrAppParser blockParser appParser
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
@@ -323,12 +323,20 @@ lexpBaseParserWith atomContext appParser = do
   where
     negateOrApp = MP.try negateExprParser <|> appParser
 
+-- | Parse an expression that starts with a block form. With BlockArguments, a
+-- block form is an atom. Thus it can be the function of an application, as in
+-- @do { f } x@.
+blockOrAppParser :: TokParser Expr -> TokParser Expr -> TokParser Expr
+blockOrAppParser blockParser appParser = do
+  blockArgsEnabled <- isExtensionEnabled BlockArguments
+  if blockArgsEnabled then appParser else blockParser
+
 -- | The Haskell report's @lexp@ production: lambda, let, if, case, do, and
 -- function application.  GHC extensions add more forms at the same grammar
 -- level, such as @proc@ and qualified @do@.
 reportLexpParser :: TokParser Expr -> TokParser Expr
 reportLexpParser appParser =
-  lexpBlockParser
+  blockOrAppParser lexpBlockParser appParser
     <|> appParser
 
 -- | Report core block forms:
@@ -1225,8 +1233,7 @@ compTransformExprWithoutTypeSigParser = exprInfixChainParser compTransformLexpPa
 -- parser changes.
 compTransformLexpParser :: TokParser Expr
 compTransformLexpParser =
-  compTransformLambdaExprParser
-    <|> lexpBlockParser
+  blockOrAppParser (compTransformLambdaExprParser <|> lexpBlockParser) MP.empty
     <|> MP.try compTransformNegateExprParser
     <|> compTransformAppExprParser
 
