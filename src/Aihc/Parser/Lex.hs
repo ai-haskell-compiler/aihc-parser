@@ -223,7 +223,7 @@ isCommentTokenKind kind =
 recordScannedToken :: LexToken -> LexerState -> LexerState
 recordScannedToken tok st
   | isCommentTokenKind (lexTokenKind tok) = st {lexerHadTrivia = True}
-  | otherwise = st {lexerPrevTokenKind = Just (lexTokenKind tok), lexerHadTrivia = False}
+  | otherwise = st {lexerPrevTokenKind = Just (lexTokenKind tok), lexerHadTrivia = False, lexerLayoutStart = Nothing}
 
 -- | Lex a regular pragma token ({-# ... #-}).
 -- Control pragmas (LINE, COLUMN) are handled in 'skipTrivia' and never reach here.
@@ -489,13 +489,9 @@ tryLexNumberAfterMinus env st = do
 
 negateToken :: LexerState -> LexToken -> LexToken
 negateToken stBefore numTok =
-  LexToken
-    { lexTokenKind = negateKind (lexTokenKind numTok),
-      lexTokenText = "-" <> lexTokenText numTok,
-      lexTokenSpan = mergeSourceSpans (mkSpan stBefore stBefore) (lexTokenSpan numTok),
-      lexTokenStartCol = lexerCol stBefore,
-      lexTokenOrigin = lexTokenOrigin numTok,
-      lexTokenAtLineStart = lexerAtLineStart stBefore
+  (mkToken stBefore stBefore ("-" <> lexTokenText numTok) (negateKind (lexTokenKind numTok)))
+    { lexTokenSpan = mergeSourceSpans (mkSpan stBefore stBefore) (lexTokenSpan numTok),
+      lexTokenOrigin = lexTokenOrigin numTok
     }
   where
     negateKind k =

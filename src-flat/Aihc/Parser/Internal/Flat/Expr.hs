@@ -431,7 +431,9 @@ parseLetDeclsStmtParser = do
 
 -- | 'Aihc.Parser.Internal.Expr.bracedDeclsMaybeEmpty'.
 bracedDeclsMaybeEmpty :: P [Decl]
-bracedDeclsMaybeEmpty = bracedSemiSep BlockStrict localDeclsParser
+bracedDeclsMaybeEmpty = concat <$> bracedSemiSep BlockStrict (afterCommentPragmas pragmaDecl localDeclsParser)
+  where
+    pragmaDecl pragmaSpan = DeclSourceSpan pragmaSpan . DeclPragma
 
 -- | 'Aihc.Parser.Internal.Expr.whereClauseParser'.
 whereClauseParser :: P [Decl]

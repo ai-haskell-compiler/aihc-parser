@@ -26,6 +26,7 @@ module Aihc.Parser.Internal.Flat.Common
     warningPragma,
     pragmaDeclParser,
     pragmaWithSpanParser,
+    afterCommentPragmas,
     fixityDeclParser,
     fixityDeclPartsParser,
     varIdTok,
@@ -35,8 +36,9 @@ where
 
 import Aihc.Parser.Internal.Flat.Monad
 import Aihc.Parser.Internal.Flat.Tokens (Token, lexTokenKind, lexTokenSpan)
-import Aihc.Parser.Internal.Testing (LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexTokenKind (..), opensModuleBlock)
 import Aihc.Parser.Syntax
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 
 -- | 'Aihc.Parser.Internal.Common.identifierName'.
@@ -177,6 +179,20 @@ warningPragma p =
 -- pending pragma, with the span of its token.
 pragmaWithSpanParser :: P (SourceSpan, Pragma)
 pragmaWithSpanParser = takePragmaWithSpan Just >>= maybe failHere pure
+
+-- | 'Aihc.Parser.Internal.Common.afterCommentPragmas'.
+afterCommentPragmas :: (SourceSpan -> Pragma -> a) -> P a -> P [a]
+afterCommentPragmas pragmaItem itemParser = go
+  where
+    go = do
+      pending <- pendingPragmas
+      case pending of
+        pragma : _
+          | not (opensModuleBlock pragma) -> do
+              item <- uncurry pragmaItem <$> pragmaWithSpanParser
+              (item :) . fromMaybe [] <$> optional go
+        _ -> pure <$> itemParser
+{-# INLINE afterCommentPragmas #-}
 
 -- | 'Aihc.Parser.Internal.Decl.pragmaDeclParser'.
 pragmaDeclParser :: P Decl

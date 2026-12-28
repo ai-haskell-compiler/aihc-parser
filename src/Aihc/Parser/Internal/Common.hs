@@ -26,6 +26,7 @@ module Aihc.Parser.Internal.Common
     hiddenPragma,
     optionalHiddenPragma,
     pragmaWithSpanParser,
+    afterCommentPragmas,
     moduleNameParser,
     nameToUnqualified,
     mkUnqualifiedNameAt,
@@ -101,13 +102,14 @@ module Aihc.Parser.Internal.Common
 where
 
 import Aihc.Parser.Lex (LayoutState (..), LexToken (..), LexTokenKind (..), TokenOrigin (..), closeImplicitLayoutContext)
+import Aihc.Parser.Lex.Pragmas (opensModuleBlock)
 import Aihc.Parser.Syntax.Core
 import Aihc.Parser.Types (ParserErrorComponent (..), TokStream (..), Trace (..), discardLastTraceEntry, discardTraceEntriesFrom, discardTraceRange, mkFoundToken, setTokStreamLayout, startOfInputSpan, takeTokStreamPragma, tokStreamExtensionSet)
 import Control.Monad (guard, unless, when)
 import Data.Char (isUpper)
 import Data.Functor (($>))
 import Data.List.NonEmpty qualified as NE
-import Data.Maybe (isJust, maybeToList)
+import Data.Maybe (fromMaybe, isJust, maybeToList)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -478,6 +480,22 @@ pragmaWithSpanParser expectedLabel = do
   case mResult of
     Just result -> pure result
     Nothing -> fail expectedLabel
+
+-- | Parse the pragmas that are comments to GHC, and then an item of a block.
+-- No separator comes between such a pragma and the item. The first argument
+-- makes an item from a pragma. After a pragma, the item can be missing.
+afterCommentPragmas :: (SourceSpan -> Pragma -> a) -> TokParser a -> TokParser [a]
+afterCommentPragmas pragmaItem itemParser = go
+  where
+    go = do
+      pst <- MP.getParserState
+      case tokStreamPendingPragmas (MP.stateInput pst) of
+        (_, pragma) : _
+          | not (opensModuleBlock pragma) -> do
+              item <- uncurry pragmaItem <$> pragmaWithSpanParser "pragma declaration"
+              (item :) . fromMaybe [] <$> MP.optional go
+        _ -> pure <$> itemParser
+{-# INLINE afterCommentPragmas #-}
 
 moduleNameParser :: TokParser Text
 moduleNameParser =

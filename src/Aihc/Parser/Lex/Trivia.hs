@@ -1,4 +1,3 @@
-{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternSynonyms #-}
 
@@ -12,10 +11,11 @@ module Aihc.Parser.Lex.Trivia
   )
 where
 
+import Aihc.Parser.Lex.Comments (scanNestedBlockComment)
 import Aihc.Parser.Lex.Pragmas (parseControlPragma)
 import Aihc.Parser.Lex.Types
 import Data.Char (isDigit, isSpace)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text, pattern (:<))
 import Data.Text qualified as T
 import Text.Read (readMaybe)
@@ -58,6 +58,13 @@ tryConsumeLineDirective st
                     Nothing -> Nothing
             _ -> Nothing
 
+-- | Read a @LINE@ or a @COLUMN@ pragma.
+--
+-- As in GHC, a @LINE@ pragma that is not at the end of its line does not
+-- change the column, and the layout rule does not see it. The layout rule
+-- applies at the start of a @COLUMN@ pragma, before the column changes. Thus
+-- the lexer keeps the position of the pragma for the next token. See
+-- 'lexerLayoutStart'.
 tryConsumeControlPragma :: LexerState -> Maybe (Maybe LexToken, LexerState)
 tryConsumeControlPragma st =
   let inp = lexerInput st
@@ -71,11 +78,25 @@ tryConsumeControlPragma st =
                         (consumedT <> "\n", update0 {directiveLine = Just lineNo, directiveCol = Just 1})
                       _ -> (consumedT, update0)
                   Nothing -> (consumedT, update0)
-           in Just (Nothing, applyDirectiveAdvance consumedT' update st)
+              st' = applyDirectiveAdvance consumedT' update st
+              st''
+                | isJust (directiveCol update0) = (keepLayoutStart st st') {lexerAtLineStart = False}
+                | T.isSuffixOf "\n" consumedT' = st'
+                | otherwise = st' {lexerAtLineStart = lexerAtLineStart st}
+           in Just (Nothing, st'')
         Just (consumedT, Left msg) ->
           let st' = advanceChars consumedT st
            in Just (Just (mkToken st st' consumedT (TkError msg)), st')
         Nothing -> Nothing
+
+-- | Keep the layout position of the first state for the next token. Before the
+-- first token of the input there is no block. The block of the module then
+-- opens at the first token, and not at the pragma.
+keepLayoutStart :: LexerState -> LexerState -> LexerState
+keepLayoutStart start st =
+  case lexerPrevTokenKind start of
+    Nothing -> st
+    Just _ -> st {lexerLayoutStart = Just (layoutStart start)}
 
 consumeLineCommentToken :: LexerState -> (LexToken, LexerState)
 consumeLineCommentToken st =
@@ -107,33 +128,6 @@ consumeBlockCommentTokenOrError st =
           st' = advanceChars consumed st
           tok = mkToken st st' consumed (TkError "unterminated block comment")
        in Left (tok, st')
-
-scanNestedBlockComment :: Int -> Text -> Maybe Text
-scanNestedBlockComment depth0 input = go depth0 0 input
-  where
-    -- Skip characters that can't start a nesting change in bulk, then
-    -- inspect the stopping character.  Allocation is O(nesting changes)
-    -- instead of O(length).
-    go depth !n remaining
-      | depth <= 0 = Just (T.take n input)
-      | otherwise =
-          let (prefix, rest0) = T.span (\c -> c /= '{' && c /= '-') remaining
-              n' = n + T.length prefix
-           in case T.uncons rest0 of
-                Nothing -> Nothing
-                Just (c, rest1) ->
-                  case T.uncons rest1 of
-                    Nothing -> Nothing -- truncated escape sequence, unterminated
-                    Just (c2, rest2)
-                      | c == '{' && c2 == '-' -> go (depth + 1) (n' + 2) rest2
-                      | c == '-' && c2 == '}' ->
-                          if depth == 1
-                            then Just (T.take (n' + 2) input)
-                            else go (depth - 1) (n' + 2) rest2
-                      | otherwise ->
-                          -- c was '{' or '-' but not a nesting pair; advance by 1
-                          -- and re-examine rest1 (which still starts with c2)
-                          go depth (n' + 1) rest1
 
 applyDirectiveAdvance :: Text -> DirectiveUpdate -> LexerState -> LexerState
 applyDirectiveAdvance consumed update st =

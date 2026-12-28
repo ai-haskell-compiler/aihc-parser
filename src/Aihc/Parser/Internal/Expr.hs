@@ -249,7 +249,9 @@ parseLetDeclsStmtParser = parseLetDeclsParser <* MP.notFollowedBy (expectedTok T
 -- empty (e.g. @let {}@ or a bare @let@ with layout). GHC accepts these
 -- syntactically, even though they are semantically useless.
 bracedDeclsMaybeEmpty :: TokParser [Decl]
-bracedDeclsMaybeEmpty = bracedSemiSep localDeclsParser
+bracedDeclsMaybeEmpty = concat <$> bracedSemiSep (afterCommentPragmas pragmaDecl localDeclsParser)
+  where
+    pragmaDecl pragmaSpan = DeclSourceSpan pragmaSpan . DeclPragma
 
 doLetStmtParser :: TokParser (DoStmt Expr)
 doLetStmtParser = withSpanAnn DoSourceSpan $ do

@@ -43,6 +43,8 @@ import Aihc.Parser.Internal.Testing
     LexerEnv (..),
     LexerState (..),
     arrowOpTokenKind,
+    commentPragmaType,
+    isCommentPragma,
     isConIdStart,
     isIdentStart,
     isIdentTail,
@@ -349,12 +351,10 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
       Bool ->
       ST s OldLexerResult
     oldLexerStep stopCell kinds ws n p line col atLS prev hadTriv inPrag =
-      case scanOneToken lenv st of
+      case scanToToken st of
         Nothing -> pure (OldLexerDone n)
         Just (tok, st') ->
           case lexTokenKind tok of
-            TkLineComment -> comment st'
-            TkBlockComment -> comment st'
             kind -> do
               let sp = lexTokenSpan tok
               stopHere <-
@@ -379,7 +379,19 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
                     TkEOF -> OldLexerDone (n + 1)
                     _ -> OldLexerNext (n + 1) st'
       where
-        comment st' = pure (OldLexerNext n st')
+        -- Go over the comments here. The main loop does not have the field
+        -- 'lexerLayoutStart', thus the old lexer must also read the token
+        -- after a @COLUMN@ pragma.
+        scanToToken st0 =
+          case scanOneToken lenv st0 of
+            Just (tok, st')
+              | isComment (lexTokenKind tok) -> scanToToken st'
+            result -> result
+        isComment kind =
+          case kind of
+            TkLineComment -> True
+            TkBlockComment -> True
+            _ -> False
         st =
           LexerState
             { lexerInput = slice p end,
@@ -391,7 +403,8 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
               lexerAtLineStart = atLS,
               lexerPrevTokenKind = if isNoPrevious prev then Nothing else Just prev,
               lexerHadTrivia = hadTriv,
-              lexerInPragma = inPrag
+              lexerInPragma = inPrag,
+              lexerLayoutStart = Nothing
             }
 
     -- The trivia or the token at index @p@. White space, line comments
@@ -694,11 +707,23 @@ lexFlatTokensWith importsOnly exts input@(Text arr off0 len0) = runST $ do
                 Just v -> loop (i + 1) (acc * toInteger base + toInteger v)
                 Nothing -> acc
 
-    -- A pragma. The pragmas that change the position (@LINE@ and
+    -- A pragma. A pragma that GHC does not know ends where a block comment
+    -- ends. The pragmas that change the position (@LINE@ and
     -- @COLUMN@), the pragmas that have Haskell code in the body (@RULES@)
     -- and a pragma without its @#-}@ go to the old lexer.
     pragmaAt :: Int -> Step
-    pragmaAt p =
+    pragmaAt p
+      | isCommentPragma (slice (p + 3) end) =
+          case blockCommentEnd (p + 2) 1 of
+            -1 -> needOldLexer p
+            e ->
+              let raw = slice p e
+                  !pragma = Pragma {pragmaType = commentPragmaType raw, pragmaRawText = raw}
+               in step e (TkPragma pragma)
+      | otherwise = knownPragmaAt p
+
+    knownPragmaAt :: Int -> Step
+    knownPragmaAt p =
       case pragmaCloseAt (p + 3) of
         -1 -> needOldLexer p
         c ->

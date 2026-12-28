@@ -28,7 +28,7 @@ module Aihc.Parser.Internal.Flat.Header
   )
 where
 
-import Aihc.Parser.Internal.Testing (parseControlPragma, parsePragmaType, readModuleHeaderExtensions)
+import Aihc.Parser.Internal.Testing (commentPragmaType, isCommentPragma, parseControlPragma, parsePragmaType, readModuleHeaderExtensions)
 import Aihc.Parser.Syntax (ExtensionSetting, PragmaType (..))
 import Data.Char (chr, isSpace)
 import Data.Maybe (isJust)
@@ -94,14 +94,18 @@ flatReadModuleHeaderExtensions input@(Text arr off len) =
 
     -- A nested block comment. If it has no end, the current reader gives an
     -- error token and stops.
-    blockComment start acc = nested (1 :: Int) (start + 2)
+    blockComment start acc = maybe (Just acc) (`go` acc) (blockCommentEnd start)
+
+    -- The index after the block comment at an index.
+    blockCommentEnd :: Int -> Maybe Int
+    blockCommentEnd start = nested (1 :: Int) (start + 2)
       where
         nested !depth !p
-          | p + 1 >= end = Just acc
+          | p + 1 >= end = Nothing
           | byteAt p == 123 && byteAt (p + 1) == 45 = nested (depth + 1) (p + 2)
           | byteAt p == 45 && byteAt (p + 1) == 125 =
               if depth == 1
-                then go (p + 2) acc
+                then Just (p + 2)
                 else nested (depth - 1) (p + 2)
           | otherwise = nested depth (p + 1)
 
@@ -118,21 +122,30 @@ flatReadModuleHeaderExtensions input@(Text arr off len) =
       | p < end && isAsciiSpace (byteAt p) = skipSpaceBytes (p + 1)
       | otherwise = p
 
-    pragma start acc =
+    -- A pragma that GHC does not know ends where a block comment ends.
+    pragma start acc
+      | isCommentPragma (slice (start + 3) end) =
+          case blockCommentEnd start of
+            Nothing -> Nothing
+            Just next -> settingsOf (commentPragmaType (slice start next)) next acc
+      | otherwise = knownPragma start acc
+
+    settingsOf pragmaType next acc =
+      case pragmaType of
+        PragmaLanguage settings -> go next (settings : acc)
+        PragmaWarning _ -> go next acc
+        PragmaDeprecated _ -> go next acc
+        PragmaUnknown _ -> go next acc
+        _ -> Just acc
+
+    knownPragma start acc =
       let rest = slice start end
        in case T.breakOn "#-}" (T.drop 3 rest) of
             (_, marker) | T.null marker -> Nothing
             (body, _)
               | isJust (parseControlPragma rest) -> Nothing
               | isOpenPragma body -> Just acc
-              | otherwise ->
-                  let next = start + 3 + byteLength body + 3
-                   in case parsePragmaType body of
-                        PragmaLanguage settings -> go next (settings : acc)
-                        PragmaWarning _ -> go next acc
-                        PragmaDeprecated _ -> go next acc
-                        PragmaUnknown _ -> go next acc
-                        _ -> Just acc
+              | otherwise -> settingsOf (parsePragmaType body) (start + 3 + byteLength body + 3) acc
 
     byteLength (Text _ _ n) = n
 

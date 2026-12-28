@@ -6,15 +6,19 @@ module Aihc.Parser.Lex.Pragmas
     tryParsePragmaClose,
     parsePragmaType,
     parseControlPragma,
+    isCommentPragma,
+    commentPragmaType,
     opensModuleBlock,
   )
 where
 
+import Aihc.Parser.Lex.Comments (scanNestedBlockComment)
 import Aihc.Parser.Lex.Types
   ( DirectiveUpdate (..),
     LexToken (..),
     LexTokenKind (..),
     LexerState (..),
+    advanceChars,
     advanceN,
     mkToken,
   )
@@ -29,13 +33,29 @@ import Text.Read (readMaybe)
 -- | Single entry point for pragma parsing.
 -- Scans "{-# ... #-}" once, then parses the body to determine which Pragma it is.
 --
+-- A pragma that GHC does not know ends where a block comment ends, see
+-- 'isCommentPragma'. It is still a 'TkPragma' token, because GHC applies the
+-- layout rule at its start.
+--
 -- A pragma whose body is Haskell syntax, such as @RULES@, does not become one
 -- token. The lexer emits a 'TkPragmaOpen' token for its opening and keyword,
 -- lexes the body as ordinary tokens, and emits 'TkPragmaClose' at its @#-}@
 -- (see 'tryParsePragmaClose'). The body then takes part in layout like the
 -- code around it, which is how GHC reads it.
 tryParsePragma :: LexerState -> Maybe (LexToken, LexerState)
-tryParsePragma st = do
+tryParsePragma st
+  | Just rest <- T.stripPrefix "{-#" (lexerInput st),
+    isCommentPragma rest = do
+      consumedTail <- scanNestedBlockComment 1 (T.drop 2 (lexerInput st))
+      let fullText = "{-" <> consumedTail
+          pragma = Pragma {pragmaType = commentPragmaType fullText, pragmaRawText = fullText}
+          st' = advanceChars fullText st
+      Just (mkToken st st' fullText (TkPragma pragma), st')
+  | otherwise = tryParseKnownPragma st
+
+-- | 'tryParsePragma' for a pragma that ends at the first @#-}@.
+tryParseKnownPragma :: LexerState -> Maybe (LexToken, LexerState)
+tryParseKnownPragma st = do
   (rawBody, consumedLen) <- extractPragmaBody (lexerInput st)
   case openPragmaKeyword rawBody of
     Just (keyword, openLen) ->
@@ -92,10 +112,35 @@ extractPragmaBody input = do
 -- type 'PragmaUnknown' is not sufficient to find them, because it also has
 -- pragmas that GHC knows, such as @SPECIALIZE@ and @ANN@.
 opensModuleBlock :: Pragma -> Bool
-opensModuleBlock pragma = T.toUpper keyword `elem` ghcTokenPragmaKeywords
+opensModuleBlock pragma = ghcPragmaKeyword (T.drop 3 (pragmaRawText pragma)) `elem` ghcTokenPragmaKeywords
+
+-- | The keyword of a pragma as the GHC lexer reads it, in upper case. The
+-- argument is the text after the @{-#@.
+ghcPragmaKeyword :: Text -> Text
+ghcPragmaKeyword = T.toUpper . T.takeWhile isKeywordChar . T.dropWhile isSpace
   where
-    keyword = T.takeWhile isKeywordChar (T.dropWhile isSpace (T.drop 3 (pragmaRawText pragma)))
     isKeywordChar c = isAlphaNum c || c == '_'
+
+-- | 'True' if GHC does not know the keyword of the pragma. The argument is the
+-- text after the @{-#@.
+--
+-- GHC reads such a pragma as a block comment. Thus the pragma ends at the
+-- @-}@ that closes the comment, and it can have block comments in it. For
+-- example, @{-#-}@ is a full comment.
+isCommentPragma :: Text -> Bool
+isCommentPragma rest =
+  keyword `notElem` ["LANGUAGE", "OPTIONS", "OPTIONS_GHC", "RULES", "LINE", "COLUMN"]
+    && keyword `notElem` ghcTokenPragmaKeywords
+  where
+    keyword = ghcPragmaKeyword rest
+
+-- | The type of a pragma that ends where a block comment ends. The argument
+-- is the full text of the pragma. The text possibly has no @#-}@ at its end.
+commentPragmaType :: Text -> PragmaType
+commentPragmaType fullText =
+  case extractPragmaBody fullText of
+    Just (body, consumedLen) | consumedLen == T.length fullText -> parsePragmaType body
+    _ -> PragmaUnknown fullText
 
 -- | The keywords of @oneWordPrags@ in the GHC lexer, with their spelling
 -- variants. The list does not have @RULES@ and @COLUMN@, because these pragmas
@@ -388,6 +433,9 @@ pragmaWords txt = go [] [] Nothing (T.unpack txt)
 
 parseControlPragma :: Text -> Maybe (Text, Either Text DirectiveUpdate)
 parseControlPragma input = do
+  rest0 <- T.stripPrefix "{-#" input
+  -- Most pragmas are not control pragmas. Do not search for their end.
+  guard (ghcPragmaKeyword rest0 `elem` ["LINE", "COLUMN"])
   (body, _) <- extractPragmaBody input
   let trimmed = T.strip body
       upperBody = T.toUpper trimmed
@@ -409,7 +457,7 @@ parseControlPragma input = do
                               Right
                                 DirectiveUpdate
                                   { directiveLine = Just parsedLine,
-                                    directiveCol = Just 1,
+                                    directiveCol = Nothing,
                                     directiveSourceName = parseDirectiveSourceName (T.drop (T.length lineNo) afterName)
                                   }
                             )
