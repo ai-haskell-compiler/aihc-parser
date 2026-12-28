@@ -741,10 +741,8 @@ typeSigOrPatternTypeSigDeclParser =
     typedBindingOrSignatureParser
       typeSignatureParser
       DeclTypeSig
-      ( \name ty -> do
-          rhs <- equationRhsParser
-          let pat = PTypeSig (PVar name) ty
-          pure (DeclValue (PatternBind NoMultiplicityTag pat rhs))
+      ( \name ty ->
+          DeclValue . PatternBind NoMultiplicityTag (typedBinderPattern name ty) <$> equationRhsParser
       )
       "typed pattern bindings with '=' require exactly one binder"
 

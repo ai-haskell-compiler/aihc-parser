@@ -70,6 +70,7 @@ module Aihc.Parser.Internal.Common
     contextItemsParserWith,
     contextParserWith,
     typedSignaturePrefixParser,
+    typedBinderPattern,
     typedBindingOrSignatureParser,
     functionHeadParserWith,
     functionHeadParserWithBinder,
@@ -1116,6 +1117,15 @@ typedBindingOrSignatureParser typeParser signatureCtor bindingCtor singleBinderM
       [name] -> bindingCtor name ty
       _ -> fail singleBinderMsg
     else pure (signatureCtor names ty)
+
+-- | The pattern of a typed binding with one binder, such as @x :: T = e@.
+-- The binder can be a constructor, as in @C :: T = e@.
+typedBinderPattern :: UnqualifiedName -> Type -> Pattern
+typedBinderPattern name = PTypeSig binder
+  where
+    binder
+      | isConLikeNameType (unqualifiedNameType name) = PCon (qualifyName Nothing name) [] []
+      | otherwise = PVar name
 
 functionHeadParserWith :: TokParser Pattern -> TokParser Pattern -> TokParser (MatchHeadForm, UnqualifiedName, [Pattern])
 functionHeadParserWith = functionHeadParserWithBinder functionBinderNameParser infixOperatorNameParser

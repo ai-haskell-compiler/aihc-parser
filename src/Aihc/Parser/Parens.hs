@@ -34,7 +34,7 @@ where
 import Aihc.Parser.Syntax
 import Data.Bifunctor (bimap, first)
 import Data.Char (isHexDigit)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (isJust)
 import Data.Text qualified as T
 
 -- $setup
@@ -128,6 +128,7 @@ isOpenEnded = \case
   EInfix _ _ rhs -> isOpenEnded rhs
   EApp _ arg | isBlockExpr arg -> isOpenEnded arg
   EStatic arg | isBlockExpr arg -> isOpenEnded arg
+  EPragma _ inner -> isOpenEnded inner
   _ -> False
 
 -- | Does the pretty-printed form of an expression end with @:: Type@?
@@ -146,6 +147,7 @@ endsWithTypeSig = \case
   EApp _ arg -> endsWithTypeSig arg
   EStatic arg -> endsWithTypeSig arg
   EIf _ _ no -> endsWithTypeSig no
+  EPragma _ inner -> endsWithTypeSig inner
   _ -> False
 
 -- | Check whether an expression needs parenthesization before a record dot.
@@ -303,6 +305,9 @@ needsExprParens ctx expr =
     CtxInfixLhs ->
       case expr of
         ETypeSig {} -> True
+        -- A pragma at the start applies to the full expression, and not only
+        -- to the first operand.
+        EPragma {} -> True
         EMultiWayIf {} -> False
         -- ENegate needs parenthesization when its inner expression is
         -- open-ended (e.g. ends with a `let` body).  Without parens, the
@@ -317,6 +322,7 @@ needsExprParens ctx expr =
     CtxAppFun ->
       case expr of
         ENegate {} -> True
+        EPragma {} -> True
         _ -> False
     CtxAppArg ->
       case expr of
@@ -336,10 +342,12 @@ needsExprParens ctx expr =
     CtxSectionRhs ->
       case expr of
         ETypeSig {} -> True
+        EPragma {} -> True
         _ -> False
     CtxTypeSigBody ->
       case expr of
         ETypeSig {} -> True
+        EPragma {} -> True
         ENegate inner -> isGreedyExpr inner || isOpenEnded inner || endsWithTypeSig inner
         ELambdaPats {} -> True
         ECase {} -> False
@@ -358,6 +366,7 @@ exprCtxPrec ctx expr =
       | otherwise -> 1
     CtxInfixLhs
       | isBlockExpr expr -> 0
+      | EPragma {} <- peelExprSourceSpan expr -> 0
       | otherwise -> 1
     CtxAppFun -> 2
     CtxAppArg
@@ -372,6 +381,7 @@ exprCtxPrec ctx expr =
       | ECase {} <- peelExprSourceSpan expr -> 0
       | EMultiWayIf {} <- peelExprSourceSpan expr -> 0
       | EDo {} <- peelExprSourceSpan expr -> 0
+      | EPragma {} <- peelExprSourceSpan expr -> 0
       | otherwise -> 1
     CtxGuarded -> 0
 
@@ -388,6 +398,7 @@ addSectionLhsParens expr =
     ENegate inner
       | isGreedyExpr inner || isOpenEnded inner ->
           wrapExpr True (addExprParens expr)
+    EPragma {} -> wrapExpr True (addExprParens expr)
     _ -> addExprParensPrec 1 expr
   where
     addSectionInfixRhsParens rhs =
@@ -688,8 +699,8 @@ addPatternBindLhsParens pat rhs =
 
 typedPatternBindLhsNeedsParens :: Pattern -> Bool
 typedPatternBindLhsNeedsParens (PSourceSpan _ sub) = typedPatternBindLhsNeedsParens sub
-typedPatternBindLhsNeedsParens (PCon name typeArgs args) =
-  not (null typeArgs) || not (null args) || isNothing (nameQualifier name)
+typedPatternBindLhsNeedsParens (PCon _ typeArgs args) =
+  not (null typeArgs) || not (null args)
 -- An unapplied built-in constructor already carries its own delimiters, so
 -- @let (,) :: ty = e@ parses without more parentheses.
 typedPatternBindLhsNeedsParens (PBuiltinCon _ typeArgs args) =
@@ -1218,9 +1229,12 @@ addExprParensPrec prec expr =
     -- the first argument of an application.
     EStatic {} -> addAppsChainPrec prec expr
     EPragma pragma inner ->
-      -- EPragma is transparent w.r.t. precedence: wrapping decisions are made
-      -- by the outer context via needsExprParens, not by a self-prec check.
-      EPragma pragma (addExprParens inner)
+      -- After an operator (precedence 1), a pragma applies to one operand.
+      -- At the start of an expression, it applies to the full expression.
+      case prec of
+        0 -> EPragma pragma (addExprParens inner)
+        1 -> EPragma pragma (addExprParensIn (CtxInfixRhs False) inner)
+        _ -> wrapExpr True (EPragma pragma (addExprParens inner))
     ESourceSpan ann sub -> ESourceSpan ann (addExprParensPrec prec sub)
   where
     isTypeSig :: Expr -> Bool
@@ -1540,6 +1554,7 @@ absorbsFollowingInfix = \case
   EApp _ arg | isBlockExpr arg -> absorbsFollowingInfix arg
   EStatic arg | isBlockExpr arg -> absorbsFollowingInfix arg
   EInfix _ _ rhs -> absorbsFollowingInfix rhs
+  EPragma _ inner -> absorbsFollowingInfix inner
   _ -> False
 
 -- ---------------------------------------------------------------------------

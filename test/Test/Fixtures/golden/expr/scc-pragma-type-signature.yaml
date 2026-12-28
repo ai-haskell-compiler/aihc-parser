@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  {-# SCC x #-} y :: ()
+ast: |-
+  EPragma (PragmaSCC "x") (ETypeSig (EVar "y") (TTuple []))
+status: pass

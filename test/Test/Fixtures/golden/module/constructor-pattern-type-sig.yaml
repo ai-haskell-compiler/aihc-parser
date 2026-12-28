@@ -1,0 +1,8 @@
+extensions: []
+input: |
+  C :: D = C
+  x = let C :: _ = [] in []
+  y = z where (:+) :: D | True = C
+ast: |-
+  Module {[DeclValue (PatternBind (PTypeSig (PCon "C" []) (TCon "D")) (EVar "C")), DeclValue (PatternBind (PVar "x") (ELetDecls [DeclValue (PatternBind (PTypeSig (PCon "C" []) (TWildcard)) (EList []))] (EList []))), DeclValue (PatternBind (PVar "y") (EVar "z" Just [DeclValue (PatternBind (PTypeSig (PCon ":+" []) (TCon "D")) (GuardedRhss [GuardedRhs {[GuardExpr (EVar "True")], EVar "C"}]))]))]}
+status: pass

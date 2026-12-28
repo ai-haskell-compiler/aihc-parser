@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  ({-# SCC x #-} g $ y :: (), - z)
+ast: |-
+  ETuple [EPragma (PragmaSCC "x") (ETypeSig (EInfix (EVar "g") "$" (EVar "y")) (TTuple [])), ENegate (EVar "z")]
+status: pass
