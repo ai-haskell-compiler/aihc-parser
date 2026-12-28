@@ -1,0 +1,6 @@
+extensions: [HexFloatLiterals, NumericUnderscores]
+input: |
+  0x_1_0.8_0_p1_0
+ast: |-
+  EFloat 4224p2 TFractional
+status: pass

@@ -80,7 +80,7 @@ genExpr = scale (`div` 2) $ do
         EParen <$> genExpr,
         EProc <$> genPattern <*> genCmdWith,
         EStatic <$> genExpr,
-        EParen <$> (EPragma <$> genSccPragma <*> genPragmaExpr),
+        EParen <$> (EPragma <$> genSccPragma <*> genExpr),
         -- OverloadedRecordDot
         EGetField <$> genExpr <*> genRecordFieldName,
         EGetFieldProjection <$> smallList1 genRecordFieldName,
@@ -130,9 +130,6 @@ genSccPragma :: Gen Pragma
 genSccPragma = do
   sccLabel <- suchThat genVarId (not . T.isSuffixOf "#")
   pure Pragma {pragmaType = PragmaSCC sccLabel, pragmaRawText = ""}
-
-genPragmaExpr :: Gen Expr
-genPragmaExpr = EVar <$> genVarName
 
 genTypeSyntaxType :: Gen Type
 genTypeSyntaxType =

@@ -42,17 +42,21 @@ exprParser = exprParserWithTypeSigParser typeSignatureParser
 
 -- | 'Aihc.Parser.Internal.Expr.exprParserWithTypeSigParser'.
 exprParserWithTypeSigParser :: P Type -> P Expr
-exprParserWithTypeSigParser typeSigParser = do
-  base <- exprCoreParserWithoutTypeSig
+exprParserWithTypeSigParser typeSigParser = withSCCPragmas $ do
+  base <- exprInfixChainParser lexpParser
   mType <- optionalTokThen TkReservedDoubleColon typeSigParser
   pure (maybe base (ETypeSig base) mType)
 
+-- | 'Aihc.Parser.Internal.Expr.withSCCPragmas'.
+withSCCPragmas :: P Expr -> P Expr
+withSCCPragmas parser =
+  withPragma sccPragma $ \case
+    Just pragma -> EPragma pragma <$> withSCCPragmas parser
+    Nothing -> parser
+
 -- | 'Aihc.Parser.Internal.Expr.exprCoreParserWithoutTypeSig'.
 exprCoreParserWithoutTypeSig :: P Expr
-exprCoreParserWithoutTypeSig =
-  withPragma sccPragma $ \case
-    Just pragma -> EPragma pragma <$> exprCoreParserWithoutTypeSig
-    Nothing -> exprInfixChainParser lexpParser
+exprCoreParserWithoutTypeSig = withSCCPragmas (exprInfixChainParser lexpParser)
 
 -- | 'Aihc.Parser.Internal.Expr.getSCCPragma'.
 sccPragma :: Pragma -> Maybe Pragma
@@ -71,7 +75,7 @@ maybeViewPattern lhs = do
 
 -- | 'Aihc.Parser.Internal.Expr.texprParser'.
 texprParser :: P Expr
-texprParser = exprParser >>= maybeViewPattern
+texprParser = withSCCPragmas (exprParser >>= maybeViewPattern)
 
 -- | 'Aihc.Parser.Internal.Expr.exprInfixChainParser'.
 exprInfixChainParser :: P Expr -> P Expr
@@ -127,10 +131,7 @@ lexpParser = lexpParserWith NormalExprAtom
 
 -- | 'Aihc.Parser.Internal.Expr.lexpParserWith'.
 lexpParserWith :: AtomContext -> P Expr
-lexpParserWith atomContext =
-  withPragma sccPragma $ \case
-    Just pragma -> EPragma pragma <$> lexpParserWith atomContext
-    Nothing -> lexpBaseParser atomContext
+lexpParserWith atomContext = withSCCPragmas (lexpBaseParser atomContext)
 
 lexpBaseParser :: AtomContext -> P Expr
 lexpBaseParser atomContext = do
@@ -499,9 +500,16 @@ typedBindingOrSignatureParser typeSigParser = do
   if nextKind == Just TkReservedEquals || nextKind == Just TkReservedPipe
     then case names of
       [name] ->
-        DeclValue . PatternBind NoMultiplicityTag (PTypeSig (PVar name) ty) <$> equationRhsParser
+        DeclValue . PatternBind NoMultiplicityTag (PTypeSig (binderPattern name) ty) <$> equationRhsParser
       _ -> failHere
     else pure (DeclTypeSig names ty)
+  where
+    -- 'Aihc.Parser.Internal.Common.typedBinderPattern'.
+    binderPattern name
+      | isConLikeName conName = PCon conName [] []
+      | otherwise = PVar name
+      where
+        conName = qualifyName Nothing name
 
 -- | 'Aihc.Parser.Internal.Expr.localFunctionDeclParser'.
 localFunctionDeclParser :: P Decl
@@ -1317,7 +1325,12 @@ parenExprParser = withSpanAnn ESourceSpan $ do
       closedImmediately <- optionalTok TkSpecialRParen
       if closedImmediately
         then pure (ETuple Boxed [])
-        else try parseNegateParen <|> parseBoxedContent
+        else parsePragmaExpr <|> try parseNegateParen <|> parseBoxedContent
+
+    parsePragmaExpr =
+      withPragma sccPragma $ \case
+        Just pragma -> texprParser >>= finishBoxed . Just . EPragma pragma
+        Nothing -> failHere
 
     parseNegateParen = do
       minusTok <- minusTokenValueParser

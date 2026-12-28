@@ -66,15 +66,7 @@ comparisonTests =
 -- pretty-printer hides these defects from the oracle tests. Remove a fixture
 -- from this list when its defect is corrected.
 knownDifferences :: [FilePath]
-knownDifferences =
-  [ -- An SCC pragma applies to the first operand only, and not to the full
-    -- expression.
-    "Parens/scc-typesig.hs",
-    "pragma/scc-expression.hs",
-    -- The constructor in @C :: D = C@ is a variable pattern.
-    "ScopedTypeVariables/constructor-pattern-type-sig-equation.hs",
-    "TypeSignatureGuards/constructor-equation.hs"
-  ]
+knownDifferences = []
 
 checkModule :: FilePath -> Text -> Assertion
 checkModule name source =

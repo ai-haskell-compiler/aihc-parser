@@ -1,4 +1,4 @@
-extensions: [ExtendedLiterals]
+extensions: [BinaryLiterals, ExtendedLiterals]
 input: |
   0b1010#Int8
 ast: |-

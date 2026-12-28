@@ -1,0 +1,6 @@
+extensions: []
+input: |
+  0x1p4
+ast: |-
+  EApp (EInt 1 TInteger) (EVar "p4")
+status: pass

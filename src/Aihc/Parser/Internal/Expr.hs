@@ -73,6 +73,11 @@ exprOrPatternBindParser exprP rhsP bindCtor exprCtor = do
 -- | Report core:
 --
 -- > exp -> infixexp ['::' type]
+--
+-- An SCC pragma at the start applies to the full expression, with its
+-- operators and its type signature:
+--
+-- > exp -> '{-# SCC' label '#-}' exp
 exprParser :: TokParser Expr
 exprParser =
   exprParserWithTypeSigParser typeSignatureParser
@@ -80,14 +85,19 @@ exprParser =
 exprParserWithTypeSigParser :: TokParser Type -> TokParser Expr
 exprParserWithTypeSigParser typeSigParser =
   label "expression" $
-    exprCoreParserWithTypeSigParser typeSigParser
+    withSCCPragmas (exprCoreParserWithTypeSigParser typeSigParser)
 
-exprCoreParserWithoutTypeSig :: TokParser Expr
-exprCoreParserWithoutTypeSig = do
+-- | Parse the SCC pragmas before an expression. They apply to all that the
+-- parser of the expression takes.
+withSCCPragmas :: TokParser Expr -> TokParser Expr
+withSCCPragmas parser = do
   mSCC <- optionalHiddenPragma getSCCPragma
   case mSCC of
-    Just sccPragma -> EPragma sccPragma <$> exprCoreParserWithoutTypeSig
-    Nothing -> exprCoreParserWithoutTypeSigBody
+    Just sccPragma -> EPragma sccPragma <$> withSCCPragmas parser
+    Nothing -> parser
+
+exprCoreParserWithoutTypeSig :: TokParser Expr
+exprCoreParserWithoutTypeSig = withSCCPragmas exprCoreParserWithoutTypeSigBody
 
 -- | Report core:
 --
@@ -105,7 +115,7 @@ exprCoreParserWithTypeSigParser typeSigParser = do
   optionalSuffix
     (expectedTok TkReservedDoubleColon *> typeSigParser)
     ETypeSig
-    exprCoreParserWithoutTypeSig
+    exprCoreParserWithoutTypeSigBody
 
 -- | Parse the command-arrow LHS nonterminal from GHC's @exp_gen(infixexp)@
 -- grammar:
@@ -142,7 +152,7 @@ maybeViewPattern lhs = do
 -- inside delimited contexts such as parentheses @(…)@ and unboxed parens
 -- @(# … #)@.
 texprParser :: TokParser Expr
-texprParser = exprParser >>= maybeViewPattern
+texprParser = withSCCPragmas (exprParser >>= maybeViewPattern)
 
 ifExprParser :: TokParser Expr
 ifExprParser = do
@@ -288,11 +298,9 @@ lexpParser :: TokParser Expr
 lexpParser = lexpParserWith NormalExprAtom
 
 lexpParserWith :: AtomContext -> TokParser Expr
-lexpParserWith atomContext = do
-  mSCC <- optionalHiddenPragma getSCCPragma
-  case mSCC of
-    Just sccPragma -> EPragma sccPragma <$> lexpParserWith atomContext
-    Nothing -> lexpBaseParserWith atomContext (appExprParserWith (atomOrRecordExprParserWith atomContext))
+lexpParserWith atomContext =
+  withSCCPragmas $
+    lexpBaseParserWith atomContext (appExprParserWith (atomOrRecordExprParserWith atomContext))
 
 -- | Every block form starts with a distinct keyword and prefix negation with a
 -- minus token, so the next token decides which alternative can possibly match.
@@ -911,9 +919,16 @@ parenExprParser = withSpanAnn ESourceSpan $ do
     then pure (ETuple tupleFlavor [])
     else
       if tupleFlavor == Boxed
-        then MP.try (parseNegateParen closeTok) <|> parseBoxedContent closeTok
+        then parsePragmaExpr closeTok <|> MP.try (parseNegateParen closeTok) <|> parseBoxedContent closeTok
         else MP.try (parseUnboxedSumExprLeadingBars closeTok) <|> parseTupleOrParen tupleFlavor closeTok
   where
+    -- An SCC pragma applies to the full expression up to the comma or the
+    -- closing parenthesis. Thus the pragma cannot start a section.
+    parsePragmaExpr closeTok = do
+      sccPragma <- hiddenPragma "SCC pragma" getSCCPragma
+      expr <- texprParser
+      finishBoxed closeTok (Just (EPragma sccPragma expr))
+
     parseNegateParen closeTok = do
       minusTok <- minusTokenValueParser
       guard (parenNegateAllowed minusTok)
@@ -1359,10 +1374,8 @@ localTypeSigDeclsParser =
     typedBindingOrSignatureParser
       typeParser
       DeclTypeSig
-      ( \name ty -> do
-          rhs <- equationRhsParser
-          let pat = PTypeSig (PVar name) ty
-          pure (DeclValue (PatternBind NoMultiplicityTag pat rhs))
+      ( \name ty ->
+          DeclValue . PatternBind NoMultiplicityTag (typedBinderPattern name ty) <$> equationRhsParser
       )
       "local typed bindings with '=' or guards require exactly one binder"
 

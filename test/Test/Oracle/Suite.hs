@@ -16,6 +16,7 @@ import ExtensionSupport
   ( CaseMeta (..),
     Expected (..),
     Outcome (..),
+    caseEdition,
     caseSourcePath,
     evaluateCaseFromFile,
     evaluateCaseText,
@@ -72,7 +73,7 @@ assertTraceMatches meta source =
     config =
       defaultConfig
         { parserSourceName = caseSourcePath meta,
-          parserExtensions = Syntax.effectiveExtensions Syntax.Haskell2010Edition (caseExtensions meta)
+          parserExtensions = Syntax.effectiveExtensions (caseEdition meta) (caseExtensions meta)
         }
     showEntries = unwords . map showEntry . take 7
     showEntry entry =

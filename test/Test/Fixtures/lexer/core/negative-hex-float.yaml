@@ -1,5 +1,6 @@
 # Negative hex float with NegativeLiterals extension
 extensions:
+  - HexFloatLiterals
   - NegativeLiterals
 input: "-0x1p2"
 tokens:

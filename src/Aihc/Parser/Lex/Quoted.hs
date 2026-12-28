@@ -212,7 +212,7 @@ processMultilineString =
     . stripTrailingNewline
     . stripLeadingNewline
     . List.intercalate "\n"
-    . map blankToEmpty
+    . mapAfterFirst blankToEmpty
     . stripCommonIndent
     . map expandLeadingTabs
     . splitMultilineNewlines
@@ -249,11 +249,19 @@ stripCommonIndent :: [String] -> [String]
 stripCommonIndent lns =
   case mapMaybe indentOf nonBlank of
     [] -> lns
-    indents -> map (dropPrefix (minimum indents)) lns
+    indents -> mapAfterFirst (dropPrefix (minimum indents)) lns
   where
     nonBlank = filter (not . all isSpace) (drop 1 lns)
     indentOf s = Just (length (takeWhile isSpace s))
     dropPrefix = drop
+
+-- | Change each line but the first. The first line comes directly after the
+-- opening delimiter, so its white space is not indentation.
+mapAfterFirst :: (String -> String) -> [String] -> [String]
+mapAfterFirst f lns =
+  case lns of
+    [] -> []
+    firstLine : rest -> firstLine : map f rest
 
 blankToEmpty :: String -> String
 blankToEmpty s

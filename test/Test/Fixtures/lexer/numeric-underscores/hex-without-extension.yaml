@@ -1,8 +1,7 @@
-# Without NumericUnderscores, underscore should not be part of the literal
+# As in GHC, a literal with underscores is an error without NumericUnderscores
 extensions: []
 input: "0xff_00_00"
 tokens:
-  - 'TkInteger 255 TInteger'
-  - 'TkVarId "_00_00"'
+  - 'TkError "underscores in a number need the extension NumericUnderscores"'
   - 'TkEOF'
 status: pass

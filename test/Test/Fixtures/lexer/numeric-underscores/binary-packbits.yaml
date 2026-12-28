@@ -1,4 +1,5 @@
 extensions:
+  - BinaryLiterals
   - NumericUnderscores
 input: "0b1_11_01_0000_0_111"
 tokens:

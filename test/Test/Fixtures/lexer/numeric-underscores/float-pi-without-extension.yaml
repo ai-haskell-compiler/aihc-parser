@@ -1,8 +1,7 @@
-# Without NumericUnderscores, underscore should not be part of the literal
+# As in GHC, a literal with underscores is an error without NumericUnderscores
 extensions: []
 input: "3.141_592_653_589_793"
 tokens:
-  - 'TkFloat 3.141 TFractional'
-  - 'TkVarId "_592_653_589_793"'
+  - 'TkError "underscores in a number need the extension NumericUnderscores"'
   - 'TkEOF'
 status: pass
