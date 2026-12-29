@@ -987,10 +987,7 @@ contextItemParserWith typeParser typeAtomParser =
     unpromotedInfixOperatorParser =
       tokenSatisfy "type infix operator" $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op
-            | op /= "."
-                && op /= "!" ->
-                Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
+          TkVarSym op -> Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
           TkConSym op -> Just (mkNameAt tok Nothing NameConSym op, Unpromoted)
           TkQVarSym modName op ->
             Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
@@ -1058,10 +1055,7 @@ contextItemsParserWith typeParser typeAtomParser =
     constraintInfixOpStartParser =
       tokenSatisfy "constraint infix operator" $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op
-            | op /= "."
-                && op /= "!" ->
-                Just ()
+          TkVarSym _ -> Just ()
           TkConSym _ -> Just ()
           TkQVarSym _ _ -> Just ()
           TkQConSym _ _ -> Just ()

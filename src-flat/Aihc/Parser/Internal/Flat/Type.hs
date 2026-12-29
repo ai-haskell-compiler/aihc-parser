@@ -222,7 +222,7 @@ typeInfixOperatorParser =
         case lexTokenKind tok of
           TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":", Unpromoted)
           TkVarSym op
-            | op /= "." && op /= "!" && op /= "'" ->
+            | op /= "'" ->
                 Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
           TkConSym op -> Just (mkNameAt tok Nothing NameConSym op, Unpromoted)
           TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
@@ -240,9 +240,7 @@ typeInfixOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
           TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":", Promoted)
-          TkVarSym sym
-            | sym /= "." && sym /= "!" ->
-                Just (mkNameAt tok Nothing NameVarSym sym, Promoted)
+          TkVarSym sym -> Just (mkNameAt tok Nothing NameVarSym sym, Promoted)
           TkConSym sym -> Just (mkNameAt tok Nothing NameConSym sym, Promoted)
           TkQVarSym modQual sym -> Just (mkNameAt tok (Just modQual) NameVarSym sym, Promoted)
           TkQConSym modQual sym -> Just (mkNameAt tok (Just modQual) NameConSym sym, Promoted)
@@ -566,7 +564,7 @@ contextItemsParserWith mode =
 
     constraintInfixOpStart kind =
       case kind of
-        TkVarSym op -> op /= "." && op /= "!"
+        TkVarSym _ -> True
         TkConSym _ -> True
         TkQVarSym _ _ -> True
         TkQConSym _ _ -> True
@@ -653,9 +651,7 @@ contextItemParserWith mode =
     unpromotedInfixOperatorParser =
       tokenSatisfy $ \tok ->
         case lexTokenKind tok of
-          TkVarSym op
-            | op /= "." && op /= "!" ->
-                Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
+          TkVarSym op -> Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
           TkConSym op -> Just (mkNameAt tok Nothing NameConSym op, Unpromoted)
           TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
           TkQConSym modName op -> Just (mkNameAt tok (Just modName) NameConSym op, Unpromoted)

@@ -337,7 +337,7 @@ roleAnnotationDeclParser :: TokParser Decl
 roleAnnotationDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   expectedTok TkVarRole
-  typeName <- constructorUnqualifiedNameParser <|> parens constructorOperatorUnqualifiedNameParser
+  typeName <- constructorUnqualifiedNameParser <|> parens (constructorOperatorUnqualifiedNameParser <|> variableOperatorParser)
   roles <- MP.many roleParser
   pure $
     DeclRoleAnnotation
@@ -345,6 +345,14 @@ roleAnnotationDeclParser = withSpanAnn DeclSourceSpan $ do
         { roleAnnotationName = typeName,
           roleAnnotationRoles = roles
         }
+
+-- | An operator that is not a constructor operator, such as @+@ or @.@.
+variableOperatorParser :: TokParser UnqualifiedName
+variableOperatorParser =
+  tokenSatisfy "unqualified type operator" $ \tok ->
+    case lexTokenKind tok of
+      TkVarSym op -> Just (mkUnqualifiedNameAt tok NameVarSym op)
+      _ -> Nothing
 
 roleParser :: TokParser Role
 roleParser =

@@ -1068,7 +1068,7 @@ genTypeFamilyInstOperator =
 
 genFamilyInstVarOperator :: Gen Text
 genFamilyInstVarOperator =
-  suchThat genVarSym (`notElem` ["*", ".", "!", "'"])
+  suchThat genVarSym (`notElem` ["*", "'"])
 
 genFamilyInstConOperator :: Gen Text
 genFamilyInstConOperator =

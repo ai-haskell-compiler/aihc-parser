@@ -1826,11 +1826,16 @@ prettyTypeFamilyHead headForm headType params =
     TypeHeadPrefix -> [prettyType headType] <> map prettyTyVarBinder params
     TypeHeadInfix ->
       case (params, typeFamilyInfixAppView headType) of
-        ([lhs, rhs], Just (op, promoted, _, _)) ->
-          [ prettyTyVarBinder lhs,
-            (if promoted == Promoted then "'" else mempty) <> prettyNameInfixOp op,
-            prettyTyVarBinder rhs
-          ]
+        (lhs : rhs : tailParams, Just (op, promoted, _, _)) ->
+          let infixHead =
+                [ prettyTyVarBinder lhs,
+                  (if promoted == Promoted then "'" else mempty) <> prettyNameInfixOp op,
+                  prettyTyVarBinder rhs
+                ]
+           in case tailParams of
+                [] -> infixHead
+                -- As in @(f + g) x@.
+                _ -> parens (hsep infixHead) : map prettyTyVarBinder tailParams
         _ -> [prettyTypeFamilyInfix headType]
 
 prettyTypeFamilyLhs :: TypeHeadForm -> Type -> [Doc ann]

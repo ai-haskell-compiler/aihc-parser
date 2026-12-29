@@ -865,6 +865,14 @@ constructorOperatorUnqualifiedNameParser =
       TkReservedColon -> Just $! mkUnqualifiedNameAt tok NameConSym ":"
       _ -> Nothing
 
+-- | 'Aihc.Parser.Internal.Decl.variableOperatorParser'.
+variableOperatorParser :: P UnqualifiedName
+variableOperatorParser =
+  tokenSatisfy $ \tok ->
+    case lexTokenKind tok of
+      TkVarSym op -> Just $! mkUnqualifiedNameAt tok NameVarSym op
+      _ -> Nothing
+
 constructorNameParser :: P Name
 constructorNameParser =
   tokenSatisfy $ \tok ->
@@ -1045,7 +1053,7 @@ roleAnnotationDeclParser :: P Decl
 roleAnnotationDeclParser = withSpanAnn DeclSourceSpan $ do
   expectedTok TkKeywordType
   varIdTok "role"
-  typeName <- constructorUnqualifiedNameParser <|> parens constructorOperatorUnqualifiedNameParser
+  typeName <- constructorUnqualifiedNameParser <|> parens (constructorOperatorUnqualifiedNameParser <|> variableOperatorParser)
   roles <- many roleParser
   pure (DeclRoleAnnotation RoleAnnotation {roleAnnotationName = typeName, roleAnnotationRoles = roles})
   where
