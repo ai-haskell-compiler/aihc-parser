@@ -218,8 +218,10 @@ processMultilineString =
     . splitMultilineNewlines
     . collapseStringGaps
 
+-- | Remove the string gaps. An escaped backslash does not start or end a gap.
 collapseStringGaps :: String -> String
 collapseStringGaps [] = []
+collapseStringGaps ('\\' : '\\' : rest) = '\\' : '\\' : collapseStringGaps rest
 collapseStringGaps ('\\' : rest)
   | not (null ws), '\\' : rest'' <- rest' = collapseStringGaps rest''
   where

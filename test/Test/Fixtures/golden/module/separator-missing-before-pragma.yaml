@@ -1,0 +1,7 @@
+extensions: []
+input: |
+  module M where
+  f = 1 {-# INLINE f #-}
+ast: |-
+status: fail
+reason: a declaration and a pragma must have a separator between them

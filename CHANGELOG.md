@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Read a nested negation such as `(-(-(-a, b), c), d)` in linear time. Before, each level doubled the time.
 - Give each constructor pattern with arguments a source span. Before, a pattern without parentheses, such as `Just x` in a case alternative,
   had no span. A literal pattern in parentheses now also has the span of the literal.
+- Print a `case`, `do`, `\case`, `\cases`, or multi-way `if` without parentheses when it is the function of an application or of a type
+  application. This output needs `BlockArguments`, as for a block form that is an argument. The pretty-printer keeps each `EParen`.
 
 ### Fixed
 
@@ -48,6 +50,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Read a kind signature after a splice with a `;` as a context item, as in `(C, $(do { a; b }) :: k) => t`. The parsers made one tuple constraint.
 - Keep an `SCC` pragma after a spaced `-` in a tuple, a view pattern, or a left section when `LexicalNegation` is on,
   as in `(- {-# SCC x #-} a, b)`. The parsers removed the pragma.
+- Read an escaped backslash before white space in a multiline string correctly, as in `"""a\\   \\b"""`. The parsers read the white space
+  and the backslashes around it as a string gap. Thus they lost the white space.
+- Accept a block form as the function of an application when `BlockArguments` is on, as in `do { f } x` and `\case { A -> b } x`.
+  The parsers gave an error. With `TemplateHaskell`, they made the top-level splice `x`, without an error.
+- Reject a module without a separator between two declarations, or between a declaration and a pragma, as in `infixl 5 + x = 1` and
+  `{-# INLINE f #-} f = 1`. The parsers read two declarations. With `TemplateHaskell`, they read a part of a declaration as a splice, without an
+  error, if they could not read the full declaration.
 
 ## [12.0.0.0] - 2026-12-27
 

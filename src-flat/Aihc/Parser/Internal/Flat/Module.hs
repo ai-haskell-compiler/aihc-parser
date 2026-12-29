@@ -79,7 +79,7 @@ moduleParser = do
     -- second argument is the parts of the import section, the last part first.
     let items errs parts = do
           (importErrs, imports) <- recoverLeadingItems errs importDeclParser
-          (allErrs, decls) <- recoverItems importErrs declParser
+          (allErrs, decls) <- recoverItems importErrs declEnded declParser
           atImport <- nextTokenIs TkKeywordImport
           if atImport
             then items allErrs (imports : parts)
@@ -109,6 +109,15 @@ moduleParser = do
         }
     )
   where
+    -- GHC reads some pragmas as comments. No separator comes after them.
+    declEnded decl =
+      case decl of
+        DeclSourceSpan _ inner -> declEnded inner
+        DeclPragma pragma
+          | opensModuleBlock pragma -> atPragmaItemEnd
+          | otherwise -> pure True
+        _ -> atItemEnd
+
     isLanguagePragma p =
       case pragmaType p of
         PragmaLanguage _ -> True

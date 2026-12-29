@@ -1379,12 +1379,14 @@ prettyApp = prettyAppWith prettyExpr
 prettyAppWith :: (Expr -> Doc ann) -> Expr -> Doc ann
 prettyAppWith prettyFn expr =
   let (fn, args) = flattenApps expr
-   in prettyFn fn <> nest 2 (separatorAfter fn <> fillArguments args)
+   in functionIndent fn (prettyFn fn) <> nest 2 (separatorAfter fn <> fillArguments args)
   where
     -- Put as many arguments on a line as fit. After a function or an argument
     -- that ends with a layout block, start a new line: text on the same line
-    -- goes into the block. Only a @static@ function can end with a layout
-    -- block, because other block forms get parentheses.
+    -- goes into the block. If the function is a block form, its block gets
+    -- more indentation than the arguments. Thus the first argument closes the
+    -- block.
+    functionIndent fn = if endsWithLayoutBlock fn then nest 2 else id
     separatorAfter e = if endsWithLayoutBlock e then hardline else softline
     fillArguments [] = mempty
     fillArguments [arg] = prettyExpr arg

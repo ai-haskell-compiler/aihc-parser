@@ -143,6 +143,8 @@ module Aihc.Parser.Internal.Flat.Monad
     moduleBlockStart,
     recoverItems,
     recoverLeadingItems,
+    atItemEnd,
+    atPragmaItemEnd,
     multiWayIfBlock,
     peekRawTokenKind,
   )
@@ -152,7 +154,7 @@ import Aihc.Parser.Internal.Flat.Parser (Expected (..), label, lookAhead, region
 import Aihc.Parser.Internal.Flat.Parser qualified as P
 import Aihc.Parser.Internal.Flat.Tokens (Token, Tokens, afterBracketAt, atLineStartAt, bracketChange, classCloser, classPragma, classThenElse, classWhereIn, emptySpanAfter, emptySpanBefore, kindAt, layoutClassAt, lexTokenKind, lexTokenSpan, spanAt, spanBetween, startColAt, textAt, tokenCount, tokenIndex)
 import Aihc.Parser.Internal.Flat.Tokens qualified as Tokens
-import Aihc.Parser.Internal.Testing (LexTokenKind (..))
+import Aihc.Parser.Internal.Testing (LexTokenKind (..), opensModuleBlock)
 import Aihc.Parser.Syntax
   ( Extension (NondecreasingIndentation),
     ExtensionSet,
@@ -1238,8 +1240,11 @@ type ItemErrors = [(Int, ParseFailure)]
 -- error and continues at the next item of the block ('skipToNextItem'). The
 -- first argument is the errors before the items.
 --
--- An item can end before a token that cannot come next, as in @f = 1 )@. Then
--- the item stays, and the error is at the token.
+-- A separator or the end of the block must come after each item. The last
+-- argument tells if there is one after the given item: see 'atItemEnd'. If a
+-- different token comes after an item, as in @f = 1 )@ or @import A B@, the
+-- item stays, the error is at the token, and the parser continues at the next
+-- item.
 --
 -- Use this function only for a block that is not in a 'try' or a
 -- 'lookAhead': there, a failure is possibly not an error of the input. The
@@ -1252,20 +1257,24 @@ type ItemErrors = [(Int, ParseFailure)]
 -- An import can come after items that all failed, as in @imprt A@ before
 -- @import B@. Then the items end before the import, thus the caller can read
 -- the import. In all other cases, the items end at the end of the block.
-recoverItems :: ItemErrors -> P a -> P (ItemErrors, [a])
+recoverItems :: ItemErrors -> (a -> P Bool) -> P a -> P (ItemErrors, [a])
 recoverItems = recoverItemsWith False
 {-# INLINE recoverItems #-}
 
 -- | The same as 'recoverItems', but the items also end at a token that cannot
--- start an item.
---
--- A separator or the end of the block must come after each item. If a
--- different token comes after an item, as in @import A B@, the error is at
--- the token, and the parser continues at the next item. Without this rule, the
--- items would end at the token, and the caller would read it as the start of
--- a declaration.
+-- start an item. A pragma that is a token for GHC is such a token.
 recoverLeadingItems :: ItemErrors -> P a -> P (ItemErrors, [a])
-recoverLeadingItems = recoverItemsWith True
+recoverLeadingItems errs item =
+  recoverItemsWith True errs (const atItemEnd) $ do
+    atPragma <- tokenPragmaPending
+    if atPragma then failHere else item
+  where
+    tokenPragmaPending = do
+      i <- tokIndex
+      env <- P.ask
+      if i < envCount env && isPragmaAt env i
+        then any (opensModuleBlock . snd) <$> pendingPragmaIndices
+        else pure False
 {-# INLINE recoverLeadingItems #-}
 
 -- | The result of one item of 'recoverItemsWith'.
@@ -1274,21 +1283,28 @@ data ItemResult a
   | -- | The item failed. The fields are those of the handler of 'P.recover'.
     ItemFailed !Int !Int Expected
 
-recoverItemsWith :: Bool -> ItemErrors -> P a -> P (ItemErrors, [a])
-recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
+recoverItemsWith :: Bool -> ItemErrors -> (a -> P Bool) -> P a -> P (ItemErrors, [a])
+recoverItemsWith stopAtOtherItem errs0 itemEnded item = go errs0 []
   where
     go errs acc = do
       skipSemicolons
       result <- P.recover (ItemParsed <$> item) (\j far expected -> pure (ItemFailed j far expected))
       case result of
-        ItemParsed parsed
-          | stopAtOtherItem -> do
-              ended <- atItemEnd
-              next <- if ended then pure (Just errs) else skipToNextItem True 0 ExpectedUnknown errs
+        ItemParsed parsed -> do
+          ended <- itemEnded parsed
+          if ended
+            then go errs (parsed : acc)
+            else do
+              end <- tokIndex
+              next <- skipToNextItem stopAtOtherItem 0 ExpectedUnknown errs
               case next of
-                Nothing -> pure (errs, reverse (parsed : acc))
                 Just errs' -> go errs' (parsed : acc)
-          | otherwise -> go errs (parsed : acc)
+                Nothing -> do
+                  -- Only a pragma comes between the item and the end of the
+                  -- block.
+                  env <- P.ask
+                  let err = unexpectedToken (envTokens env) end (Expected "end of declaration")
+                  pure ((end, err) : errs, reverse (parsed : acc))
         ItemFailed j far expected -> do
           start <- tokIndex
           next <-
@@ -1309,11 +1325,13 @@ recoverItemsWith stopAtOtherItem errs0 item = go errs0 []
 -- separator, the @}@ of explicit braces or the end of the input, or the next
 -- token starts a new item of the block or closes the block. A closing bracket
 -- does not complete an item, although the token primitives do not see it.
+--
+-- GHC reads some pragmas as comments, thus the search steps over them. Each
+-- other pragma is an item.
 atItemEnd :: P Bool
 atItemEnd = do
   i <- tokIndex
   env <- P.ask
-  grant <- P.get
   let ends j =
         case kindAtIndex env j of
           TkEOF -> True
@@ -1323,9 +1341,23 @@ atItemEnd = do
                 atLineStartAt (envTokens env) j
                   && colAtIndex env j <= indent
                   && layoutClassAt (envTokens env) j /= classCloser
-                  || isPragmaAt env j && ends (j + 1)
-            | otherwise -> kind == TkSpecialRBrace || isPragmaAt env j && ends (j + 1)
-  pure $! ends (max i (grantIndex grant))
+                  || isCommentKind kind && ends (j + 1)
+            | otherwise -> kind == TkSpecialRBrace || isCommentKind kind && ends (j + 1)
+      isCommentKind kind =
+        case kind of
+          TkPragma pragma -> not (opensModuleBlock pragma)
+          _ -> False
+  pure $! ends i
+
+-- | 'atItemEnd' after an item that is a pragma. The parser possibly took the
+-- separator before the pragma: see 'skipPendingPragma'.
+atPragmaItemEnd :: P Bool
+atPragmaItemEnd = do
+  i <- tokIndex
+  env <- P.ask
+  if i > 0 && kindAtIndex env (i - 1) == TkSpecialSemicolon
+    then pure True
+    else atItemEnd
 
 -- | Go from the start of an item that failed to the next item of the block of
 -- the module. The arguments are whether the item is an import, the index of the

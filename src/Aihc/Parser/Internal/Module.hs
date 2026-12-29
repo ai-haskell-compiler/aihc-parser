@@ -15,9 +15,11 @@ import Aihc.Parser.Internal.Common
   ( TokParser,
     closeAndExpectRBrace,
     consumedSpan,
+    discardTok,
     eofTok,
     expectedTok,
     lazy,
+    nextTokenIs,
     optionalTok,
     peekTokenMaybe,
     skipSemicolons,
@@ -26,9 +28,10 @@ import Aihc.Parser.Internal.Common
 import Aihc.Parser.Internal.Decl (declParser)
 import Aihc.Parser.Internal.Import (importDeclParser, languagePragmaParser, moduleHeaderParser)
 import Aihc.Parser.Lex (LexTokenKind (..), lexTokenKind)
-import Aihc.Parser.Syntax.Core (Decl, ImportDecl, Module (..))
+import Aihc.Parser.Lex.Pragmas (opensModuleBlock)
+import Aihc.Parser.Syntax.Core (Decl (..), ImportDecl, Module (..))
 import Aihc.Parser.Types (ParserWarning, TokStream (..), TokenWarnings (..))
-import Control.Monad (void, when)
+import Control.Monad (unless, void, when)
 import Data.Maybe (isJust)
 import Text.Megaparsec qualified as MP
 
@@ -83,35 +86,80 @@ moduleParserWithWarnings = do
     )
 
 importDeclsWithRecovery :: TokParser [ImportDecl]
-importDeclsWithRecovery = recoverDeclLike (importDeclParser <* importEnd)
+importDeclsWithRecovery = recoverDeclLike $ do
+  -- A pragma that is a token for GHC is a declaration. It ends the imports.
+  atPragma <- tokenPragmaPending
+  if atPragma then MP.empty else importDeclParser <* itemEnd
+
+declsWithRecovery :: TokParser [Decl]
+declsWithRecovery = recoverDeclLike $ do
+  decl <- declParser
+  -- GHC reads some pragmas as comments. No separator comes after them.
+  unless (isCommentDecl decl) itemEnd
+  pure decl
   where
-    -- An import and the next item must have a separator between them. The
-    -- layout algorithm gives a virtual separator for a new line. If there is a
-    -- different token after the import, the import stays, and the parser
-    -- continues at the next item.
-    importEnd = MP.withRecovery (\err -> MP.registerParseError err *> skipUntilDeclBoundary) $ do
+    isCommentDecl decl =
+      case decl of
+        DeclSourceSpan _ inner -> isCommentDecl inner
+        DeclPragma pragma -> not (opensModuleBlock pragma)
+        _ -> False
+
+-- | An import or a declaration and the next item must have a separator between
+-- them. The layout algorithm gives a virtual separator for a new line. If there
+-- is a different token after the item, the item stays, and the parser
+-- continues at the next item.
+itemEnd :: TokParser ()
+itemEnd = do
+  atPragma <- tokenPragmaPending
+  if atPragma
+    then -- The pragma is the next item. Thus the parser does not skip it.
+      MP.withRecovery MP.registerParseError (fail "a pragma must have a separator before it")
+    else MP.withRecovery (\err -> MP.registerParseError err *> skipToItemEnd 0) $ do
       next <- fmap lexTokenKind <$> peekTokenMaybe
       case next of
         Just TkSpecialSemicolon -> pure ()
         Just TkSpecialRBrace -> pure ()
         _ -> eofTok
 
-declsWithRecovery :: TokParser [Decl]
-declsWithRecovery = recoverDeclLike declParser
+-- | Skip the tokens up to the semicolon or the brace that ends the current
+-- item. The argument is the number of open blocks in the skipped tokens.
+skipToItemEnd :: Int -> TokParser ()
+skipToItemEnd depth = do
+  next <- fmap lexTokenKind <$> peekTokenMaybe
+  case next of
+    Just TkSpecialLBrace -> MP.anySingle *> skipToItemEnd (depth + 1)
+    Just TkSpecialRBrace | depth > 0 -> MP.anySingle *> skipToItemEnd (depth - 1)
+    Just kind
+      | kind /= TkEOF && (depth > 0 || (kind /= TkSpecialSemicolon && kind /= TkSpecialRBrace)) ->
+          MP.anySingle *> skipToItemEnd depth
+    _ -> pure ()
+
+-- | 'True' if a pragma that is a token for GHC comes before the next token.
+tokenPragmaPending :: TokParser Bool
+tokenPragmaPending = any (opensModuleBlock . snd) . tokStreamPendingPragmas . MP.stateInput <$> MP.getParserState
+
+-- | Skip the semicolons before an item. Stop at a pragma that is a token for
+-- GHC. The pragma is an item, thus the semicolon after it ends the pragma.
+skipItemSemicolons :: TokParser ()
+skipItemSemicolons = do
+  atPragma <- tokenPragmaPending
+  unless atPragma $ do
+    found <- nextTokenIs TkSpecialSemicolon
+    when found (discardTok TkSpecialSemicolon *> skipItemSemicolons)
 
 recoverDeclLike :: TokParser a -> TokParser [a]
 recoverDeclLike parser = go []
   where
     go acc = do
-      skipSemicolons
+      skipItemSemicolons
       step <- MP.withRecovery recoverParseError parseStep
       case step of
         RecoverDone -> pure (reverse acc)
         RecoverParsed parsed -> do
-          skipSemicolons
+          skipItemSemicolons
           go (parsed : acc)
         RecoverFailed -> do
-          skipSemicolons
+          skipItemSemicolons
           go acc
 
     parseStep = do

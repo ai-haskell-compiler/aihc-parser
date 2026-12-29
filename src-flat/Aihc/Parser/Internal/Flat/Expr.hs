@@ -138,13 +138,20 @@ lexpBaseParser atomContext = do
   tok <- peekTokenOf "expression"
   case lexTokenKind tok of
     kind
-      | Just blockParser <- lexpBlockParserForToken atomContext kind -> blockParser
+      | Just blockParser <- lexpBlockParserForToken atomContext kind ->
+          blockOrAppParser blockParser (appExprParserWithToken atomContext tok)
     TkVarSym "-" -> negateOrApp
     TkMinusOperator -> negateOrApp
     TkPrefixMinus -> negateOrApp
     _ -> appExprParserWithToken atomContext tok
   where
     negateOrApp = try negateExprParser <|> appExprParserWith atomContext
+
+-- | 'Aihc.Parser.Internal.Expr.blockOrAppParser'.
+blockOrAppParser :: P Expr -> P Expr -> P Expr
+blockOrAppParser blockParser appParser = do
+  blockArgsEnabled <- isExtensionEnabled BlockArguments
+  if blockArgsEnabled then appParser else blockParser
 
 -- | 'Aihc.Parser.Internal.Expr.lexpBlockParser'.
 lexpBlockParser :: P Expr
@@ -978,7 +985,7 @@ negateExprParser = withSpanAnn ESourceSpan $ do
 
 -- | 'Aihc.Parser.Internal.Expr.negateOperandParser'.
 negateOperandParser :: P Expr
-negateOperandParser = lexpBlockParser <|> appExprParser
+negateOperandParser = blockOrAppParser lexpBlockParser appExprParser <|> appExprParser
 
 minusTokenValueParser :: P Token
 minusTokenValueParser =
@@ -1610,7 +1617,7 @@ compTransformExprParser = label "expression" $
     compTransformLexpParser = do
       kind <- lexTokenKind <$> peekToken
       case lexpBlockParserForToken NormalExprAtom kind of
-        Just blockParser -> blockParser
+        Just blockParser -> blockOrAppParser blockParser appExprParser
         Nothing -> try negateExprParser <|> appExprParser
 
 compGenOrGuardParser :: P CompStmt
