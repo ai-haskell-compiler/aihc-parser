@@ -290,9 +290,7 @@ typeInfixOperatorParser =
         case lexTokenKind tok of
           TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":", Unpromoted)
           TkVarSym op
-            | op /= "."
-                && op /= "!"
-                && op /= "'" ->
+            | op /= "'" ->
                 Just (mkNameAt tok Nothing NameVarSym op, Unpromoted)
           TkConSym op -> Just (mkNameAt tok Nothing NameConSym op, Unpromoted)
           TkQVarSym modName op -> Just (mkNameAt tok (Just modName) NameVarSym op, Unpromoted)
@@ -322,9 +320,7 @@ typeInfixOperatorParser =
       tokenSatisfy "promoted type infix operator" $ \tok ->
         case lexTokenKind tok of
           TkReservedColon -> Just (mkNameAt tok Nothing NameConSym ":", Promoted)
-          TkVarSym sym
-            | sym /= "." && sym /= "!" ->
-                Just (mkNameAt tok Nothing NameVarSym sym, Promoted)
+          TkVarSym sym -> Just (mkNameAt tok Nothing NameVarSym sym, Promoted)
           TkConSym sym -> Just (mkNameAt tok Nothing NameConSym sym, Promoted)
           TkQVarSym modQual sym -> Just (mkNameAt tok (Just modQual) NameVarSym sym, Promoted)
           TkQConSym modQual sym -> Just (mkNameAt tok (Just modQual) NameConSym sym, Promoted)

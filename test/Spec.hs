@@ -895,7 +895,7 @@ test_flatRarePragmas = do
       "{-# INLINE f #-} import A\n",
       "module M where { import B; {-# INLINE f #-} import A }\n",
       -- A part of a declaration is not a splice.
-      "data T = A (f . 1)\n",
+      "data T = A (f . 1.5)\n",
       "f = do { a } b\n",
       "infixl 5 + x = 1\n"
     ]

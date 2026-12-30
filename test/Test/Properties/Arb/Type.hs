@@ -89,7 +89,7 @@ genTypeInfix :: Gen Type
 genTypeInfix = do
   lhs <- genType
   rhs <- genType
-  op <- genConName
+  op <- oneof [genConName, qualifyName Nothing . mkUnqualifiedName NameVarSym <$> elements [".", "!", "+"]]
   pure (TInfix lhs op Unpromoted rhs)
 
 genTypeFun :: Gen Type

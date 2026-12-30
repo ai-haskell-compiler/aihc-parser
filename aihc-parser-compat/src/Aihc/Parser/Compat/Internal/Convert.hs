@@ -779,7 +779,10 @@ familyLhsParts form lhs =
 prefixFamilyLhs :: A.Type -> (A.Name, [A.Type], LexicalFixity)
 prefixFamilyLhs lhs =
   let (fun, args) = typeAppSpine lhs
-   in (typeHeadName fun, args, Prefix)
+   in case fun of
+        -- An operator head in parentheses, as in @(f + g) x@.
+        A.TInfix left name _ right -> (name, left : right : args, Infix)
+        _ -> (typeHeadName fun, args, Prefix)
 
 inferTypeHeadForm :: A.Type -> A.TypeHeadForm
 inferTypeHeadForm ty =

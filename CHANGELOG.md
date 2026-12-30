@@ -57,6 +57,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reject a module without a separator between two declarations, or between a declaration and a pragma, as in `infixl 5 + x = 1` and
   `{-# INLINE f #-} f = 1`. The parsers read two declarations. With `TemplateHaskell`, they read a part of a declaration as a splice, without an
   error, if they could not read the full declaration.
+- Accept the type operators `.` and `!`, as in `f :: (f . g) a` and `f :: a ! b`. The parsers gave an error. A `!` with white space before it
+  and no white space after it is still a strictness annotation.
+- Print all parameters of a type family with an infix head and more than two parameters, as in `type family (f + g) x`.
+  The pretty-printer printed `type family f + g`.
+- Accept a role annotation for an operator that does not start with `:`, as in `type role (+) nominal nominal`. The parsers gave an error.
 
 ## [12.0.0.0] - 2026-12-27
 

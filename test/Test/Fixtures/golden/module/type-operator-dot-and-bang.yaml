@@ -1,0 +1,6 @@
+extensions: [TypeOperators]
+input: |
+  f :: a . b ! c -> d
+ast: |-
+  Module {[DeclTypeSig ["f"] (TFun (TInfix (TVar "a") "." (TInfix (TVar "b") "!" (TVar "c"))) (TVar "d"))]}
+status: pass
