@@ -410,6 +410,7 @@ buildTests = do
             testCase "inserts required parentheses" test_parenthesesInsertion,
             testCase "parses TH type quotes before constrained expression signatures" test_thTypeQuoteBeforeConstraintExprSig,
             testCase "parenthesizes view expressions ending with applied type signatures" test_viewExprAppliedTypeSigParens,
+            testCase "parenthesizes the kinds of binders in declaration heads" test_declHeadBinderKindParens,
             testCase "parenthesizes multi-way if view expressions ending with type signatures in decls" test_viewExprMultiWayIfTypeSigParens,
             testCase "parenthesizes infix view expressions in lambda-cases" test_viewExprInfixLambdaCasesParens,
             testCase "leaves block infix lhs view expressions bare" test_viewExprBlockInfixLhsNoParens,
@@ -2946,6 +2947,24 @@ test_viewExprAppliedTypeSigParens = do
          -> C)
         """
   assertParsedStrippedPatternShapeRoundTrip config source
+
+test_declHeadBinderKindParens :: Assertion
+test_declHeadBinderKindParens =
+  mapM_
+    (assertParsedStrippedDeclShapeRoundTrip defaultConfig {parserExtensions = requiredExtensions})
+    [ "data T (a :: F (G b)) = C",
+      "data (a :: F (G b)) :+: (c :: F (G d)) = C",
+      "newtype T (a :: F (G b)) = C a",
+      "type T (a :: F (G b)) = a",
+      "class C (a :: F (G b))",
+      "type family T (a :: F (G b))",
+      "data family T (a :: F (G b))",
+      "type family T a where { forall (a :: F (G b)). T a = a }",
+      "type instance forall (a :: F (G b)). T a = a",
+      "data instance forall (a :: F (G b)). T a = C",
+      "instance forall (a :: F (G b)). C a",
+      "deriving instance forall (a :: F (G b)). C (T a)"
+    ]
 
 test_viewExprMultiWayIfTypeSigParens :: Assertion
 test_viewExprMultiWayIfTypeSigParens = do

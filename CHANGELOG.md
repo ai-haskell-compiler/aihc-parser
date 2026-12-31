@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Print the necessary parentheses in the kind of a type variable binder of a declaration. This applies to the head of a `data`, `newtype`, `type`,
+  `class`, or family declaration, and to the `forall` of an instance or of a type family equation. Before, `(a :: F (G b))` without its `TParen`
+  printed as `(a :: F G b)`.
 - Apply an `SCC` pragma at the start of an expression to the full expression. In `{-# SCC x #-} f $ y` and `{-# SCC x #-} y :: T`,
   the pragma applied to the first operand only. The pretty-printer adds the parentheses that this rule makes necessary.
 - Make a constructor pattern for the constructor in a binding with a type signature, as in `C :: T = e`. The parsers made a variable pattern.
