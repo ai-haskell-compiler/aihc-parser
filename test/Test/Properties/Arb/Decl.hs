@@ -1181,7 +1181,7 @@ genDeclStandaloneKindSig :: Gen Decl
 genDeclStandaloneKindSig = DeclStandaloneKindSig <$> genConUnqualifiedName <*> genType
 
 genSimpleTyVarBinder :: Gen TyVarBinder
-genSimpleTyVarBinder = TyVarBinder noSourceSpan <$> genVarId <*> pure Nothing <*> pure TyVarBSpecified <*> pure TyVarBVisible
+genSimpleTyVarBinder = TyVarBinder noSourceSpan <$> genVarId <*> frequency [(4, pure Nothing), (1, Just <$> genType)] <*> pure TyVarBSpecified <*> pure TyVarBVisible
 
 -- | Generate simple type variable binders (0-2 params).
 genSimpleTyVarBinders :: Gen [TyVarBinder]

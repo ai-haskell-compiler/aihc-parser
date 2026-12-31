@@ -642,7 +642,7 @@ addDeclParens decl =
     DeclFixity {} -> decl
     DeclRoleAnnotation {} -> decl
     DeclTypeSyn synDecl ->
-      DeclTypeSyn (synDecl {typeSynBody = addTypeParens (typeSynBody synDecl)})
+      DeclTypeSyn (synDecl {typeSynHead = addBinderHeadParens (typeSynHead synDecl), typeSynBody = addTypeParens (typeSynBody synDecl)})
     DeclData dataDecl -> DeclData (addDataDeclParens dataDecl)
     DeclTypeData dataDecl -> DeclTypeData (addDataDeclParens dataDecl)
     DeclNewtype newtypeDecl -> DeclNewtype (addNewtypeDeclParens newtypeDecl)
@@ -790,6 +790,7 @@ addDataDeclParens decl =
   decl
     { dataDeclCTypePragma = fmap stripPragmaRawText (dataDeclCTypePragma decl),
       dataDeclContext = addContextConstraints (dataDeclContext decl),
+      dataDeclHead = addBinderHeadParens (dataDeclHead decl),
       dataDeclKind = fmap addSignatureTypeParens (dataDeclKind decl),
       dataDeclConstructors = map addDataConDeclParens (dataDeclConstructors decl),
       dataDeclDeriving = map addDerivingClauseParens (dataDeclDeriving decl)
@@ -800,6 +801,7 @@ addNewtypeDeclParens decl =
   decl
     { newtypeDeclCTypePragma = fmap stripPragmaRawText (newtypeDeclCTypePragma decl),
       newtypeDeclContext = addContextConstraints (newtypeDeclContext decl),
+      newtypeDeclHead = addBinderHeadParens (newtypeDeclHead decl),
       newtypeDeclKind = fmap addSignatureTypeParens (newtypeDeclKind decl),
       newtypeDeclConstructor = fmap addDataConDeclParens (newtypeDeclConstructor decl),
       newtypeDeclDeriving = map addDerivingClauseParens (newtypeDeclDeriving decl)
@@ -978,6 +980,7 @@ addClassDeclParens :: ClassDecl -> ClassDecl
 addClassDeclParens decl =
   decl
     { classDeclContext = fmap addContextConstraints (classDeclContext decl),
+      classDeclHead = addBinderHeadParens (classDeclHead decl),
       classDeclItems = map addClassItemParens (classDeclItems decl)
     }
 
@@ -997,7 +1000,8 @@ addClassItemParens item =
 addInstanceDeclParens :: InstanceDecl -> InstanceDecl
 addInstanceDeclParens decl =
   decl
-    { instanceDeclContext = addContextConstraints (instanceDeclContext decl),
+    { instanceDeclForall = map addTyVarBinderParens (instanceDeclForall decl),
+      instanceDeclContext = addContextConstraints (instanceDeclContext decl),
       instanceDeclHead = addSignatureTypeParens (instanceDeclHead decl),
       instanceDeclItems = map addInstanceItemParens (instanceDeclItems decl)
     }
@@ -1017,6 +1021,7 @@ addStandaloneDerivingParens :: StandaloneDerivingDecl -> StandaloneDerivingDecl
 addStandaloneDerivingParens decl =
   decl
     { standaloneDerivingStrategy = fmap addDerivingStrategyParens (standaloneDerivingStrategy decl),
+      standaloneDerivingForall = map addTyVarBinderParens (standaloneDerivingForall decl),
       standaloneDerivingContext = addContextConstraints (standaloneDerivingContext decl),
       standaloneDerivingHead = addSignatureTypeParens (standaloneDerivingHead decl)
     }
@@ -1032,6 +1037,7 @@ addTypeFamilyDeclParens tf =
   tf
     { typeFamilyDeclExplicitFamilyKeyword = typeFamilyDeclExplicitFamilyKeyword tf,
       typeFamilyDeclHead = addSignatureTypeParens (typeFamilyDeclHead tf),
+      typeFamilyDeclParams = map addTyVarBinderParens (typeFamilyDeclParams tf),
       typeFamilyDeclResultSig = fmap addTypeFamilyResultSigParens (typeFamilyDeclResultSig tf),
       typeFamilyDeclEquations = fmap (map addTypeFamilyEqParens) (typeFamilyDeclEquations tf)
     }
@@ -1046,20 +1052,23 @@ addTypeFamilyResultSigParens sig =
 addTypeFamilyEqParens :: TypeFamilyEq -> TypeFamilyEq
 addTypeFamilyEqParens eq =
   eq
-    { typeFamilyEqLhs = addTypeFamilyLhsParens (typeFamilyEqHeadForm eq) (typeFamilyEqLhs eq),
+    { typeFamilyEqForall = map addTyVarBinderParens (typeFamilyEqForall eq),
+      typeFamilyEqLhs = addTypeFamilyLhsParens (typeFamilyEqHeadForm eq) (typeFamilyEqLhs eq),
       typeFamilyEqRhs = addTypeFamilyRhsParens (typeFamilyEqRhs eq)
     }
 
 addDataFamilyDeclParens :: DataFamilyDecl -> DataFamilyDecl
 addDataFamilyDeclParens df =
   df
-    { dataFamilyDeclKind = fmap addSignatureTypeParens (dataFamilyDeclKind df)
+    { dataFamilyDeclHead = addBinderHeadParens (dataFamilyDeclHead df),
+      dataFamilyDeclKind = fmap addSignatureTypeParens (dataFamilyDeclKind df)
     }
 
 addTypeFamilyInstParens :: TypeFamilyInst -> TypeFamilyInst
 addTypeFamilyInstParens tfi =
   tfi
-    { typeFamilyInstLhs = addTypeFamilyLhsParens (typeFamilyInstHeadForm tfi) (typeFamilyInstLhs tfi),
+    { typeFamilyInstForall = map addTyVarBinderParens (typeFamilyInstForall tfi),
+      typeFamilyInstLhs = addTypeFamilyLhsParens (typeFamilyInstHeadForm tfi) (typeFamilyInstLhs tfi),
       typeFamilyInstRhs = addTypeFamilyRhsParens (typeFamilyInstRhs tfi)
     }
 
@@ -1084,7 +1093,8 @@ addTypeFamilyRhsParens = addTypeParens
 addDataFamilyInstParens :: DataFamilyInst -> DataFamilyInst
 addDataFamilyInstParens dfi =
   dfi
-    { dataFamilyInstHead = addDataFamilyInstHeadParens (isJust (dataFamilyInstKind dfi)) (dataFamilyInstHead dfi),
+    { dataFamilyInstForall = map addTyVarBinderParens (dataFamilyInstForall dfi),
+      dataFamilyInstHead = addDataFamilyInstHeadParens (isJust (dataFamilyInstKind dfi)) (dataFamilyInstHead dfi),
       dataFamilyInstKind = fmap addSignatureTypeParens (dataFamilyInstKind dfi),
       dataFamilyInstConstructors = map addDataConDeclParens (dataFamilyInstConstructors dfi),
       dataFamilyInstDeriving = map addDerivingClauseParens (dataFamilyInstDeriving dfi)
@@ -1691,6 +1701,14 @@ addArrowKindParens (ArrowExplicit ty) = ArrowExplicit (addSignatureTypeParens ty
 addTyVarBinderParens :: TyVarBinder -> TyVarBinder
 addTyVarBinderParens tvb =
   tvb {tyVarBinderKind = fmap addSignatureTypeParens (tyVarBinderKind tvb)}
+
+-- | Add parentheses to the kinds of the binders in the head of a declaration.
+addBinderHeadParens :: BinderHead name -> BinderHead name
+addBinderHeadParens head' =
+  case head' of
+    PrefixBinderHead name params -> PrefixBinderHead name (map addTyVarBinderParens params)
+    InfixBinderHead lhs name rhs params ->
+      InfixBinderHead (addTyVarBinderParens lhs) name (addTyVarBinderParens rhs) (map addTyVarBinderParens params)
 
 -- | Process the body of a TForall. The forall body is parsed by
 -- 'typeParser'. A bare kind signature usually changes attachment:
