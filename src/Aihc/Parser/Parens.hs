@@ -837,7 +837,7 @@ addDataConDeclParens con =
     RecordCon forallVars constraints name fields ->
       RecordCon (map addTyVarBinderParens forallVars) (addContextConstraints constraints) name (map addRecordFieldDeclParens fields)
     GadtCon forallBinders constraints names body ->
-      GadtCon forallBinders (addContextConstraints constraints) names (addGadtBodyParens body)
+      GadtCon (map addTelescopeParens forallBinders) (addContextConstraints constraints) names (addGadtBodyParens body)
     TupleCon forallVars constraints flavor fields ->
       TupleCon (map addTyVarBinderParens forallVars) (addContextConstraints constraints) flavor (map addPrefixConBangTypeParens fields)
     UnboxedSumCon forallVars constraints pos arity field ->
@@ -1616,7 +1616,7 @@ addTypeTopLevelParens (TImplicitParam name inner) =
 addTypeTopLevelParens (TKindSig ty kind) = TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty) (addTypeTopLevelParens kind)
 addTypeTopLevelParens (TForall telescope inner) =
   TForall
-    (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
+    (addTelescopeParens telescope)
     (addForallBodyParens inner)
 addTypeTopLevelParens (TExists binders inner) =
   TExists (map addTyVarBinderParens binders) (addForallBodyParens inner)
@@ -1630,7 +1630,7 @@ addStandaloneKindSigParens :: Type -> Type
 addStandaloneKindSigParens (TSourceSpan ann sub) = TSourceSpan ann (addStandaloneKindSigParens sub)
 addStandaloneKindSigParens (TForall telescope inner) =
   TForall
-    (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
+    (addTelescopeParens telescope)
     (addForallBodyParens inner)
 addStandaloneKindSigParens ty = addTypeTopLevelParens ty
 
@@ -1656,7 +1656,7 @@ addSignatureTypeParensShared ctx prec ty =
           wrapTy
             (prec > 0)
             ( TForall
-                (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
+                (addTelescopeParens telescope)
                 (addForallBodyParens inner)
             )
         TExists binders inner ->
@@ -1702,6 +1702,11 @@ addTyVarBinderParens :: TyVarBinder -> TyVarBinder
 addTyVarBinderParens tvb =
   tvb {tyVarBinderKind = fmap addSignatureTypeParens (tyVarBinderKind tvb)}
 
+-- | Add the necessary parentheses to the kinds of the binders of a @forall@.
+addTelescopeParens :: ForallTelescope -> ForallTelescope
+addTelescopeParens telescope =
+  telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)}
+
 -- | Add parentheses to the kinds of the binders in the head of a declaration.
 addBinderHeadParens :: BinderHead name -> BinderHead name
 addBinderHeadParens head' =
@@ -1745,7 +1750,7 @@ addContextBodyParens ty =
   case ty of
     TForall telescope inner ->
       TForall
-        (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
+        (addTelescopeParens telescope)
         (addContextBodyParens inner)
     TExists binders inner ->
       TExists (map addTyVarBinderParens binders) (addContextBodyParens inner)
@@ -1771,7 +1776,7 @@ addTypeDelimitedParens (TKindSig ty kind) =
   TKindSig (addSignatureTypeParensShared CtxTypeAtom 0 ty) (addSignatureTypeParensShared CtxTypeAtom 0 kind)
 addTypeDelimitedParens (TForall telescope inner) =
   TForall
-    (telescope {forallTelescopeBinders = map addTyVarBinderParens (forallTelescopeBinders telescope)})
+    (addTelescopeParens telescope)
     (addForallBodyParens inner)
 addTypeDelimitedParens (TExists binders inner) =
   TExists (map addTyVarBinderParens binders) (addForallBodyParens inner)

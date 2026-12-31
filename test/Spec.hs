@@ -2963,7 +2963,9 @@ test_declHeadBinderKindParens =
       "type instance forall (a :: F (G b)). T a = a",
       "data instance forall (a :: F (G b)). T a = C",
       "instance forall (a :: F (G b)). C a",
-      "deriving instance forall (a :: F (G b)). C (T a)"
+      "deriving instance forall (a :: F (G b)). C (T a)",
+      "data T where { C :: forall (a :: F (G b)). T a }",
+      "data T where { C :: forall (a :: F (G b)). { f :: a } -> T a }"
     ]
 
 test_viewExprMultiWayIfTypeSigParens :: Assertion
