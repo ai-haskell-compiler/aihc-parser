@@ -336,8 +336,12 @@ genGadtCon = do
   ctx <- genDataConContext
   GadtCon foralls ctx names <$> genGadtBody
 
+-- | The @forall@ of a GADT constructor. The result has a maximum of one
+-- @forall@, because GHC rejects nested ones in the type of a constructor. It
+-- also does not have @forall a ->@, because this type cannot have it.
 genGadtForalls :: Gen [ForallTelescope]
-genGadtForalls = pure []
+genGadtForalls =
+  frequency [(4, pure []), (1, pure . ForallTelescope ForallInvisible <$> smallList1 genSimpleTyVarBinder)]
 
 genGadtBody :: Gen GadtBody
 genGadtBody =
