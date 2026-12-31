@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [12.0.0.2] - 2026-12-31
+
 ### Fixed
 
 - Print the necessary parentheses in the kinds of the `forall` binders of a GADT constructor. Before, `C :: forall (a :: F (G b)). T a` without its
