@@ -7,7 +7,7 @@ linux-x86_64 = [
   {name = "aihc-base", version = "4.21.2.0", source = "core", depends = ["aihc-internal", "aihc-prim"]},
   {name = "aihc-heap", version = "9.12.4", source = "core", depends = ["aihc-base", "aihc-internal", "aihc-prim"]},
   {name = "aihc-internal", version = "9.1204.0", source = "core", depends = ["aihc-prim"]},
-  {name = "aihc-parser", version = "12.0.0.0", source = "local", depends = ["aihc-base", "aihc-prim", "array", "bytestring", "containers", "megaparsec", "prettyprinter", "text"]},
+  {name = "aihc-parser", version = "12.0.0.1", source = "local", depends = ["aihc-base", "aihc-prim", "array", "bytestring", "containers", "megaparsec", "prettyprinter", "text"]},
   {name = "aihc-parser-compat", version = "0.1.0.0", source = "local", depends = ["aihc-base", "aihc-parser", "aihc-prim", "bytestring", "containers", "ghc-lib-parser", "prettyprinter", "text"]},
   {name = "aihc-parser-fuzz-ghc", version = "0.1.0.0", source = "local", depends = ["aihc-base", "aihc-parser-compat", "aihc-prim", "bytestring", "text"]},
   {name = "aihc-prim", version = "0.13.0", source = "core", depends = ["aihc-rts"]},
