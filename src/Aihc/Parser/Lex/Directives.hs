@@ -21,6 +21,7 @@ import Aihc.Parser.Lex.Types
 import Aihc.Parser.Syntax.Core (Extension (..))
 import Data.Char (chr)
 import Data.Maybe (isJust)
+import Data.Text qualified as T
 import Data.Text.Array qualified as A
 import Data.Text.Internal qualified as TI
 import Data.Text.Unsafe qualified as TU
@@ -94,7 +95,9 @@ directiveSteps env initial = go initial [] 0
           case ghcPragmaKeyword (TU.dropWord8 (i + 3) input) of
             "COLUMN" -> Nothing
             "LINE" -> directive tryConsumeControlPragma
-            _ -> skipTo (pragmaEnd i)
+            -- The lexer reads the body of this pragma as tokens.
+            "RULES" -> skipTo (rulesStart (i + 3))
+            _ -> skipTo (pragmaEnd (i + 3))
 
         directive consume =
           case consume before of
@@ -206,22 +209,29 @@ directiveSteps env initial = go initial [] 0
       where
         c = byte i
 
-    -- The end of a pragma that is not a directive. The end of a pragma
-    -- depends on its keyword. All rules give the same end for a pragma
-    -- without comments, without a directive and with complete strings.
-    pragmaEnd :: Int -> Maybe Int
-    pragmaEnd start = loop True (start + 3)
+    -- The end of the keyword of a @RULES@ pragma.
+    rulesStart :: Int -> Maybe Int
+    rulesStart i
+      | isSpaceByte (byte end), "#-}" `T.isInfixOf` TU.dropWord8 end input = Just end
+      | otherwise = Nothing
       where
-        loop !evenQuotes !i
-          | i >= size = Nothing
-          | c == 0x23 && next == 0x2D && byte (i + 2) == 0x7D = if evenQuotes then Just (i + 3) else Nothing
-          | c == 0x2D && (next == 0x2D || next == 0x7D) = Nothing
-          | c == 0x7B && next == 0x2D = Nothing
-          | c == 0x0A && next == 0x23 && byte (i + 2) /= 0x2D = Nothing
-          | otherwise = loop (if c == 0x22 then not evenQuotes else evenQuotes) (i + 1)
-          where
-            c = byte i
-            next = byte (i + 1)
+        end = skipWhile isWordStart (skipWhile isSpaceByte i)
+
+    -- The end of a pragma that the lexer reads as one token. A pragma with an
+    -- unknown keyword ends where a block comment ends. This is the same end if
+    -- the pragma has no comment in it.
+    pragmaEnd :: Int -> Maybe Int
+    pragmaEnd !i
+      | i >= size = Nothing
+      | c == 0x23 && next == 0x2D && byte (i + 2) == 0x7D = Just (i + 3)
+      | (c == 0x2D && next == 0x7D) || (c == 0x7B && next == 0x2D) = Nothing
+      | otherwise = pragmaEnd (i + 1)
+      where
+        c = byte i
+        next = byte (i + 1)
+
+isSpaceByte :: Word8 -> Bool
+isSpaceByte c = c == 0x20 || (c >= 0x09 && c <= 0x0D)
 
 isDigitByte :: Word8 -> Bool
 isDigitByte c = c >= 0x30 && c <= 0x39
