@@ -25,6 +25,7 @@ module Aihc.Parser.SourceMap
 where
 
 import Aihc.Parser.Lex (LexerState (..), mkInitialLexerState, moduleExtensions, scanStates)
+import Aihc.Parser.Lex.Directives (directiveSteps)
 import Aihc.Parser.Lex.Types (advanceChars)
 import Aihc.Parser.Syntax.Core (SourceSpan, noSourceSpan, sourceSpanEndOffset, sourceSpanStartOffset)
 import Aihc.Parser.Types (ParserConfig (..))
@@ -34,6 +35,7 @@ import Data.Char (isSpace)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as IntMap
 import Data.List qualified as List
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Array qualified as A
@@ -73,9 +75,9 @@ data SourceLocation = SourceLocation
 -- parser got.
 --
 -- The extensions are necessary only for an input with a @LINE@ pragma, a
--- @COLUMN@ pragma or a @#line@ directive. The function then runs the lexer to
--- find the directives, because text in a string or a comment is not a
--- directive.
+-- @COLUMN@ pragma or a @#line@ directive. For such an input, the function
+-- searches for the directives. It runs the lexer only if the search of
+-- "Aihc.Parser.Lex.Directives" cannot read the input.
 mkSourceMap :: ParserConfig -> Text -> SourceMap
 mkSourceMap cfg input =
   anchorLongLines
@@ -84,11 +86,13 @@ mkSourceMap cfg input =
         mapLineStarts = lineStarts input,
         mapAnchors =
           IntMap.fromDistinctAscList $
-            (0, stateAnchor start) : if mayHaveDirective input then directiveAnchors start (scanStates env start) else []
+            (0, stateAnchor start) : if mayHaveDirective input then directiveAnchors steps else []
       }
   where
     (env, start) =
       mkInitialLexerState (parserSourceName cfg) (moduleExtensions (parserExtensions cfg) input) input
+    steps = fromMaybe lexerSteps (directiveSteps env start)
+    lexerSteps = let states = scanStates env start in zip (start : states) states
 
 -- | Add an anchor to each long line at each 'anchorDistance' bytes. The
 -- offsets increase, thus the position of a point starts at the point before it.
@@ -204,11 +208,12 @@ mayHaveDirective input =
        in "LINE" `T.isPrefixOf` keyword || keyword == "COLUMN"
 
 -- | The positions after the steps of the lexer that changed the position in a
--- different way than the text of the step does.
-directiveAnchors :: LexerState -> [LexerState] -> [(Int, Anchor)]
-directiveAnchors before states =
+-- different way than the text of the step does. A step is the states before
+-- and after it.
+directiveAnchors :: [(LexerState, LexerState)] -> [(Int, Anchor)]
+directiveAnchors steps =
   [ (lexerByteOffset after, stateAnchor after)
-  | (from, after) <- zip (before : states) states,
+  | (from, after) <- steps,
     let consumed = TU.takeWord8 (lexerByteOffset after - lexerByteOffset from) (lexerInput from)
         natural = advanceChars consumed from,
     lexerLine natural /= lexerLine after

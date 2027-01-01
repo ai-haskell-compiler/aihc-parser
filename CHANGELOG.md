@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Make the `SourceMap` faster for an input with `#line` directives or `LINE` pragmas, such as the output of CPP. `mkSourceMap` ran the lexer again
+  to find the directives. Now it reads only the comments, the strings, and the quotes. It runs the lexer only for rare text, such as a quasi-quote.
+
 ## [12.0.0.2] - 2026-12-31
 
 ### Fixed

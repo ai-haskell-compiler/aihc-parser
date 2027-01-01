@@ -9,7 +9,9 @@ import Aihc.Parser.Instances.NFData ()
 import Aihc.Parser.Internal.Common (TokParser, lazy)
 import Aihc.Parser.Internal.Flat (flatParseModule, flatParseModuleImports, flatReadModuleHeaderExtensions)
 import Aihc.Parser.Internal.Testing (readModuleHeaderExtensions)
-import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions)
+import Aihc.Parser.Lex (LexToken (..), LexTokenKind (..), LexerState (..), lexModuleTokensWithExtensions, lexTokens, lexTokensWithExtensions, mkInitialLexerState, scanStates)
+import Aihc.Parser.Lex.Directives (directiveSteps)
+import Aihc.Parser.Lex.Types (advanceChars)
 import Aihc.Parser.Parens (addDeclParens, addExprParens, addTypeParens)
 import Aihc.Parser.Pretty ()
 import Aihc.Parser.Shorthand (Shorthand (shorthand))
@@ -350,6 +352,8 @@ buildTests = do
             testCase "a comment pragma does not separate or join the items of a block" test_commentPragmaInBlock,
             testCase "a LINE or COLUMN pragma keeps the layout" test_positionPragmaKeepsLayout,
             QC.testProperty "the flat header scanner agrees with the header reader" prop_flatHeaderExtensionsAgree,
+            localOption (QC.QuickCheckTests 2000) $
+              QC.testProperty "the scan for directives agrees with the lexer" prop_directiveStepsAgree,
             testCase "the flat imports parser does not parse the declarations" test_flatImportsSkipDeclarations,
             testCase "shrunk arrow command infix lhs modules make progress" test_shrunkArrowCommandInfixLhsModuleMakesProgress,
             testCase "shrunk wildcard pattern binds do not cycle" test_shrunkWildcardPatternBindsDoNotCycle,
@@ -1533,6 +1537,36 @@ prop_flatRecovery =
     -- item. The two items can then have their error at the same token, and
     -- the parser gives only one error for it.
     openBracket = ["k = (1 + ", "k = [1, 2"]
+
+-- | The scan for directives must find the same directives as the lexer for any
+-- text, also for text that is not valid Haskell. It can also refuse a text.
+-- The pieces are the texts that start, hide or end a directive, a comment, a
+-- string or a quote.
+prop_directiveStepsAgree :: Property
+prop_directiveStepsAgree =
+  QC.forAll (QC.elements [[], [TemplateHaskell], [MultilineStrings, MagicHash, OverloadedLabels]]) $ \extensions ->
+    QC.forAll (T.concat <$> QC.resize 12 (QC.listOf (QC.elements pieces))) $ \input ->
+      let (env, start) = mkInitialLexerState "<input>" extensions input
+          states = scanStates env start
+       in counterexample (show input) $
+            case directiveSteps env start of
+              Nothing -> QC.label "refused" True
+              Just steps -> changes steps QC.=== changes (zip (start : states) states)
+  where
+    -- The positions that do not come from the characters of the step.
+    changes steps =
+      [ position after
+      | (before, after) <- steps,
+        let consumed = T.take (T.length (lexerInput before) - T.length (lexerInput after)) (lexerInput before),
+        position (advanceChars consumed before) /= position after
+      ]
+    position st = (lexerByteOffset st, lexerLogicalSourceName st, lexerLine st, lexerCol st)
+    pieces :: [Text]
+    pieces =
+      ["\n", "\n", "\n", " ", "\t", "x", "x'", "T", "1", "\955", "\8594", "\\", "\\\"", "\\\n  \\", "\\^", "\"", "\"", "\"\"\"", "'", "''", "'\"'", "'\\''", "'a'"]
+        <> ["--", "-", "|", "#", "#-}", "{-", "-}", "{", "[", "[x|", "|]", "(", "!"]
+        <> ["#line 7 \"A.hs\"\n", "\n#line 9\n", "\n# 3 \"B.hs\"", "\n#!/bin/sh", "#line", "\n #line 5\n"]
+        <> ["{-# LINE 7 \"C.hs\" #-}", "{-# LINE 8 #-}\n", "{-# LINE x #-}", "{-# COLUMN 9 #-}", "{-# INLINE x #-}", "{-# RULES \"r\" x = x #-}", "{-# RULES ", "{-# FOO ", "{-#"]
 
 -- | The header scanner reads the raw source before CPP. It must give the
 -- same extension settings as the header reader for any text, also for text

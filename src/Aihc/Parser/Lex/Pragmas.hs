@@ -9,6 +9,7 @@ module Aihc.Parser.Lex.Pragmas
     isCommentPragma,
     commentPragmaType,
     opensModuleBlock,
+    ghcPragmaKeyword,
   )
 where
 
