@@ -1555,10 +1555,10 @@ prop_directiveStepsAgree =
   where
     -- The positions that do not come from the characters of the step.
     changes steps =
-      [ position after
-      | (before, after) <- steps,
-        let consumed = T.take (T.length (lexerInput before) - T.length (lexerInput after)) (lexerInput before),
-        position (advanceChars consumed before) /= position after
+      [ position to
+      | (from, to) <- steps,
+        let consumed = T.take (T.length (lexerInput from) - T.length (lexerInput to)) (lexerInput from),
+        position (advanceChars consumed from) /= position to
       ]
     position st = (lexerByteOffset st, lexerLogicalSourceName st, lexerLine st, lexerCol st)
     pieces :: [Text]
